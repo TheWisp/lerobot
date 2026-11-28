@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import json
 import logging
 import os
@@ -87,6 +86,8 @@ def _rebuild_status():
     job = Path(json.loads(pointer.read_text())["job"])
     state = json.loads((job / "status.json").read_text())
     if state["state"] in {"starting", "running"}:
+        import fcntl  # POSIX only; imported here so the GUI server still loads without it
+
         # An OS lock outlives a server restart but cannot survive a dead worker.
         with (directory / "lock").open("a") as lock:
             try:
@@ -169,6 +170,8 @@ def _start_rebuild(*, force=False, identity=None, settings=None):
             settings = validate(settings)
         except (ValueError, TypeError, KeyError) as exc:
             raise HTTPException(422, str(exc)) from exc
+
+    import fcntl
 
     directory = _root() / ".rebuild"
     directory.mkdir(parents=True, exist_ok=True)
