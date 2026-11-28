@@ -8,7 +8,6 @@ its own thread; a later result adds metadata without replacing those pixels.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import shutil
@@ -37,6 +36,8 @@ def history_root():
 
 @contextmanager
 def locked(directory, *, exclusive=False):
+    import fcntl  # POSIX only; imported here so the GUI server still loads without it
+
     with (directory / "lock").open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
         yield
@@ -297,6 +298,8 @@ def export_episode(directory):
 
     directory = Path(directory)
     final = directory / "episode"
+    import fcntl
+
     with (directory / "episode-export.lock").open("a") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         if final.is_dir():
