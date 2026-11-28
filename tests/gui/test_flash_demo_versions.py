@@ -38,6 +38,8 @@ def tracked(rgbd_episode, monkeypatch):  # noqa: F811
     monkeypatch.setattr(flash_editor, "_dataset", lambda _: rgbd_episode)
     monkeypatch.setattr(flash_editor, "_tracking_job", None)
     monkeypatch.setattr(run, "_active_process", None)
+    # An asyncio.Lock binds to the first loop it waits in; the module's lock must outlive these tests' loops.
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
     return rgbd_episode, document, output
 
 
