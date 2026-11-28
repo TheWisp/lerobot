@@ -1,5 +1,6 @@
 """Exercise Apply through the real editor/API/episode reader, stubbing only launch."""
 
+import asyncio
 import json
 import shutil
 from threading import Event
@@ -102,6 +103,46 @@ async def test_prepare_apply_pins_real_episode_and_uses_shared_camera_worker(pre
     monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=999, returncode=None))
     await flash_editor.stop_preview()
     stop.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_live_camera_and_other_tabs_cannot_stop_or_steer_a_robot_run(prepared, monkeypatch, tmp_path):
+    """The live camera's Stop and object controls act only on the live camera, and the editor's
+    preview stop never ends a demo, so Apply from another tab is refused rather than stopping it."""
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    process = SimpleNamespace(pid=456, returncode=None)
+    launches = []
+
+    async def launch(args, command, config, extra_env=None, output_log=None):
+        launches.append(command)
+        monkeypatch.setattr(run, "_active_process", process)
+        monkeypatch.setattr(run, "_active_command", command)
+
+    monkeypatch.setattr(run, "_active_process", None)
+    monkeypatch.setattr(run, "_active_command", None)
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(run, "_launch_subprocess", launch)
+    monkeypatch.setattr(flash_tracking, "_directory", None)
+    monkeypatch.setattr(flash_tracking, "_check_registration_backend", AsyncMock())
+    monkeypatch.setattr(robot_api, "release_preview_cameras", lambda: None)
+    monkeypatch.setattr(flash_editor, "_execution_directory", None)
+    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    assert launches == [flash_tracking.DEMO_RUN_COMMAND]
+    stop = AsyncMock()
+    monkeypatch.setattr(run, "stop_process", stop)
+
+    assert await flash_tracking.stop() == {"status": "stopped"}
+    with pytest.raises(HTTPException) as refused:
+        await flash_tracking.control(flash_tracking.TrackingControl(action="clear", id="clear"))
+    assert refused.value.status_code == 409
+    await flash_editor.stop_preview()
+    with pytest.raises(HTTPException) as refused:
+        await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    assert refused.value.status_code == 409
+    stop.assert_not_called()
+    assert launches == [flash_tracking.DEMO_RUN_COMMAND]
+    # The editor still sees its run's camera and status.
+    assert (await flash_tracking.state())["running"] is True
 
 
 @pytest.mark.asyncio

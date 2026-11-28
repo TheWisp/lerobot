@@ -2146,7 +2146,7 @@ async function pollRunStatus() {
         // If running but no SSE, reconnect
         if (status.running && !runEventSource) {
             connectOutputSSE();
-            if (status.command !== 'flash_surface_live') startObsStreamViewer();
+            if (!['flash_surface_live', 'flash_demo_run'].includes(status.command)) startObsStreamViewer();
         }
     } catch (e) {
         console.error('Status poll failed:', e);

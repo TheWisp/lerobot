@@ -80,6 +80,13 @@ class TrackingStart(BaseModel):
         return values
 
 
+# The live camera and a robot demo run use the same worker. They launch under
+# different names so the live camera's Stop, object controls and history clear
+# can never stop or steer a demo; status and images report either.
+LIVE_COMMAND = "flash_surface_live"
+DEMO_RUN_COMMAND = "flash_demo_run"
+
+
 class TrackingControl(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     action: Literal["freeze", "clear", "select", "clear_history", "depth_filters"]
@@ -193,6 +200,7 @@ async def start_worker(
     module="lerobot.policies.flash.live_surface_worker",
     extra=None,
     output_directory=None,
+    command=LIVE_COMMAND,
 ):
     from . import run
 
@@ -245,7 +253,7 @@ async def start_worker(
         await asyncio.get_running_loop().run_in_executor(_io, release_preview_cameras)
         await run._launch_subprocess(
             [_python(), "-u", "-m", module, str(_directory)],
-            command="flash_surface_live",
+            command=command,
             config=req.model_dump(),
             output_log=_directory / "output.log" if output_directory else None,
         )
@@ -257,7 +265,7 @@ async def control(req: TrackingControl) -> dict:
     from . import run
 
     proc = run._active_process
-    if run._active_command != "flash_surface_live" or proc is None or proc.returncode is not None:
+    if run._active_command != LIVE_COMMAND or proc is None or proc.returncode is not None:
         raise HTTPException(409, "Open the tracking camera first")
     if req.action == "select" and req.point is None and not req.prompt.strip():
         raise HTTPException(400, "Enter an object name or select a point")
@@ -276,7 +284,7 @@ async def state() -> dict:
     from . import run
 
     directory = _directory
-    running = run._active_command == "flash_surface_live" and run.is_run_active()
+    running = run._active_command in (LIVE_COMMAND, DEMO_RUN_COMMAND) and run.is_run_active()
 
     def read():
         result = {"running": running, "server_time_s": time.perf_counter()}
@@ -298,7 +306,7 @@ async def state() -> dict:
 async def stop() -> dict:
     from . import run
 
-    if run._active_command != "flash_surface_live" or not run.is_run_active():
+    if run._active_command != LIVE_COMMAND or not run.is_run_active():
         return {"status": "stopped"}
     return await run.stop_process()
 
@@ -478,7 +486,7 @@ async def delete_history(recording: str):
     if recording.startswith("rollout-"):
         raise HTTPException(400, "Rollout evidence is retained with its run")
 
-    if recording == "recent" and run._active_command == "flash_surface_live" and run.is_run_active():
+    if recording == "recent" and run._active_command == LIVE_COMMAND and run.is_run_active():
         await control(TrackingControl(action="clear_history", id=f"history-{time.time_ns()}"))
         return {"status": "clearing"}
 

@@ -249,8 +249,11 @@ async def preview():
 
 @router.post("/preview/stop")
 async def stop_preview():
+    # A running demo is also shown as the preview; only its own Stop ends it, so
+    # Record or Apply from another tab is refused instead of stopping the robot.
     if (
         _preview_process is not None
+        and _preview_process is not _execution_process
         and run._active_process is _preview_process
         and _preview_process.returncode is None
     ):
@@ -1005,6 +1008,7 @@ async def apply_demo(request: ApplyDemo):
             module="lerobot.policies.flash.demo_live_worker",
             extra=extra,
             output_directory=destination,
+            command=flash_tracking.DEMO_RUN_COMMAND,
         )
     except BaseException as exc:
         from lerobot.policies.flash.rollout_recording import finish_run
