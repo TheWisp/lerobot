@@ -52,6 +52,11 @@ demonstration masks cannot serve as both predictions and truth.
 
 ## What transfers to FLASH
 
+**Out of date.** Demo preparation, the live tracking debugger and the live
+FLASH run in this section were removed on 2026-11-27, before FLASH landed. The
+demo editor and live camera now track through `SurfaceFrameSession`; this
+comparison has not been redone for them.
+
 The benchmark, demo preparation, and live run call the same surface tracker and
 scene/group pose estimator. A change to those shared algorithms is available to
 all three after their processes restart. Their **inputs and settings differ**:
@@ -147,7 +152,10 @@ surface, despite a 2.35 mm measured-point-to-reference gap. The live acceptance
 gate therefore remains conservative until visibility or independent motion
 evidence can distinguish a hidden patch from a misplaced one. These are **internal consistency
 scores**, not accuracy: the same prepared pose trace supplied both
-registration and evaluation. The reusable `reference_view_candidates` review
+registration and evaluation. **Removed on 2026-11-27:** the
+`reference_view_candidates` function and the Clear views control described
+next went with the older demo editor; the measurements are kept as history.
+The reusable `reference_view_candidates` review
 function reports both checks without changing a prepared reference. The
 **Run → FLASH → Edit demo → Objects → Clear views** control now runs this
 check on the selected frame and separates surface in front of measured depth
