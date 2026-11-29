@@ -235,20 +235,35 @@ class SurfaceView:
     scene_depth: np.ndarray | None = None
 
     @classmethod
-    def from_observation(cls, observation, intrinsics, shape_config, *, retain_measurement=False):
-        radius = int(np.ceil(shape_config.mask_boundary_tolerance_px))
-        kernel = np.ones((2 * radius + 1,) * 2, np.uint8)
-        depth = reliable_observation_depth(observation)
+    def from_observation(
+        cls, observation, intrinsics, shape_config, *, retain_measurement=False, prepared_target=None
+    ):
+        """``prepared_target``: this observation's fit tables, whose identical images are reused."""
+        if prepared_target is not None and (
+            prepared_target.observation is not observation
+            or prepared_target.config.mask_boundary_tolerance_px != shape_config.mask_boundary_tolerance_px
+        ):
+            raise ValueError("prepared target belongs to another observation or mask tolerance")
+        depth = reliable_observation_depth(observation) if prepared_target is None else prepared_target.depth
         scene_depth = (
             reliable_observation_depth(observation, observation["scene_depth"])
             if "scene_depth" in observation
             else depth
         )
-        nearest = cv2.erode(scene_depth, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
-        outside = cv2.distanceTransform((~observation["mask"]).astype(np.uint8), cv2.DIST_L2, 5)
+        tolerance_px = shape_config.mask_boundary_tolerance_px
+        if prepared_target is None:
+            radius = int(np.ceil(tolerance_px))
+            kernel = np.ones((2 * radius + 1,) * 2, np.uint8)
+            nearest = cv2.erode(scene_depth, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
+            outside = (
+                cv2.distanceTransform((~observation["mask"]).astype(np.uint8), cv2.DIST_L2, 5) > tolerance_px
+            )
+        else:
+            nearest = prepared_target.scene_nearest_depth.copy()
+            outside = prepared_target.outside_mask > tolerance_px
         return cls(
             nearest,
-            outside > shape_config.mask_boundary_tolerance_px,
+            outside,
             intrinsics.copy(),
             shape_config.depth_tolerance_m,
             depth.copy() if retain_measurement else None,
@@ -738,6 +753,7 @@ class GrowingSurfaceSession:
         self.last_supported_time = None
         self.kalman = None
         self._prepared_reference = None
+        self._accepted_target = None
 
     def prepare_geometry(self, prepared):
         """One measured geometry context for this frame's group checks and fit."""
@@ -750,11 +766,7 @@ class GrowingSurfaceSession:
             from .surface_refresh import LatestObservationFit
 
             fit_type = LatestObservationFit
-            extra["accepted_view"] = (
-                SurfaceFitView(self.accepted_observation, self.accepted_intrinsics, self.accepted_pose)
-                if self.accepted_observation is not None
-                else None
-            )
+            extra["accepted_view"] = self._accepted_view() if self.accepted_observation is not None else None
         return fit_type(
             self.store.points,
             prepared["current"],
@@ -1032,8 +1044,10 @@ class GrowingSurfaceSession:
         # prediction but cannot replace the matching image or confirm map patches.
         self.pose = candidate
         self.last_observed_time = self.last_supported_time = time_s
+        # This frame's tables, already built for the fit, serve growth and later frames.
+        own_target = geometry.prepared_target if geometry.prepared_target.observation is current else None
         if not fitted_fallback:
-            self._remember_observation(prepared)
+            self._remember_observation(prepared, own_target)
         info = measured_surface_information(
             self.store.points,
             self.pose,
@@ -1061,18 +1075,31 @@ class GrowingSurfaceSession:
                     prepared["intrinsics"],
                     self.growth_shape_config,
                     retain_measurement=self.config.partial_surface_matching,
+                    prepared_target=own_target,
                 ),
                 geometry_tolerance_m=self.shape_config.depth_tolerance_m,
             )
         # Deliberately named candidate: overlap alone is not calibrated reliability.
         return self._result("observed_candidate", time_s, details)
 
-    def _remember_observation(self, prepared):
-        """Save actual RGB-D/mask and its accepted pose for later image matching."""
+    def _remember_observation(self, prepared, prepared_target=None):
+        """Save actual RGB-D/mask and its accepted pose for later image matching.
+
+        ``prepared_target`` keeps the tables already built for this observation, so
+        the next frames' retained-view fits read them instead of rebuilding them.
+        """
         self.accepted_frame = prepared["frame_id"]
         self.accepted_pose = self.pose.copy()
         self.accepted_observation = prepared["current"]
         self.accepted_intrinsics = prepared["intrinsics"].copy()
+        self._accepted_target = prepared_target
+
+    def _accepted_view(self):
+        # Callers may replace accepted_observation directly; kept tables then no longer apply.
+        target = self._accepted_target
+        if target is not None and target.observation is not self.accepted_observation:
+            target = None
+        return SurfaceFitView(self.accepted_observation, self.accepted_intrinsics, self.accepted_pose, target)
 
     def _fit_views(self):
         if not self.config.partial_surface_matching:
@@ -1094,9 +1121,7 @@ class GrowingSurfaceSession:
         if self.accepted_observation is not None:
             # Last accepted measurement may reveal a useful view without
             # qualifying for surface growth. Never retain a rejected candidate.
-            views[self.accepted_frame] = SurfaceFitView(
-                self.accepted_observation, self.accepted_intrinsics, self.accepted_pose
-            )
+            views[self.accepted_frame] = self._accepted_view()
         if self.config.fit_view_limit is not None:
             return tuple(views[f] for f in sorted(views, reverse=True)[: self.config.fit_view_limit])
         return tuple(views.values())

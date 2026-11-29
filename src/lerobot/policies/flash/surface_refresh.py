@@ -196,6 +196,15 @@ def rejection_geometry(full, accepted_view):
     # is measured separately against the full map, including unrefreshed parts.
     if not eligible.any():
         return eligible, None
+    # The full fit normally retains this same view; its reverse objective has the
+    # same reference, observation, camera and config, so share it, not rebuild it.
+    shared = [
+        (camera, fit)
+        for camera, fit in full.reverse_fits
+        if fit.observation is accepted_view.observation
+        and np.array_equal(fit.k, accepted_view.intrinsics)
+        and np.array_equal(camera, accepted_view.camera_from_reference)
+    ]
     validator = WholeSurfaceFit(
         full.reference[eligible],
         full.observation,
@@ -207,6 +216,7 @@ def rejection_geometry(full, accepted_view):
         # Only the latest accepted measurement defines rejection reliability.
         # Older retained views still participate in the original fit objective.
         reference_views=(accepted_view,),
+        prepared_reverse_fits=shared[:1] or None,
     )
     return eligible, validator
 
@@ -230,7 +240,7 @@ class LatestObservationFit(WholeSurfaceFit):
             # current RGB-D only.
             self._transfer_check = WholeSurfaceFit(
                 *args,
-                **{**kwargs, "reference_views": ()},
+                **{**kwargs, "reference_views": (), "prepared_target": self.prepared_target},
             )
 
     def check_pose(self, pose, *, max_outlier_fraction=None, agreement_m=None, min_overlap=0.0):
