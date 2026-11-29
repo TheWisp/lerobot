@@ -99,6 +99,17 @@ class PreparedReferenceSurface:
             envelope,
         )
 
+    @classmethod
+    def from_target(cls, target: PreparedTargetSurface, config: ShapeConfig):
+        """A frame's measured points used as a reference, e.g. by a retained-view fit.
+
+        The frame's own index and fit sample are the arrays build() would make,
+        unless a hull envelope or a different sample budget is required.
+        """
+        if config.require_full_mask_coverage or config.max_fit_points != target.config.max_fit_points:
+            return cls.build(target.points, config)
+        return cls(target.points, config, target.tree, target.queries, target.points)
+
 
 @dataclass(frozen=True)
 class PreparedTargetSurface:
@@ -145,14 +156,27 @@ class PreparedTargetSurface:
             scene_nearest_depth,
         )
 
+    def for_config(self, config: ShapeConfig) -> PreparedTargetSurface:
+        """The same tables under a config differing only in mask coverage, which build() never reads."""
+        if replace(self.config, require_full_mask_coverage=False) != replace(
+            config, require_full_mask_coverage=False
+        ):
+            raise ValueError("prepared target belongs to another fit configuration")
+        return self if config == self.config else replace(self, config=config)
+
 
 @dataclass(frozen=True)
 class SurfaceFitView:
-    """An actual earlier depth/mask and its camera relative to the stored map."""
+    """An actual earlier depth/mask and its camera relative to the stored map.
+
+    ``prepared_target`` carries that observation's tables when they were already
+    built, typically on the frame it was measured; otherwise they are built here.
+    """
 
     observation: dict
     intrinsics: np.ndarray
     camera_from_reference: np.ndarray
+    prepared_target: PreparedTargetSurface | None = None
 
 
 def pca_candidates(source: np.ndarray, target: np.ndarray, *, all_axis_orders=False) -> list[np.ndarray]:
@@ -278,12 +302,22 @@ class WholeSurfaceFit:
             self.reverse_fits = prepared_reverse_fits
             return
         self.reverse_fits = []
+        reverse_config = replace(config, require_full_mask_coverage=False)
+        current_as_reference = (
+            PreparedReferenceSurface.from_target(prepared_target, reverse_config)
+            if self.reference_views
+            else None
+        )
         for view in self.reference_views:
             reverse = WholeSurfaceFit(
                 self.target,
                 view.observation,
                 view.intrinsics,
-                replace(config, require_full_mask_coverage=False),
+                reverse_config,
+                prepared_reference=current_as_reference,
+                prepared_target=view.prepared_target.for_config(reverse_config)
+                if view.prepared_target is not None
+                else None,
                 fit_kernels=fit_kernels,
                 search_pool=search_pool,
             )
