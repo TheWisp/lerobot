@@ -543,6 +543,60 @@ def test_typed_demo_name_is_an_unsaved_change(gui_page, episode):
 
 
 @pytest.mark.asyncio
+async def test_a_demo_stores_each_of_two_wrist_cameras_with_its_own_image(tmp_path, monkeypatch):
+    from lerobot.gui.api._run_core import get_run_output_tail
+
+    monkeypatch.setattr(flash_editor, "_record_process", None)
+    monkeypatch.setattr(flash_editor, "_recording", None)
+    profile = calibrated_profile(tmp_path, stereo=True)
+    wrists = {
+        name: {"type": "opencv", "index_or_path": index, "width": 96, "height": 64, "fps": 10}
+        for name, index in (("left_wrist", 1), ("right_wrist", 2))
+    }
+    profile["cameras"] = {**wrists, **profile["cameras"]}
+    launched = await flash_editor.record(
+        run.RecordRequest(
+            robot=profile,
+            teleop={"type": "scripted_bimanual_ee", "fields": {"id": "editor-test", "shape": "circle"}},
+            repo_id="test/two-wrists",
+            root=str(tmp_path / "two-wrists"),
+            single_task="circle",
+            fps=30,
+            episode_time_s=1,
+            play_sounds=False,
+        )
+    )
+    try:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            status = (await flash_editor.recording())["recording"]
+            if not status["running"]:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            pytest.fail(f"Recorder did not finish: {get_run_output_tail(40)}")
+        assert status["returncode"] == 0, "\n".join(get_run_output_tail(40)["lines"])
+        dataset = LeRobotDataset("test/two-wrists", root=launched["root"])
+        document, source = load_document(dataset, 0)
+        assert list(source["cameras"]) == [
+            "observation.images.left_wrist",
+            "observation.images.right_wrist",
+            "observation.images.scene",
+        ]
+        assert document.camera == "observation.images.scene"
+        assert dataset.num_frames >= 5
+        for index in range(dataset.num_frames):
+            row = dataset[index]
+            # The virtual robot paints the left wrist 130 and the right 170: each
+            # stream must hold its own camera's image.
+            for name, shade in (("left_wrist", 130), ("right_wrist", 170)):
+                np.testing.assert_allclose(row[f"observation.images.{name}"].numpy() * 255, shade, atol=2)
+    finally:
+        if (await flash_editor.recording())["recording"]["running"]:
+            await flash_editor.stop(flash_editor.StopRecording(pid=launched["pid"]))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("stereo", "wrist"), [(False, False), (True, False), (True, True)])
 async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkeypatch, stereo, wrist):
     from lerobot.gui.api._run_core import get_run_output_tail
@@ -1166,4 +1220,110 @@ def test_demo_playback_shows_the_cameras_beside_the_tracked_one(gui_page, tmp_pa
     )
     assert (width, height) == (64, 48)
     assert blue > 150 and red < 80, (red, blue)
+    assert errors == []
+
+
+def test_two_wrist_cameras_each_play_in_a_tile_that_stays_in_view(gui_page, tmp_path, no_editor_jobs):
+    from playwright.sync_api import expect
+
+    # Taller than wide, so two of them at the column's width are higher than the stage.
+    cameras = {"left_wrist": ((96, 64), (0, 0, 220)), "right_wrist": ((96, 64), (0, 200, 0))}
+    _listed_demos(_record_episode(tmp_path / "demo", others=cameras), "wrists")
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
+
+    expect(page.locator("#flash-editor-cameras figcaption")).to_have_text(["left_wrist", "right_wrist"])
+    painted = page.evaluate(
+        """() => [...document.querySelectorAll('#flash-editor-cameras canvas')].map(c =>
+            [...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data].slice(0,3))"""
+    )
+    (_, left_green, left_blue), (_, right_green, right_blue) = painted
+    assert left_blue > 150 and left_green < 80, painted
+    assert right_green > 130 and right_blue < 80, painted
+    # Neither camera is pushed out of the column: the tiles share its height.
+    column = page.locator("#flash-editor-cameras").bounding_box()
+    tiles = [tile.bounding_box() for tile in page.locator(".flash-editor-camera-tile").all()]
+    assert tiles[0]["y"] + tiles[0]["height"] <= tiles[1]["y"]
+    assert tiles[1]["y"] + tiles[1]["height"] <= column["y"] + column["height"] + 1
+    assert all(tile["height"] > 40 for tile in tiles)
+    assert errors == []
+
+
+def test_divider_sizes_the_other_cameras_and_is_remembered(gui_page, tmp_path, no_editor_jobs):
+    import shutil
+
+    from playwright.sync_api import expect
+
+    roots = _listed_demos(_record_episode(tmp_path / "demo", wrist=True), "wrist")
+    alone = _record_episode(tmp_path / "alone")
+    shutil.copytree(alone.root, roots["wrist"].parent / "alone")
+    library = flash_editor._read_library()
+    library["demos"].append(
+        {
+            "id": "alone",
+            "root": str(roots["wrist"].parent / "alone"),
+            "episode": 0,
+            "created_at": 2,
+            "name": "Demo alone",
+        }
+    )
+    atomic_json(flash_editor.EDITOR_DIR / "demos.json", library)
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def open_demo(name):
+        page.locator("#flash-editor-demos .flash-demo-nav").filter(has_text=name).click()
+        page.wait_for_function(
+            "name => flashEditor.mode === 'demo' && flashEditor.entry?.name === name"
+            " && flashEditor.player?.state().lastPainted >= 0",
+            arg=name,
+        )
+
+    def width(selector):
+        return page.locator(selector).bounding_box()["width"]
+
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    open_demo("Demo wrist")
+    divider = page.locator("#flash-editor-cameras-divider")
+    expect(divider).to_be_visible()
+    cameras, main = width("#flash-editor-cameras"), width("#flash-editor-image-host")
+
+    handle = divider.bounding_box()
+    page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + handle["width"] / 2 - 60, handle["y"] + handle["height"] / 2, steps=4)
+    page.mouse.up()
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 60, abs=2)
+    assert width("#flash-editor-image-host") == pytest.approx(main - 60, abs=2)
+    assert float(divider.get_attribute("aria-valuenow")) == pytest.approx(cameras + 60, abs=2)
+
+    divider.focus()
+    page.keyboard.press("ArrowRight")
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 40, abs=2)
+
+    # A demo with one camera has nothing to divide; the next demo with a wrist gets the chosen width.
+    open_demo("Demo alone")
+    expect(divider).to_be_hidden()
+    page.reload()
+    open_demo("Demo wrist")
+    expect(divider).to_be_visible()
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 40, abs=2)
+
+    # Objects are picked on the main view, so the other cameras never take more than half.
+    divider.focus()
+    page.keyboard.press("End")
+    assert width("#flash-editor-cameras") == pytest.approx(width(".flash-editor-stage") / 2, abs=2)
+    assert divider.get_attribute("aria-valuenow") == divider.get_attribute("aria-valuemax")
+    page.keyboard.press("Home")
+    assert width("#flash-editor-cameras") == pytest.approx(
+        float(divider.get_attribute("aria-valuemin")), abs=2
+    )
+    assert width("#flash-editor-cameras") > 0
     assert errors == []
