@@ -490,6 +490,45 @@ def test_editor_ui_edits_real_episode(gui_page, episode):
     assert not errors
 
 
+def test_typed_demo_name_is_an_unsaved_change(gui_page, episode):
+    from playwright.sync_api import expect
+
+    atomic_json(
+        flash_editor.EDITOR_DIR / "demos.json",
+        {
+            "recent": None,
+            "demos": [
+                {
+                    "id": "fixture",
+                    "root": str(episode.root),
+                    "episode": 0,
+                    "created_at": 1,
+                    "name": "Demo · 01 Jan, 00:00",
+                }
+            ],
+        },
+    )
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-demos button").click()
+    expect(page.locator("#flash-editor-play")).to_be_enabled(timeout=30_000)
+    name, save = page.get_by_label("Demo name", exact=True), page.locator("#flash-editor-save")
+    expect(save).to_be_disabled()
+    name.fill("Stack the cube")
+    # Still focused, so the save-on-blur has not run: the button alone shows the pending name.
+    expect(name).to_be_focused()
+    expect(save).to_be_enabled()
+    expect(page.locator("#flash-editor-save-state")).to_have_text("Unsaved")
+    assert load_document(episode, 0)[0].revision == 0
+    save.click()
+    expect(page.locator("#flash-editor-save-state")).to_have_text("Saved")
+    expect(save).to_be_disabled()
+    expect(page.locator("#flash-editor-demos")).to_contain_text("Stack the cube")
+    saved, _ = load_document(episode, 0)
+    assert (saved.name, saved.revision) == ("Stack the cube", 1)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("stereo", [False, True])
 async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkeypatch, stereo):
