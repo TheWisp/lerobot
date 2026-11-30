@@ -115,3 +115,32 @@ def test_control_receipts_join_exact_published_revision_and_motor_io(robot, tmp_
         actions = publications[receipt["revision"]]["actions"]
         assert receipt["requested"] in actions
     assert any(e["kind"] == "execution.range_finished" for e in events)
+
+
+def test_event_from_encoded_json_is_the_line_the_decoded_value_writes(tmp_path, monkeypatch):
+    value = {
+        "frame": 12,
+        "objects": {"cube": {"name": 'grüner Würfel "A"\n', "pose": None, "accepted": False}},
+        "surface": np.random.default_rng(3).normal(0, 0.05, (500, 3)).tolist(),
+        "small": 1.25e-7,
+        "large": 1e21,
+        "count": 10**21,
+        "negative_zero": -0.0,
+        "empty": {"list": [], "dict": {}},
+    }
+    encoded = json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
+    monkeypatch.setattr("lerobot.policies.flash.rollout_recording.time.perf_counter", lambda: 7.125)
+    decoded_journal, encoded_journal = RunJournal(tmp_path / "decoded"), RunJournal(tmp_path / "encoded")
+    try:  # However this ends, close both: a journal's writer thread would keep pytest from exiting.
+        for journal in (decoded_journal, encoded_journal):
+            journal.emit("camera.capture", frame_id=12)
+        decoded_journal.emit("perception.result", result=value)
+        encoded_journal.emit_encoded("perception.result", result=encoded)
+    finally:
+        try:
+            decoded_journal.close()
+        finally:
+            encoded_journal.close()
+    lines = (tmp_path / "encoded" / "events.jsonl").read_bytes()
+    assert lines == (tmp_path / "decoded" / "events.jsonl").read_bytes()
+    assert json.loads(lines.splitlines()[1])["sequence"] == 1

@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from lerobot.gui.flash_group_overlay import SceneGroupOverlay
 from lerobot.policies.flash.surface_frame_session import scene_group_record
@@ -152,3 +153,100 @@ def test_old_saved_groups_without_predicted_ids_still_export_measured_wireframe(
     assert drawn["links"]
     assert drawn["predicted_links"] == []
     assert drawn["predicted_pixels"] == record["predicted_pixels"]
+
+
+def per_link_rule(records, links, max_span):
+    """The display filter as a loop over every link and record: the oracle for SceneGroupOverlay's."""
+    uv, offsets, start = [], [], 0
+    for record in records:
+        predicted = record.get("predicted_pixels", []) if "predicted_ids" in record else []
+        uv.extend([*record.get("pixels", []), *predicted])
+        offsets.append(
+            (start, start + len(record.get("ids", [])) + len(predicted), len(record.get("ids", [])))
+        )
+        start = offsets[-1][1]
+    uv = np.asarray(uv, dtype=float).reshape(-1, 2)
+    result = []
+    for record, (start, stop, measured_count) in zip(records, offsets, strict=True):
+        kept, predicted_links = [], []
+        for a, b in links:
+            if not (start <= a < stop and start <= b < stop):
+                continue
+            if max_span is not None and np.linalg.norm(uv[a] - uv[b]) > max_span:
+                continue
+            pair = [int(a - start), int(b - start)]
+            (kept if a - start < measured_count and b - start < measured_count else predicted_links).append(
+                pair
+            )
+        result.append({**record, "links": kept, "predicted_links": predicted_links})
+    return result
+
+
+@pytest.mark.parametrize("frame_size", [(848, 480), None], ids=["display-limit", "no-limit"])
+def test_link_filter_matches_the_per_link_rule_over_a_moving_scene(frame_size):
+    rng = np.random.default_rng(11)
+    groups = []
+    for group_id in range(8):
+        n = int(rng.integers(20, 160))
+        center = rng.uniform((80, 60), (768, 420))
+        groups.append((group_id, np.arange(n) + 1000 * group_id, center + rng.normal(0, 35, (n, 2))))
+    overlay = SceneGroupOverlay()
+    meshes = []
+    update = overlay.wire.update
+    overlay.wire.update = lambda *args, **kwargs: meshes.append(update(*args, **kwargs)) or meshes[-1]
+    compared = unlimited = 0
+    for frame in range(30):
+        records = []
+        for group_id, ids, pixels in groups:
+            moved = pixels + frame * rng.normal(0, 0.8, 2) + rng.normal(0, 0.4, pixels.shape)
+            hidden = rng.random(len(ids)) < (0.3 if group_id % 2 else 0.0)
+            xyz = np.column_stack(((moved - (424, 240)) / 600 * 0.5, np.full(len(ids), 0.5)))
+            record = {
+                "id": group_id,
+                "ids": ids[~hidden].tolist(),
+                "pixels": moved[~hidden].tolist(),
+                "camera_xyz": xyz[~hidden].tolist(),
+            }
+            if group_id % 2:
+                record |= {
+                    "predicted_ids": ids[hidden].tolist(),
+                    "predicted_pixels": moved[hidden].tolist(),
+                    "predicted_camera_xyz": xyz[hidden].tolist(),
+                }
+            records.append(record)
+        drawn = overlay.update(records, frame_size=frame_size)
+        assert drawn == per_link_rule(records, meshes[-1].links, min(frame_size) / 10 if frame_size else None)
+        compared += sum(len(r["links"]) + len(r["predicted_links"]) for r in drawn)
+        unlimited += sum(
+            len(r["links"]) + len(r["predicted_links"])
+            for r in per_link_rule(records, meshes[-1].links, None)
+        )
+    # Preconditions for the comparison to mean anything: links drawn, both kinds, and the limit dropping some.
+    assert compared > 10_000 and any(r["predicted_links"] for r in drawn)
+    assert (unlimited > compared) == (frame_size is not None)
+
+
+def test_link_filter_decides_lengths_at_the_display_limit_and_record_edges_like_the_per_link_rule():
+    # 480 px tall: the limit is 48 px. Links exactly at it are kept, a hair longer dropped,
+    # and an unknown (NaN) length is kept, as the per-link comparison does. Links reaching
+    # into another record, including its first point, belong to neither.
+    pixels = [[100, 100], [148, 100], [100, 148.00000000000003], [100.1, 100.2], [float("nan"), 3]]
+    first = {"id": 3, "ids": [1, 2, 3, 4, 5], "pixels": pixels, "camera_xyz": [[0, 0, 0.5]] * 5}
+    second = {
+        "id": 4,
+        "ids": [6, 7],
+        "pixels": [[101, 101], [102, 101]],
+        "camera_xyz": [[0, 0, 0.5]] * 2,
+        "predicted_ids": [8],
+        "predicted_pixels": [[103, 101]],
+        "predicted_camera_xyz": [[0, 0, 0.5]],
+    }
+    links = np.array([[0, 1], [0, 2], [0, 3], [1, 2], [0, 4], [3, 1], [4, 5], [5, 0], [5, 6], [6, 7], [3, 7]])
+    overlay = SceneGroupOverlay()
+    overlay.wire.update = lambda *args, **kwargs: SimpleNamespace(links=links)
+    drawn = overlay.update([first, second], frame_size=(848, 480))
+    assert drawn == per_link_rule([first, second], links, 48.0)
+    assert [(r["links"], r["predicted_links"]) for r in drawn] == [
+        ([[0, 1], [0, 3], [0, 4], [3, 1]], []),
+        ([[0, 1]], [[1, 2]]),
+    ]

@@ -38,17 +38,36 @@ class RunJournal:
         self.thread.start()
 
     def emit(self, kind, **data):
+        self._emit(kind, data, {})
+
+    def emit_encoded(self, kind, **fields):
+        """``emit(kind, **{key: json.loads(text)})`` without decoding ``text``.
+
+        Precondition: each value is JSON bytes written by
+        ``json.dumps(..., allow_nan=False, separators=(",", ":"))``, so the
+        journal line is byte-identical to the decoded ``emit``'s.
+        """
+        self._emit(kind, {}, fields)
+
+    def _emit(self, kind, data, encoded_fields):
         with self.lock:
             if self.error:
                 raise RuntimeError("Rollout recording failed") from self.error
             if self.closed:
                 raise RuntimeError("Rollout journal is closed")
             event = {"sequence": self.sequence, "time_s": time.perf_counter(), "kind": kind, **data}
+            assert not event.keys() & encoded_fields.keys()
             # Serialize here to detach mutable controller/tracker state. Only
             # small metadata enters the journal; pixels use the camera writer.
-            encoded = json.dumps(event, default=_json_value, allow_nan=False, separators=(",", ":"))
+            line = json.dumps(event, default=_json_value, allow_nan=False, separators=(",", ":"))
+            if encoded_fields:
+                line = (
+                    line[:-1]
+                    + "".join(f",{json.dumps(key)}:{text.decode()}" for key, text in encoded_fields.items())
+                    + "}"
+                )
             try:
-                self.queue.put_nowait(encoded)
+                self.queue.put_nowait(line)
             except Full as exc:
                 self.error = exc
                 raise RuntimeError("Rollout event writer fell behind; recording is incomplete") from exc

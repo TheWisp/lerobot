@@ -13,7 +13,13 @@ import pytest
 
 from benchmarks.flash_tracker_experiment import run_case
 from lerobot.gui.flash_group_overlay import SceneGroupOverlay
-from lerobot.gui.flash_live_scene import live_scene_packet, loss_reason, object_evidence
+from lerobot.gui.flash_live_scene import (
+    live_scene_packet,
+    live_scene_result,
+    loss_reason,
+    object_evidence,
+    scene_depth,
+)
 from lerobot.policies.flash.depth_enhancement import (
     DepthOutput,
     LiveDepthStream,
@@ -23,6 +29,7 @@ from lerobot.policies.flash.experimental_surface_session import GrowingSurfaceCo
 from lerobot.policies.flash.live_surface_session import LiveSurfaceSession
 from lerobot.policies.flash.motion_groups import GroupConfig
 from lerobot.policies.flash.observations import LatestRGBDFrameStore
+from lerobot.policies.flash.result_record import mask_runs, result_summary
 from lerobot.policies.flash.shared_image_tracking import SharedMatchingConfig
 from lerobot.policies.flash.surface_session_config import defaults
 from lerobot.policies.flash.tracking_history import RollingHistory, decode_record, read_packet
@@ -275,29 +282,42 @@ def test_live_and_recorded_inputs_have_identical_poses_surfaces_groups_and_covar
     live = LiveSurfaceSession(settings, source, live_model)
     live_rows, maps = [], []
     history = RollingHistory(tmp_path / "history", reserve_bytes=0)
-    group_overlay = SceneGroupOverlay()
+    group_overlay, reuse_overlay = SceneGroupOverlay(), SceneGroupOverlay()
+    processing = {"decimation": False, "spatial": True, "temporal": False, "hole_filling": False}
     for i, (f, _) in enumerate(frames):
         measured_masks = live.measure_masks(f) if split_mask_measurement else None
+        # The live worker makes the mask runs and the display depth before the step, so the
+        # step must edit neither.
+        runs_before_step = mask_runs(measured_masks[1]) if measured_masks else None
+        depth_before_step = scene_depth(f)
         row, matches, mask = live.step(f, measured_masks=measured_masks)
         live_rows.append(row)
         maps.append(
             {role: live.engine.candidates[method][role].store.points.copy() for role in source.prompts}
         )
         packet = live_scene_packet(
+            f, live, row, mask, matches, group_overlay=group_overlay, depth_processing=processing
+        )
+        # The live worker hands over the display depth and mask runs it already made for this frame.
+        reused, summary = live_scene_result(
             f,
             live,
             row,
             mask,
             matches,
-            group_overlay=group_overlay,
-            depth_processing={"decimation": False, "spatial": True, "temporal": False, "hole_filling": False},
+            group_overlay=reuse_overlay,
+            depth_processing=processing,
+            depth=depth_before_step,
+            masks_rle=runs_before_step if runs_before_step is not None else mask_runs(mask),
         )
+        assert reused == packet
         history.submit(packet)
         history.queue.join()
         import struct
 
         n = struct.unpack("<I", packet[:4])[0]
         header = json.loads(packet[4 : 4 + n])
+        assert summary == result_summary(header, header["depth_bytes"])
         assert header["frame"] == f.frame_id
         assert header["time_s"] == f.source_time_s
         assert header["depth_processing"]["spatial"] is True

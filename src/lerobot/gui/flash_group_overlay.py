@@ -84,19 +84,27 @@ class SceneGroupOverlay:
         # edges. This is a display limit, never a group-membership rule.
         max_span = min(frame_size) / 10 if frame_size is not None else None
         uv = np.asarray(pixels, dtype=float).reshape(-1, 2)
+        links = np.asarray(mesh.links, dtype=np.int64).reshape(-1, 2)
+        a, b = links[:, 0], links[:, 1]
+        local = np.ones(len(links), bool)
+        if max_span is not None and len(links):
+            length = np.linalg.norm(uv[a] - uv[b], axis=1)
+            # The batched norm may round differently from a single vector's in
+            # the last bit; decide lengths at the limit with the single one.
+            for k in np.flatnonzero(np.abs(length - max_span) <= 1e-9 * max_span):
+                length[k] = np.linalg.norm(uv[a[k]] - uv[b[k]])
+            local = ~(length > max_span)
         result = []
         for record, (start, stop, measured_count) in zip(records, offsets, strict=True):
-            links, predicted_links = [], []
-            for a, b in mesh.links:
-                if not (start <= a < stop and start <= b < stop):
-                    continue
-                if max_span is not None and np.linalg.norm(uv[a] - uv[b]) > max_span:
-                    continue
-                pair = [int(a - start), int(b - start)]
-                (
-                    links if a - start < measured_count and b - start < measured_count else predicted_links
-                ).append(pair)
+            pairs = links[(a >= start) & (a < stop) & (b >= start) & (b < stop) & local] - start
+            measured_pair = (pairs[:, 0] < measured_count) & (pairs[:, 1] < measured_count)
             # Indices in predicted_links address measured points followed by
             # predicted points. Their old links survive while the points hide.
-            result.append({**record, "links": links, "predicted_links": predicted_links})
+            result.append(
+                {
+                    **record,
+                    "links": pairs[measured_pair].tolist(),
+                    "predicted_links": pairs[~measured_pair].tolist(),
+                }
+            )
         return result
