@@ -472,7 +472,7 @@
                         <button id="flash-editor-apply" onclick="applyFlashDemo()">Apply to robot</button>
                     </div>
                     <div id="flash-editor-demo-actions" class="flash-editor-actions" hidden>
-                        <input id="flash-editor-name" placeholder="Name this demo" maxlength="80" aria-label="Demo name" onchange="renameFlashDemo()">
+                        <input id="flash-editor-name" placeholder="Name this demo" maxlength="80" aria-label="Demo name" oninput="flashEditorName()" onchange="renameFlashDemo()">
                         <button id="flash-editor-save" onclick="keepFlashDemo()" title="Save demo name, objects and keyframes" disabled>Save changes</button><span id="flash-editor-save-state"></span>
                         <button id="flash-editor-run-demo" onclick="runSelectedFlashDemo()" disabled>Apply to robot</button>
                     </div>
