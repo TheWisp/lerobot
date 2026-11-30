@@ -1154,6 +1154,11 @@ def test_demo_playback_shows_the_cameras_beside_the_tracked_one(gui_page, tmp_pa
     expect(tile).to_have_count(1)
     expect(tile).to_be_visible()
     expect(page.locator("#flash-editor-cameras figcaption")).to_have_text("wrist")
+    # Neither camera recorded depth, so there is nothing to show in 3D.
+    expect(page.locator("#flash-editor-view-depth")).to_be_disabled()
+    expect(page.locator("#flash-editor-view-depth")).to_have_attribute(
+        "title", "This camera recorded no depth"
+    )
     # The wrist's own frame is painted there, not a blank or a copy of the scene.
     width, height, red, _, blue, _ = page.evaluate(
         """() => {const c=document.querySelector('#flash-editor-cameras canvas');

@@ -304,7 +304,7 @@ function openFlashDemoPlayer() {
         loadFrameData:(start,count,signal,episode)=>loadFlashDemoDisplay(dataset.id,episode,start,count,scene,signal),
         tiles:key=>tiles.get(key)||null,onPaint:(frame,episode,evidence)=>{
             if(flashEditor.player!==player)return;
-            flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;editorElement('position').value=frame;
+            flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;flashEditor.overlayCamera=camera;editorElement('position').value=frame;
             editorElement('time').textContent=`Frame ${frame} · ${source.length} frames · ${(frame/source.fps).toFixed(2)} s`;
             showFlashDemoKeyframe();drawFlashDemoMarks();
         },onHold:held=>{
@@ -389,8 +389,10 @@ async function loadFlashDemoDisplay(dataset,episode,start,count,scene,signal){
     if(rows.length!==count)throw new Error('Incomplete demo display chunk');
     return rows;
 }
+// Recorded depth shows before tracking; tracking's processed depth replaces it where saved.
+function flashDemoHasDepth(){return !!flashEditor.displaySchema||!!flashEditor.source?.depth_cameras?.includes(flashEditor.document?.camera);}
 async function setFlashDemoView(view){
-    if(view!=='2d'&&!flashEditor.displaySchema)return;
+    if(view!=='2d'&&!flashDemoHasDepth())return;
     flashEditor.player?.pause();editorElement('play').textContent='Play';
     if(view==='3d'&&!flashEditor.viewer){
         const module=await import('/static/rgbd_scene.js?v=12');
@@ -552,8 +554,8 @@ function drawFlashDemoMarks(){
     drawFlashDemoTrajectory();
     for(const mode of ['2d','3d','depth']){
         const button=editorElement('view-'+mode);
-        button.setAttribute('aria-pressed',String(view===mode));button.disabled=mode!=='2d'&&!flashEditor.displaySchema;
-        button.title=button.disabled?'Track objects to save processed depth and surfaces':'';
+        button.setAttribute('aria-pressed',String(view===mode));button.disabled=mode!=='2d'&&!flashDemoHasDepth();
+        button.title=button.disabled?'This camera recorded no depth':'';
     }
     canvas.hidden=marks.hidden=view!=='2d';scene.hidden=view!=='3d';depthCanvas.hidden=view!=='depth';
     editorElement('scene-host').hidden=view!=='3d';
@@ -569,7 +571,11 @@ function drawFlashDemoMarks(){
     const rect=canvas.getBoundingClientRect();
     Object.assign(marks.style,{width:rect.width+'px',height:rect.height+'px',left:(rect.left-host.left)+'px',top:(rect.top-host.top)+'px'});
     const ctx=marks.getContext('2d');ctx.clearRect(0,0,marks.width,marks.height);
-    const overlay=doc&&flashEditor.overlaySelection===flashDemoSelection(doc)&&flashEditor.overlay?.frame===flashEditor.frame?flashEditor.overlay:null;
+    // Tracking's results belong to the objects they were tracked for. A frame that carries only the
+    // recorded depth depends on the camera alone, so choosing objects does not blank Depth or 3D.
+    const current=flashEditor.overlay?.frame===flashEditor.frame?flashEditor.overlay:null;
+    const recordedOnly=current&&!Object.keys(current.objects||{}).length&&flashEditor.overlayCamera===doc?.camera;
+    const overlay=doc&&current&&(flashEditor.overlaySelection===flashDemoSelection(doc)||recordedOnly)?current:null;
     const groups=overlay?flashSceneGroups(overlay.scene_group_tracks,overlay.objects,
         flashGroupMode('flash-editor-groups')):[];
     for(const state of editorElement('objects').querySelectorAll('[data-object-state]')){
@@ -579,7 +585,7 @@ function drawFlashDemoMarks(){
     }
     if(view==='depth'){
         if(overlay?.depth)drawFlashDepth(depthCanvas.getContext('2d'),overlay,depthCanvas,{state:flashEditor,info:editorElement('depth-info'),highlight:false});
-        else {depthCanvas.getContext('2d').clearRect(0,0,depthCanvas.width,depthCanvas.height);editorElement('depth-info').textContent='No processed depth on this frame';}
+        else {depthCanvas.getContext('2d').clearRect(0,0,depthCanvas.width,depthCanvas.height);editorElement('depth-info').textContent='No depth on this frame';}
         return;
     }
     if(view==='3d'){

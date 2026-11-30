@@ -676,7 +676,12 @@ async def display_frames(
     count: int = Query(ge=1, le=240),
     scene: bool = False,
 ):
-    """Prefetch display evidence alongside the same bounded video chunk."""
+    """Prefetch display evidence alongside the same bounded video chunk.
+
+    A scene chunk carries tracking's processed depth and surfaces where tracking
+    saved them, and the recorded depth on every other frame, so 3D and Depth do
+    not wait for tracking.
+    """
     dataset = _dataset(dataset_id)
 
     def read():
@@ -684,42 +689,92 @@ async def display_frames(
         if start + count > source["length"]:
             raise ValueError("Display interval is outside the episode")
         destination, status = _tracking_result(dataset, episode, document, _read_settings())
-        if status["state"] != "complete" or status.get("stale"):
+        tracked = status["state"] == "complete" and not status.get("stale")
+        if scene:
+            processed = {}
+            if tracked and status.get("display_schema"):
+                for frame in range(start, start + count):
+                    path = destination / "frames" / f"{frame:06d}.json"
+                    if path.exists():
+                        observation = json.loads(path.read_text())["observation_frame"]
+                        processed[frame] = (destination / "scenes" / f"{observation:06d}.bin.gz").read_bytes()
+            return document, processed
+        if not tracked:
             return Response(json.dumps([None] * count), media_type="application/json")
-        if scene and not status.get("display_schema"):
-            raise ValueError("Track this demo again to save processed depth and surfaces")
-        rows, packets = [], []
+        rows = []
         for frame in range(start, start + count):
             path = destination / "frames" / f"{frame:06d}.json"
             result = json.loads(path.read_text()) if path.exists() else None
-            if scene:
-                packet = (
-                    (destination / "scenes" / f"{result['observation_frame']:06d}.bin.gz").read_bytes()
-                    if result
-                    else b""
-                )
-                packets.extend([struct.pack("<I", len(packet)), packet])
-            else:
-                if result:
-                    result = {key: value for key, value in result.items() if key != "objects"} | {
-                        "objects": {
-                            role: {key: value for key, value in obj.items() if key != "diagnostics"}
-                            for role, obj in result["objects"].items()
-                        }
+            if result:
+                result = {key: value for key, value in result.items() if key != "objects"} | {
+                    "objects": {
+                        role: {key: value for key, value in obj.items() if key != "diagnostics"}
+                        for role, obj in result["objects"].items()
                     }
-                rows.append(result)
-        if scene:
-            return Response(b"".join(packets), media_type="application/octet-stream")
+                }
+            rows.append(result)
         return Response(
             gzip.compress(json.dumps(rows, separators=(",", ":")).encode(), compresslevel=1),
             media_type="application/json",
             headers={"Content-Encoding": "gzip"},
         )
 
+    loop = asyncio.get_running_loop()
     try:
-        return await asyncio.get_running_loop().run_in_executor(_io, read)
+        result = await loop.run_in_executor(_io, read)
+        if not scene:
+            return result
+        document, packets = result
+        missing = [frame for frame in range(start, start + count) if frame not in packets]
+        if missing:
+            from . import datasets
+
+            # Off the editor's one-worker pool: a chunk of depth must not queue its other requests.
+            packets |= await loop.run_in_executor(
+                datasets._decode_pool(), _recorded_depth_packets, dataset, episode, document.camera, missing
+            )
     except (OSError, KeyError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
+
+    def join():  # megabytes of depth per chunk: copied off the event loop
+        return b"".join(
+            struct.pack("<I", len(packets[frame])) + packets[frame] for frame in range(start, start + count)
+        )
+
+    return Response(await loop.run_in_executor(_io, join), media_type="application/octet-stream")
+
+
+def _recorded_depth_packets(dataset, episode: int, camera: str, frames: list[int]) -> dict[int, bytes]:
+    """Scene packets of the recorded depth alone, in the wire format tracking saves, for exactly `frames`."""
+    import numpy as np
+
+    from lerobot.gui.depth_display import invalid_below_mm
+    from lerobot.policies.flash.demo_tracking import METRES_PER_UNIT, recorded_depth, recorded_rgbd
+
+    features = dataset.meta.features
+    depth_key, intrinsics, (height, width) = recorded_rgbd(features, camera)
+    first, _ = dataset.episode_rows(episode)
+    low = min(frames)
+    values, unit = recorded_depth(dataset, depth_key, range(first + low, first + max(frames) + 1))
+    # A stored "no measurement" reads back as exactly this floor in the unit it is read in.
+    # Judged after converting to metres it lands a rounding step above the floor and shows
+    # as a surface, so it is judged first.
+    floor = invalid_below_mm(features[depth_key]) * METRES_PER_UNIT["mm"] / METRES_PER_UNIT[unit]
+    measured = np.isfinite(values) & (values > floor)
+    depth = np.where(measured, values * METRES_PER_UNIT[unit], 0).astype("<f4")
+    header = {
+        "camera": {"width": width, "height": height, "intrinsics": intrinsics.tolist()},
+        "depth_source": "sensor",
+        "depth_bytes": depth[0].nbytes,
+        "objects": {},
+        "scene_group_tracks": [],
+    }
+    packets = {}
+    for frame in frames:
+        metadata = json.dumps({**header, "frame": frame}, separators=(",", ":")).encode()
+        packet = struct.pack("<I", len(metadata)) + metadata + depth[frame - low].tobytes()
+        packets[frame] = gzip.compress(packet, compresslevel=1)
+    return packets
 
 
 def _dataset(identity):
