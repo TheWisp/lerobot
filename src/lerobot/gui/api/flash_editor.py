@@ -4,6 +4,7 @@ import asyncio
 import copy
 import gzip
 import json
+import shutil
 import struct
 import sys
 import time
@@ -179,6 +180,119 @@ async def keep_demo(request: KeepDemo):
         return library
 
     return await asyncio.get_running_loop().run_in_executor(_io, write)
+
+
+class DeleteDemo(BaseModel):
+    id: str
+
+
+# Demos whose files are being removed. Removal can queue behind a Data-tab copy on the one
+# file worker, and every launch in the GUI waits on the launch lock, so a delete holds
+# that lock only to check and mark; the mark then keeps new work off the demo.
+_deleting: set[Path] = set()
+_DELETE_INCOMPLETE = "Some of this demo's files could not be deleted. Delete it again to remove the rest."
+
+
+def _demo_in_use(entry):
+    """Why this demo cannot be deleted right now, or None.
+
+    No delete starts while the editor moves the robot or records, whichever demo that is.
+    """
+    if Path(entry["root"]).resolve() in _deleting:
+        return "This demo is already being deleted"
+    if _execution_process is not None and _execution_process.returncode is None:
+        return "Stop the robot before deleting a demo"
+    if _record_process and _record_process.returncode is None:
+        return "Finish the recording before deleting a demo"
+    if (
+        _tracking_job
+        and _tracking_job[1].returncode is None
+        and Path(entry["root"]) in _tracking_job[0].parents
+    ):
+        return "Cancel tracking before deleting this demo"
+    return None
+
+
+def _open_demo(entry):
+    """A listed demo's dataset, opened to run it.
+
+    Opening a dataset whose folder is gone would create the folder and ask the Hub for
+    it, so a demo that was deleted, or is being deleted, is refused instead.
+    """
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    root = Path(entry["root"])
+    if root.resolve() in _deleting or not root.is_dir():
+        raise ValueError("This demo was deleted; choose another demo")
+    return LeRobotDataset(root.name, root=entry["root"])
+
+
+@router.post("/library/delete")
+async def delete_demo(request: DeleteDemo):
+    """Remove a demo from the list and delete its recording and tracking from disk.
+
+    Rollouts made from it stay: each keeps its own copy of the plan it ran. Only a
+    folder directly under the editor's recordings is deleted, and the list entry
+    goes last, so a delete that fails leaves the demo listed. Deleting it again
+    removes what the first attempt left behind.
+    """
+    from . import _datasets_core, datasets
+
+    loop = asyncio.get_running_loop()
+
+    def find():
+        entry = next((d for d in _read_library()["demos"] if d["id"] == request.id), None)
+        if entry is None:
+            raise HTTPException(404, "Demo no longer available")
+        reason = _demo_in_use(entry)
+        if reason:
+            raise HTTPException(409, reason)
+        root = Path(entry["root"])
+        owned = root.parent.resolve() == (EDITOR_DIR / "recordings").resolve()
+        return root, root.resolve(), owned, root.exists()
+
+    # Record, Track and Run start under this lock, so none of them starts on the demo
+    # between the check and the mark.
+    async with run._launch_lock:
+        root, mark, owned, present = await loop.run_in_executor(_io, find)
+        _deleting.add(mark)
+    try:
+        if owned and present:
+            try:
+                await loop.run_in_executor(
+                    datasets._fileops_executor,
+                    datasets._run_dataset_op,
+                    _datasets_core.delete_dataset,
+                    datasets._app_state,
+                    str(root),
+                )
+            except HTTPException as error:
+                if await loop.run_in_executor(_io, root.exists):
+                    raise
+                # The recording is out of use but some files stayed. The shared routine's
+                # message promises a sweep of dataset sources, which never visits this folder.
+                raise HTTPException(error.status_code, _DELETE_INCOMPLETE) from error
+        elif owned:
+            remnant = root.parent / f"{_datasets_core.DELETING_PREFIX}{root.name}"
+            # safe-destruct: what an earlier delete of this demo left, directly under the editor's recordings
+            await loop.run_in_executor(
+                datasets._fileops_executor, partial(shutil.rmtree, remnant, ignore_errors=True)
+            )
+            if await loop.run_in_executor(_io, remnant.exists):
+                # Still listed, so the files that stayed can be found and deleted again.
+                raise HTTPException(500, _DELETE_INCOMPLETE)
+
+        def forget():
+            library = _read_library()
+            library["demos"] = [d for d in library["demos"] if d["id"] != request.id]
+            if library.get("recent") and library["recent"]["id"] == request.id:
+                library["recent"] = None
+            atomic_json(EDITOR_DIR / "demos.json", library)
+            return library
+
+        return await loop.run_in_executor(_io, forget)
+    finally:
+        _deleting.discard(mark)
 
 
 @router.post("/record-current")
@@ -438,6 +552,8 @@ async def _track_demo(dataset, request):
     async with run._launch_lock:
 
         def inspect():
+            if Path(dataset.root).resolve() in _deleting:
+                raise ValueError("This demo is being deleted")
             document, _ = load_document(dataset, request.episode)
             if document.revision != request.revision:
                 raise ValueError("Save the current edit before tracking")
@@ -854,7 +970,6 @@ async def prepare_demo(request: PrepareDemo):
     def prepare():
         import shutil
 
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
         from lerobot.policies.flash.demo_execution import compile_demo
 
         from .robot import _make_robot_from_profile
@@ -867,7 +982,7 @@ async def prepare_demo(request: PrepareDemo):
         entry = next((item for item in entries if item["id"] == request.id), None)
         if entry is None:
             raise ValueError("Choose a saved demo")
-        dataset = LeRobotDataset(Path(entry["root"]).name, root=entry["root"])
+        dataset = _open_demo(entry)
         document, _ = load_document(dataset, entry["episode"])
         folder = document_path(dataset, entry["episode"]).with_suffix("")
         if not (folder / "latest.json").exists():
@@ -923,7 +1038,6 @@ async def apply_demo(request: ApplyDemo):
     global _preview_process, _execution_process, _execution_directory
 
     def prepare():
-        from lerobot.datasets.lerobot_dataset import LeRobotDataset
         from lerobot.policies.flash.demo_execution import PLAN_VERSION
 
         folder = EDITOR_DIR / "plans" / request.plan
@@ -940,7 +1054,7 @@ async def apply_demo(request: ApplyDemo):
         if not request.simulate and not profile.get("rest_position"):
             raise ValueError("Save a rest position in the robot profile before running a demo")
         entry = source["entry"]
-        dataset = LeRobotDataset(Path(entry["root"]).name, root=entry["root"])
+        dataset = _open_demo(entry)
         document, _ = load_document(dataset, entry["episode"])
         if document.model_dump(mode="json") != plan["document"]:
             raise ValueError("Demo changed; prepare it again")

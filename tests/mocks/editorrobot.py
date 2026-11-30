@@ -30,10 +30,16 @@ class EditorRobot(VirtualBiSO107Follower):
 
     @property
     def observation_features(self):
-        return {**self._motors_ft, "scene": (64, 96, 3)}
+        return {**self._motors_ft, **dict.fromkeys(self.cameras, (64, 96, 3))}
 
     def get_observation(self):
-        return {**super().get_observation(), "scene": np.full((64, 96, 3), 90, dtype=np.uint8)}
+        # "scene" paints 90 and each other camera 40 more than the one before it, so a
+        # test can tell whose image a row holds.
+        names = sorted(self.cameras, key=lambda name: name != "scene")
+        images = {
+            name: np.full((64, 96, 3), 90 + 40 * index, dtype=np.uint8) for index, name in enumerate(names)
+        }
+        return {**super().get_observation(), **images}
 
 
 class StereoCamera:
@@ -66,7 +72,9 @@ class StereoCamera:
         }
 
 
-def calibrated_profile(tmp_path, identity="editor-test", *, stereo=False):
+def calibrated_profile(tmp_path, identity="editor-test", *, stereo=False, wrist=False):
+    """A robot profile with one calibrated "scene" camera and, on request, an uncalibrated
+    colour-only "wrist" camera listed before it."""
     import json
 
     geometry = tmp_path / f"{identity}.json"
@@ -89,6 +97,11 @@ def calibrated_profile(tmp_path, identity="editor-test", *, stereo=False):
         "type": "editor_test_robot",
         "fields": {"id": identity, "geometry_path": str(geometry)},
         "cameras": {
+            **(
+                {"wrist": {"type": "opencv", "index_or_path": 1, "width": 96, "height": 64, "fps": 10}}
+                if wrist
+                else {}
+            ),
             "scene": {
                 **(
                     {"type": "intelrealsense", "serial_number_or_name": "test"}
@@ -98,6 +111,6 @@ def calibrated_profile(tmp_path, identity="editor-test", *, stereo=False):
                 "width": 96,
                 "height": 64,
                 "fps": 10,
-            }
+            },
         },
     }

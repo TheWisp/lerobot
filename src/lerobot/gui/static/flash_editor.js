@@ -150,17 +150,23 @@ async function refreshFlashDemoLibrary(){
 }
 function renderFlashDemoLibrary(){
     const library=flashEditor.library;
-    const key=JSON.stringify([library,flashEditor.rollouts,flashEditor.mode,flashEditor.entry?.id,!!flashEditor.recording]);
+    const key=JSON.stringify([library,flashEditor.rollouts,flashEditor.mode,flashEditor.entry?.id,!!flashEditor.recording,flashEditor.busy,!!flashEditor.trackingPid,!!flashEditor.execution?.running]);
     if(flashEditor.libraryRenderKey===key)return;
     flashEditor.libraryRenderKey=key;
     editorElement('live').setAttribute('aria-current',flashEditor.mode==='live'?'page':'false');
     editorElement('demos').replaceChildren();
     for(const entry of library.demos){
+        const open=flashEditor.entry?.id===entry.id&&flashEditor.mode==='demo';
+        const row=document.createElement('div');row.className='flash-demo-row';
         const button=editorButton(entry.name,()=>openFlashDemoEntry(entry));button.className='flash-demo-nav';
-        button.setAttribute('aria-current',flashEditor.entry?.id===entry.id&&flashEditor.mode==='demo'?'page':'false');
+        button.setAttribute('aria-current',open?'page':'false');
         button.disabled=!!flashEditor.recording;
         const date=document.createElement('small');date.textContent=new Date(entry.created_at*1000).toLocaleString();button.append(date);
-        editorElement('demos').append(button);
+        // The server refuses any demo still in use; this only greys out what the page already knows.
+        const remove=editorButton('×',()=>deleteFlashDemo(entry));remove.className='flash-demo-delete';
+        remove.setAttribute('aria-label','Delete '+entry.name);remove.title='Delete demo';
+        remove.disabled=flashEditor.busy||!!flashEditor.recording||!!flashEditor.execution?.running||(open&&!!flashEditor.trackingPid);
+        row.append(button,remove);editorElement('demos').append(row);
     }
     if(!library.demos.length){const hint=document.createElement('p');hint.textContent='Record with teleop, then choose Finish recording to save your demo here.';editorElement('demos').append(hint);}
     editorElement('rollouts').replaceChildren();
@@ -214,6 +220,24 @@ async function showFlashDemoViewer(){
     editorElement('live-host').append(viewer);editorElement('live-host').hidden=false;editorElement('image-host').hidden=true;
     startObsStreamViewer();
 }
+async function deleteFlashDemo(entry){
+    if(!entry||flashEditor.busy||flashEditor.recording)return;
+    if(!await Dialogs.confirm(`"${entry.name}" and its tracking are deleted from disk. Rollouts made from it stay.`,{
+        title:'Delete demo?',confirmLabel:'Delete',danger:true}))return;
+    flashEditor.busy=true;renderFlashEditor();
+    // Removing files can wait behind a copy running in the Data tab.
+    editorStatus(`Deleting ${entry.name}…`);
+    try{
+        flashEditor.library=await editorRequest('/api/run/flash/editor/library/delete',{id:entry.id});
+        if(flashEditor.mode==='demo'&&flashEditor.entry?.id===entry.id){
+            flashEditor.player?.close();flashEditor.player=null;
+            // Unsaved edits belong to the deleted demo; never write them back.
+            Object.assign(flashEditor,{mode:'live',entry:null,document:null,dataset:null,dirty:false});
+        }
+        editorStatus(`Deleted ${entry.name}.`);
+    }catch(error){editorStatus(error.message);}
+    finally{flashEditor.busy=false;renderFlashEditor();}
+}
 function flashEditorName() {if(flashEditor.document){flashEditor.document.name=editorElement('name').value.trim()||'Untitled demo';editorChanged();}}
 async function renameFlashDemo(){flashEditorName();await keepFlashDemo();}
 async function openFlashEditorDataset(path,episode=0) {
@@ -259,14 +283,26 @@ function openFlashDemoPlayer() {
     const canvas=editorElement('image');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
     editorElement('play').disabled=true;editorElement('position').disabled=true;
     editorElement('image-host').hidden=false;editorElement('live-host').hidden=true;
+    editorElement('cameras').replaceChildren();editorElement('cameras').hidden=true;
     if(!camera){editorStatus('This episode has no camera frames. Add a camera in Robot Setup before recording a demo.');return false;}
     if(source.cameras[camera].dtype!=='video'){
         editorStatus('This camera was stored as individual images. Record with video enabled to use the shared episode player.');return false;
     }
+    // Objects are picked and tracked on one camera; the others (a wrist camera) play beside it.
+    const tiles=new Map([[camera,canvas]]);
+    for(const [key,feature] of Object.entries(source.cameras)){
+        if(key===camera||feature.dtype!=='video')continue;
+        const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
+        const view=document.createElement('canvas');[view.height,view.width]=feature.shape;
+        const name=key.replace(/^observation\.images\./,'');view.setAttribute('aria-label',`${name} camera`);
+        const caption=document.createElement('figcaption');caption.textContent=name;
+        tile.append(view,caption);editorElement('cameras').append(tile);tiles.set(key,view);
+    }
+    editorElement('cameras').hidden=tiles.size<2;
     const selection=flashDemoSelection(flashEditor.document), scene=flashEditor.view!=='2d';
-    const player=ChunkPlayer.create({datasetId:dataset.id,fps:source.fps,length:source.length,cameras:[camera],profile:'native',
+    const player=ChunkPlayer.create({datasetId:dataset.id,fps:source.fps,length:source.length,cameras:[...tiles.keys()],profile:'native',
         loadFrameData:(start,count,signal,episode)=>loadFlashDemoDisplay(dataset.id,episode,start,count,scene,signal),
-        tiles:()=>editorElement('image'),onPaint:(frame,episode,evidence)=>{
+        tiles:key=>tiles.get(key)||null,onPaint:(frame,episode,evidence)=>{
             if(flashEditor.player!==player)return;
             flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;editorElement('position').value=frame;
             editorElement('time').textContent=`Frame ${frame} · ${source.length} frames · ${(frame/source.fps).toFixed(2)} s`;
