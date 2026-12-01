@@ -159,6 +159,32 @@ async def test_apply_rejects_edited_demo_before_camera_or_motors(prepared, monke
 
 
 @pytest.mark.asyncio
+async def test_prepare_rejects_a_listed_demo_whose_files_are_gone_without_recreating_them(prepared):
+    ds, _ = prepared
+    # What a delete that could not finish leaves: still listed, its folder moved away.
+    shutil.rmtree(ds.root)
+    with pytest.raises(HTTPException, match="This demo was deleted"):
+        await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    # Opening the missing dataset would have created its folder again, and the next
+    # delete would have found a folder that is not a recording.
+    assert not ds.root.exists()
+
+
+@pytest.mark.asyncio
+async def test_apply_rejects_a_plan_whose_demo_was_deleted_without_recreating_it(prepared, monkeypatch):
+    ds, _ = prepared
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    shutil.rmtree(ds.root)
+    launch = AsyncMock()
+    monkeypatch.setattr(flash_tracking, "start_worker", launch)
+    with pytest.raises(HTTPException, match="This demo was deleted"):
+        await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    launch.assert_not_called()
+    # Opening the missing dataset would have created its folder again.
+    assert not ds.root.exists()
+
+
+@pytest.mark.asyncio
 async def test_apply_rejects_old_execution_rules_before_camera_or_motors(prepared, monkeypatch):
     result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
     path = flash_editor.EDITOR_DIR / "plans" / result["plan"] / "plan.json"
@@ -262,7 +288,7 @@ def test_apply_starts_robot_directly_and_shows_execution(
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
     if entry_point == "demo":
-        page.locator("#flash-editor-demos button").click()
+        page.locator("#flash-editor-demos .flash-demo-nav").click()
         expect(page.locator("#flash-editor-edit-view")).to_be_visible()
         page.locator("#flash-editor-run-demo").click()
         expect(page.locator("#flash-editor-live-actions")).to_be_visible()

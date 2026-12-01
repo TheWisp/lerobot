@@ -70,6 +70,21 @@ class DemoDocument(BaseModel):
         return self
 
 
+def aligned_depth_key(features: dict, camera: str) -> str | None:
+    """The one recorded depth channel registered to this colour camera, or None.
+
+    Tracking and the editor's depth views both read depth through this, so a
+    camera offered for either is one the other can read too.
+    """
+    aligned = [
+        key
+        for key, feature in features.items()
+        if feature.get("info", {}).get("is_depth_map")
+        and feature.get("info", {}).get("camera", {}).get("aligned_to") == camera
+    ]
+    return aligned[0] if len(aligned) == 1 else None
+
+
 def episode_source(dataset, episode: int) -> dict:
     if isinstance(episode, bool) or not 0 <= episode < dataset.meta.total_episodes:
         raise ValueError("Episode is outside this dataset")
@@ -108,6 +123,9 @@ def episode_source(dataset, episode: int) -> dict:
         "robot_type": source["robot_type"],
         "robot_geometry": source["robot_geometry"],
         "cameras": cameras,
+        # Colour cameras recorded with a depth map beside them. A demo may also hold
+        # colour-only streams (a wrist camera) that cannot be tracked on.
+        "depth_cameras": [key for key in cameras if aligned_depth_key(features, key)],
         "has_robot": "observation.state" in features and "action" in features,
     }
 
@@ -129,7 +147,12 @@ def load_document(dataset, episode: int) -> tuple[DemoDocument, dict]:
     document = (
         DemoDocument.model_validate_json(path.read_text())
         if path.exists()
-        else DemoDocument(source=source["identity"], camera=next(iter(source["cameras"]), ""))
+        # A new demo opens on a camera that has depth when there is one, whatever order
+        # the cameras were recorded in.
+        else DemoDocument(
+            source=source["identity"],
+            camera=next(iter(source["depth_cameras"] or source["cameras"]), ""),
+        )
     )
     if document.source != source["identity"]:
         raise ValueError("The episode has changed; reopen it before editing")

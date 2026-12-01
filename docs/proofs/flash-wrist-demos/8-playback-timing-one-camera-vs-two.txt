@@ -1,0 +1,17 @@
+Opening, seeking and playing "demo with wrist" with one camera (main) and with two (this change)
+
+A copy of the demo recorded 27 Nov 2026 on the SO-107 rig (robot profile white_left_wrist):
+666 rows at 30 fps, top camera 848x480 and wrist camera 640x480, both stored as video.
+Measured 30 Nov 2026 on the desktop the rig is attached to, in the demo editor driven by
+headless Chromium, three runs of each revision, alternating. main is 2017dee4e and plays the
+top camera only; this change, at the code these files were added with, plays the wrist
+camera beside it.
+
+                                          main (one camera)      this change (two cameras)
+  click on the demo to first image, s     2.50  2.55  2.56       2.51  2.53  2.56
+  seek to row 450 from a fresh open, s    0.21  0.21  0.22       0.28  0.28  0.26
+  rows shown per second over 15 s of Play 29.91  29.89  29.92    29.96  29.91  29.88
+  times playback held over 50 ms          0     0     0             0     0     0
+
+Each column is one run.
+Not measured: memory held by the page, and a browser other than headless Chromium.

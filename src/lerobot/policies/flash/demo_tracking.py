@@ -14,11 +14,58 @@ from pathlib import Path
 
 import numpy as np
 
-from .demo_document import DemoDocument, atomic_json, load_document
+from .demo_document import DemoDocument, aligned_depth_key, atomic_json, load_document
 from .live_surface_session import LIVE_METHOD, LiveSurfaceSession
 from .observations import RGBDFrame
 from .pipeline_version import PIPELINE_VERSION
 from .surface_session_config import defaults, validate
+
+METRES_PER_UNIT = {"m": 1.0, "mm": 0.001}
+
+
+def recorded_rgbd(features: dict, camera: str) -> tuple[str, np.ndarray, tuple[int, int]]:
+    """The colour camera's aligned depth channel, intrinsics and (height, width), as recorded."""
+    feature = features[camera]
+    calibration = feature.get("info", {}).get("camera", {}).get("intrinsics")
+    if calibration is None:
+        raise ValueError("This camera has no recorded intrinsics. Record with a calibrated RGB-D camera.")
+    depth_key = aligned_depth_key(features, camera)
+    if depth_key is None:
+        raise ValueError("Select a color camera with exactly one recorded, color-aligned depth channel")
+    intrinsics = np.array(
+        [
+            [calibration["fx"], 0, calibration["cx"]],
+            [0, calibration["fy"], calibration["cy"]],
+            [0, 0, 1],
+        ],
+        dtype=np.float64,
+    )
+    shape = (calibration["height"], calibration["width"])
+    if tuple(feature["shape"][:2]) != shape or tuple(features[depth_key]["shape"][:2]) != shape:
+        raise ValueError("Recorded camera calibration, RGB and depth sizes disagree")
+    return depth_key, intrinsics, shape
+
+
+def recorded_depth(dataset, depth_key: str, rows: range) -> tuple[np.ndarray, str]:
+    """Recorded depth for absolute dataset rows as it is read, and the unit it is in.
+
+    Depth stored as images is read from its own column, so the episode's colour
+    videos are not decoded for it; the unit follows the reader's rule (the
+    stored unit, else the dataset's output unit).
+    """
+    feature = dataset.meta.features[depth_key]
+    if feature["dtype"] != "image":
+        values = np.stack([dataset[row][depth_key].numpy().squeeze() for row in rows])
+        return values.astype(np.float32), dataset.depth_output_unit
+    stored = feature.get("info", {}).get("depth_unit") or dataset.depth_output_unit
+    column = dataset.hf_dataset.select_columns([depth_key])[rows.start : rows.stop][depth_key]
+    return np.stack([value.numpy().squeeze() for value in column]).astype(np.float32), stored
+
+
+def recorded_depth_m(dataset, depth_key: str, rows: range) -> np.ndarray:
+    """Recorded depth in metres for absolute dataset rows: the values DemoFrames gives tracking."""
+    values, unit = recorded_depth(dataset, depth_key, rows)
+    return values * METRES_PER_UNIT[unit]
 
 
 class DemoFrames:
@@ -27,33 +74,8 @@ class DemoFrames:
         self.first, self.length = dataset.episode_rows(episode)
         features = dataset.meta.features
         camera = features[document.camera]
-        calibration = camera.get("info", {}).get("camera", {}).get("intrinsics")
-        if calibration is None:
-            raise ValueError("This camera has no recorded intrinsics. Record with a calibrated RGB-D camera.")
-        aligned = [
-            key
-            for key, feature in features.items()
-            if feature.get("info", {}).get("is_depth_map")
-            and feature.get("info", {}).get("camera", {}).get("aligned_to") == document.camera
-        ]
-        if len(aligned) != 1:
-            raise ValueError("Select a color camera with exactly one recorded, color-aligned depth channel")
-        self.depth_key = aligned[0]
-        self.intrinsics = np.array(
-            [
-                [calibration["fx"], 0, calibration["cx"]],
-                [0, calibration["fy"], calibration["cy"]],
-                [0, 0, 1],
-            ],
-            dtype=np.float64,
-        )
-        self.scale = {"m": 1.0, "mm": 0.001}[dataset.depth_output_unit]
-        self.shape = (calibration["height"], calibration["width"])
-        if (
-            tuple(camera["shape"][:2]) != self.shape
-            or tuple(features[self.depth_key]["shape"][:2]) != self.shape
-        ):
-            raise ValueError("Recorded camera calibration, RGB and depth sizes disagree")
+        self.depth_key, self.intrinsics, self.shape = recorded_rgbd(features, document.camera)
+        self.scale = METRES_PER_UNIT[dataset.depth_output_unit]
         self.stereo = camera.get("info", {}).get("stereo")
         self.stereo_geometry = None
         if self.stereo:

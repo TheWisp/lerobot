@@ -10,7 +10,7 @@ import pytest
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from lerobot.gui.flash_live_scene import object_evidence
 from lerobot.policies.flash.demo_document import DemoKeyframe, DemoObject, load_document
-from lerobot.policies.flash.demo_tracking import DemoFrames, track_demo
+from lerobot.policies.flash.demo_tracking import DemoFrames, recorded_depth_m, track_demo
 from lerobot.policies.flash.live_surface_session import LIVE_METHOD, LiveSurfaceSession
 from lerobot.policies.flash.surface_session_config import defaults
 from tests.policies.flash.test_shared_image_tracking import frame, masks
@@ -135,6 +135,83 @@ def test_missing_alignment_is_not_guessed(rgbd_episode):
     del rgbd_episode.meta.features["observation.images.camera_depth"]["info"]["camera"]["aligned_to"]
     with pytest.raises(ValueError, match="color-aligned"):
         DemoFrames(rgbd_episode, 0, document)
+
+
+def test_recorded_depth_reads_the_metres_tracking_reads(rgbd_episode):
+    """The depth views read only the depth column; it must be the depth tracking is given."""
+    document, _ = load_document(rgbd_episode, 0)
+    expected = np.stack([frame.metric_depth() for frame in DemoFrames(rgbd_episode, 0, document)])
+    first, length = rgbd_episode.episode_rows(0)
+    depth = recorded_depth_m(rgbd_episode, "observation.images.camera_depth", range(first, first + length))
+    assert depth.dtype == np.float32 and expected.max() > 0
+    np.testing.assert_array_equal(depth, expected)
+
+
+def video_depth_episode(root, hole=None):
+    """Four RGB-D frames with the depth stored as video; ``hole`` is a region without a measurement.
+
+    Four, not fewer: the encoder hands a two-frame depth video to the muxer without
+    timestamps on some runs, and the muxer may then refuse it.
+    """
+    first = frame(0)
+    height, width = first.depth.shape
+    k = first.intrinsics
+    camera = {
+        "intrinsics": {
+            "width": width,
+            "height": height,
+            "fx": k[0, 0],
+            "fy": k[1, 1],
+            "cx": k[0, 2],
+            "cy": k[1, 2],
+        }
+    }
+    stream = {"dtype": "video", "names": ["height", "width", "channels"]}
+    dataset = LeRobotDataset.create(
+        repo_id="test/demo-rgbd-video",
+        root=root,
+        fps=10,
+        use_videos=True,
+        features={
+            "observation.images.camera": {**stream, "shape": (height, width, 3), "info": {"camera": camera}},
+            "observation.images.camera_depth": {
+                **stream,
+                "shape": (height, width, 1),
+                "info": {
+                    "is_depth_map": True,
+                    "camera": {**camera, "aligned_to": "observation.images.camera"},
+                },
+            },
+        },
+    )
+    for index in range(4):
+        current = frame(index)
+        depth = current.depth.copy()
+        if hole:
+            depth[hole] = 0
+        dataset.add_frame(
+            {
+                "task": "test",
+                "observation.images.camera": current.rgb,
+                "observation.images.camera_depth": depth[..., None],
+            }
+        )
+    dataset.save_episode()
+    dataset.finalize()
+    dataset = LeRobotDataset("test/demo-rgbd-video", root=dataset.root)
+    assert dataset.meta.features["observation.images.camera_depth"]["dtype"] == "video"
+    return dataset
+
+
+def test_recorded_depth_stored_as_video_reads_the_metres_tracking_reads(tmp_path):
+    """Depth stored as video has no column to read; it is decoded, and must still be tracking's depth."""
+    dataset = video_depth_episode(tmp_path / "rgbd-video")
+    document, _ = load_document(dataset, 0)
+    expected = np.stack([frame.metric_depth() for frame in DemoFrames(dataset, 0, document)])
+    start, length = dataset.episode_rows(0)
+    depth = recorded_depth_m(dataset, "observation.images.camera_depth", range(start, start + length))
+    assert depth.dtype == np.float32 and expected.max() > 0
+    np.testing.assert_array_equal(depth, expected)
 
 
 def test_regenerated_depth_keeps_metric_units(rgbd_episode):

@@ -1,5 +1,6 @@
 """Display actual shared-tracker evidence on its recorded source frame."""
 
+import numpy as np
 import pytest
 from playwright.sync_api import expect
 
@@ -157,6 +158,159 @@ def test_tracked_episode_overlay_and_keyframe_edits(gui_page, rgbd_episode, tmp_
     assert page.request.get(url + "&start=0&count=4").json() == [None] * 4
     assert page.request.get(url + "&start=2&count=4").status == 400
     assert page.request.get(url + "&start=0&count=241").status == 422
+
+
+def test_recorded_depth_shows_a_missing_measurement_as_none(tmp_path):
+    """Depth stored as video reads a pixel without a measurement back as the nearest
+    depth it can store. The depth views must show it as no depth, not as a surface."""
+    import gzip
+    import json
+    import struct
+
+    from lerobot.policies.flash.demo_tracking import recorded_depth_m
+    from tests.policies.flash.test_demo_tracking import video_depth_episode
+
+    hole = (slice(10, 20), slice(30, 50))
+    dataset = video_depth_episode(tmp_path / "holes", hole=hole)
+    start, _ = dataset.episode_rows(0)
+    stored = recorded_depth_m(dataset, "observation.images.camera_depth", range(start + 1, start + 2))[0]
+    assert (stored[hole] > 0).all()  # what a reader gets without the rule under test
+
+    packet = gzip.decompress(
+        flash_editor._recorded_depth_packets(dataset, 0, "observation.images.camera", [1])[1]
+    )
+    length = struct.unpack("<I", packet[:4])[0]
+    header = json.loads(packet[4 : 4 + length])
+    depth = np.frombuffer(packet[4 + length :], "<f4").reshape(stored.shape)
+    assert header["frame"] == 1 and header["depth_bytes"] == depth.nbytes
+    assert (depth[hole] == 0).all()
+    measured = np.ones(stored.shape, bool)
+    measured[hole] = False
+    np.testing.assert_array_equal(depth[measured], stored[measured])
+
+
+def test_untracked_demo_shows_its_recorded_depth(gui_page, rgbd_episode):  # noqa: F811
+    from tests.policies.flash.test_shared_image_tracking import frame
+
+    atomic_json(
+        flash_editor.EDITOR_DIR / "demos.json",
+        {
+            "recent": None,
+            "demos": [
+                {
+                    "id": "untracked",
+                    "root": str(rgbd_episode.root),
+                    "episode": 0,
+                    "created_at": 1,
+                    "name": "Untracked",
+                }
+            ],
+        },
+    )
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    base = page.url.split("#")[0].rstrip("/")
+    page.goto(f"{base}/#/flash/editor")
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
+    page.locator("#flash-editor-position").fill("2")
+    page.wait_for_function("flashEditor.player.state().lastPainted === 2")
+    assert page.evaluate("flashEditor.displaySchema") is False
+
+    expect(page.locator("#flash-editor-view-depth")).to_be_enabled()
+    page.locator("#flash-editor-view-depth").click()
+    page.wait_for_function(
+        "flashEditor.overlay?.frame === 2 && flashEditor.overlay?.depth?.length === 128*96"
+    )
+    expect(page.locator("#flash-editor-depth")).to_be_visible()
+    expect(page.locator("#flash-editor-depth-info")).to_contain_text("RealSense depth")
+    depth = page.evaluate("Array.from(flashEditor.overlay.depth)")
+    np.testing.assert_allclose(depth, frame(2).metric_depth().ravel(), atol=1e-6)
+
+    page.locator("#flash-editor-view-3d").click()
+    expect(page.locator("#flash-editor-scene")).to_be_visible()
+    page.locator("#flash-editor-position").fill("3")
+    page.wait_for_function(
+        "flashEditor.overlay?.frame === 3 && flashEditor.overlay?.depth?.length === 128*96"
+    )
+    # Nothing was tracked, so nothing pretends to be.
+    assert page.evaluate("Object.keys(flashEditor.overlay.objects).length") == 0
+    assert errors == []
+
+
+def test_recorded_depth_stays_when_an_object_is_added(gui_page, rgbd_episode):  # noqa: F811
+    atomic_json(
+        flash_editor.EDITOR_DIR / "demos.json",
+        {
+            "recent": None,
+            "demos": [
+                {
+                    "id": "untracked",
+                    "root": str(rgbd_episode.root),
+                    "episode": 0,
+                    "created_at": 1,
+                    "name": "Untracked",
+                }
+            ],
+        },
+    )
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    base = page.url.split("#")[0].rstrip("/")
+    page.goto(f"{base}/#/flash/editor")
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
+    page.locator("#flash-editor-view-depth").click()
+    expect(page.locator("#flash-editor-depth-info")).to_contain_text("RealSense depth")
+
+    page.locator("#flash-editor-object-name").fill("left")
+    page.locator("#flash-editor-add-object").click()
+    expect(page.locator("#flash-editor-object-count")).to_have_text("1 / 3")
+    # What the camera measured does not depend on which objects are chosen.
+    expect(page.locator("#flash-editor-depth-info")).to_contain_text("RealSense depth")
+    page.locator("#flash-editor-view-3d").click()
+    expect(page.locator("#flash-editor-scene")).to_be_visible()
+    assert errors == []
+
+
+def test_frames_before_tracking_starts_show_recorded_depth(gui_page, rgbd_episode):  # noqa: F811
+    import gzip
+    import json
+    import struct
+
+    from tests.policies.flash.test_shared_image_tracking import frame
+
+    atomic_json(
+        flash_editor.EDITOR_DIR / "settings.json",
+        flash_editor.EditorSettings(depth_source="sensor").model_dump(),
+    )
+    document, _ = load_document(rgbd_episode, 0)
+    document.objects = [DemoObject(id="object_1", name="left"), DemoObject(id="object_2", name="right")]
+    document.reference_frame = 1  # tracking measures frames 1..3 only
+    document = save_document(rgbd_episode, 0, document)
+    folder = document_path(rgbd_episode, 0).with_suffix("")
+    track_demo(rgbd_episode, 0, document, folder / "result", mask_source=Masks())
+    atomic_json(folder / "latest.json", {"directory": "result"})
+    base = gui_page.url.split("#")[0].rstrip("/")
+    assert gui_page.request.post(f"{base}/api/datasets", data={"local_path": str(rgbd_episode.root)}).ok
+
+    response = gui_page.request.get(
+        f"{base}/api/run/flash/editor/display?dataset_id={rgbd_episode.root}&episode=0&start=0&count=4&scene=true"
+    )
+    assert response.ok, response.text()
+    body, offset, packets = response.body(), 0, []
+    while offset < len(body):
+        (length,) = struct.unpack_from("<I", body, offset)
+        packet = gzip.decompress(body[offset + 4 : offset + 4 + length])
+        offset += 4 + length
+        (size,) = struct.unpack_from("<I", packet)
+        header = json.loads(packet[4 : 4 + size])
+        depth = np.frombuffer(packet[4 + size : 4 + size + header["depth_bytes"]], "<f4")
+        packets.append((header, depth))
+    assert [sorted(header["objects"]) for header, _ in packets] == [[], *[["object_1", "object_2"]] * 3]
+    np.testing.assert_allclose(packets[0][1], frame(0).metric_depth().ravel(), atol=1e-6)
 
 
 @pytest.mark.asyncio

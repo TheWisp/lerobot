@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,39 +82,51 @@ def child_observation_namespace(tmp_path, monkeypatch):
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(startup), str(root / "src"), str(root)]))
 
 
-@pytest.fixture
-def episode(tmp_path, request):
+WRIST_BLUE = (0, 0, 220)
+
+
+def _record_episode(root, frames=10, wrist=False, others=None):
+    """A demo the editor can open. The wrist stream, when asked for, is flat blue so
+    a test can tell its frames from the scene camera's red ones. ``others`` names more
+    cameras, each with its (height, width) and flat colour."""
+    images = {"dtype": "video", "names": ["height", "width", "channels"]}
+    features = {
+        "observation.state": {"dtype": "float32", "shape": (2,), "names": ["joint.pos", "gripper.pos"]},
+        "action": {"dtype": "float32", "shape": (2,), "names": ["joint.pos", "gripper.pos"]},
+        "observation.images.scene": {**images, "shape": (64, 96, 3)},
+    }
+    others = {"wrist": ((48, 64), WRIST_BLUE)} if wrist else (others or {})
+    for name, (shape, _) in others.items():
+        features[f"observation.images.{name}"] = {**images, "shape": (*shape, 3)}
     dataset = LeRobotDataset.create(
         repo_id="test/editor",
-        root=tmp_path / "demo",
+        root=root,
         fps=10,
         robot_type="virtual_bi_so107",
         use_videos=True,
-        features={
-            "observation.state": {"dtype": "float32", "shape": (2,), "names": ["joint.pos", "gripper.pos"]},
-            "action": {"dtype": "float32", "shape": (2,), "names": ["joint.pos", "gripper.pos"]},
-            "observation.images.scene": {
-                "dtype": "video",
-                "shape": (64, 96, 3),
-                "names": ["height", "width", "channels"],
-            },
-        },
+        features=features,
     )
-    for frame in range(getattr(request, "param", 10)):
+    for frame in range(frames):
         rgb = np.zeros((64, 96, 3), dtype=np.uint8)
         rgb[:, :, 0] = (20 + frame * 20) % 256
         rgb[15:30, 20:40, 1] = 200
-        dataset.add_frame(
-            {
-                "task": "move the cube",
-                "observation.state": np.array([frame, 0], dtype=np.float32),
-                "action": np.array([frame, 1], dtype=np.float32),
-                "observation.images.scene": rgb,
-            }
-        )
+        values = {
+            "task": "move the cube",
+            "observation.state": np.array([frame, 0], dtype=np.float32),
+            "action": np.array([frame, 1], dtype=np.float32),
+            "observation.images.scene": rgb,
+        }
+        for name, (shape, colour) in others.items():
+            values[f"observation.images.{name}"] = np.full((*shape, 3), colour, dtype=np.uint8)
+        dataset.add_frame(values)
     dataset.save_episode()
     dataset.finalize()
     return LeRobotDataset("test/editor", root=dataset.root)
+
+
+@pytest.fixture
+def episode(tmp_path, request):
+    return _record_episode(tmp_path / "demo", frames=getattr(request, "param", 10))
 
 
 def test_document_survives_reopen_and_rejects_stale_edits(episode):
@@ -305,7 +318,7 @@ def test_single_keyframe_does_not_freeze_playback(gui_page, episode, tmp_path, r
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-demos button").click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.player?.state().lastPainted === 2")
     if remove_key:
         expect(page.locator("#flash-editor-full-recording")).not_to_be_checked()
@@ -355,7 +368,7 @@ def test_saved_keyframe_references_follow_playback_not_new_key_choice(gui_page, 
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-demos button").click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
     keys = page.locator("#flash-editor-keys")
     expect(keys).to_contain_text("Keyframe 2")
     expect(keys).to_contain_text("Relative to World (robot base)")
@@ -511,7 +524,7 @@ def test_typed_demo_name_is_an_unsaved_change(gui_page, episode):
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-demos button").click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
     expect(page.locator("#flash-editor-play")).to_be_enabled(timeout=30_000)
     name, save = page.get_by_label("Demo name", exact=True), page.locator("#flash-editor-save")
     expect(save).to_be_disabled()
@@ -530,15 +543,69 @@ def test_typed_demo_name_is_an_unsaved_change(gui_page, episode):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stereo", [False, True])
-async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkeypatch, stereo):
+async def test_a_demo_stores_each_of_two_wrist_cameras_with_its_own_image(tmp_path, monkeypatch):
+    from lerobot.gui.api._run_core import get_run_output_tail
+
+    monkeypatch.setattr(flash_editor, "_record_process", None)
+    monkeypatch.setattr(flash_editor, "_recording", None)
+    profile = calibrated_profile(tmp_path, stereo=True)
+    wrists = {
+        name: {"type": "opencv", "index_or_path": index, "width": 96, "height": 64, "fps": 10}
+        for name, index in (("left_wrist", 1), ("right_wrist", 2))
+    }
+    profile["cameras"] = {**wrists, **profile["cameras"]}
+    launched = await flash_editor.record(
+        run.RecordRequest(
+            robot=profile,
+            teleop={"type": "scripted_bimanual_ee", "fields": {"id": "editor-test", "shape": "circle"}},
+            repo_id="test/two-wrists",
+            root=str(tmp_path / "two-wrists"),
+            single_task="circle",
+            fps=30,
+            episode_time_s=1,
+            play_sounds=False,
+        )
+    )
+    try:
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            status = (await flash_editor.recording())["recording"]
+            if not status["running"]:
+                break
+            await asyncio.sleep(0.1)
+        else:
+            pytest.fail(f"Recorder did not finish: {get_run_output_tail(40)}")
+        assert status["returncode"] == 0, "\n".join(get_run_output_tail(40)["lines"])
+        dataset = LeRobotDataset("test/two-wrists", root=launched["root"])
+        document, source = load_document(dataset, 0)
+        assert list(source["cameras"]) == [
+            "observation.images.left_wrist",
+            "observation.images.right_wrist",
+            "observation.images.scene",
+        ]
+        assert document.camera == "observation.images.scene"
+        assert dataset.num_frames >= 5
+        for index in range(dataset.num_frames):
+            row = dataset[index]
+            # The virtual robot paints the left wrist 130 and the right 170: each
+            # stream must hold its own camera's image.
+            for name, shade in (("left_wrist", 130), ("right_wrist", 170)):
+                np.testing.assert_allclose(row[f"observation.images.{name}"].numpy() * 255, shade, atol=2)
+    finally:
+        if (await flash_editor.recording())["recording"]["running"]:
+            await flash_editor.stop(flash_editor.StopRecording(pid=launched["pid"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stereo", "wrist"), [(False, False), (True, False), (True, True)])
+async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkeypatch, stereo, wrist):
     from lerobot.gui.api._run_core import get_run_output_tail
 
     monkeypatch.setattr(flash_editor, "_record_process", None)
     monkeypatch.setattr(flash_editor, "_recording", None)
     launched = await flash_editor.record(
         run.RecordRequest(
-            robot=calibrated_profile(tmp_path, stereo=stereo),
+            robot=calibrated_profile(tmp_path, stereo=stereo, wrist=wrist),
             teleop={"type": "scripted_bimanual_ee", "fields": {"id": "editor-test", "shape": "circle"}},
             repo_id="test/virtual-demo",
             root=str(tmp_path / "virtual-demo"),
@@ -570,7 +637,15 @@ async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkey
             from lerobot.policies.flash.demo_tracking import DemoFrames
 
             document, source = load_document(dataset, 0)
-            assert list(source["cameras"]) == ["observation.images.scene"]
+            colour = (
+                ["observation.images.wrist", "observation.images.scene"]
+                if wrist
+                else ["observation.images.scene"]
+            )
+            assert list(source["cameras"]) == colour
+            # The wrist stream is listed first and has no depth: the demo must still
+            # open on the camera it can be tracked with.
+            assert document.camera == "observation.images.scene"
             frames = DemoFrames(dataset, 0, document)
             frames.require_depth_source("foundation_stereo")
             assert frames.stereo_geometry[2] == 0.05
@@ -585,6 +660,10 @@ async def test_editor_records_virtual_robot_through_real_writer(tmp_path, monkey
                 # RGB from the IR snapshot, not attach the IR pair to that image.
                 np.testing.assert_allclose(current.rgb, value, atol=2)
                 assert current.source_time_s == pytest.approx((sequence - 1) * 0.103, abs=1e-9)
+                if wrist:
+                    # The wrist stream holds the wrist camera's own image, which the
+                    # virtual robot paints 130.
+                    np.testing.assert_allclose(row["observation.images.wrist"].numpy() * 255, 130, atol=2)
     finally:
         if (await flash_editor.recording())["recording"]["running"]:
             await flash_editor.stop(flash_editor.StopRecording(pid=launched["pid"]))
@@ -673,7 +752,7 @@ def test_record_stop_auto_opens_episode_in_editor(gui_page, tmp_path, monkeypatc
         expect(page.locator("#flash-editor-save")).to_be_disabled()
         page.reload()
         expect(page.locator("#flash-editor-demos")).to_contain_text("Circle demo")
-        page.locator("#flash-editor-demos button").click()
+        page.locator("#flash-editor-demos .flash-demo-nav").click()
         expect(page.locator("#flash-editor-edit-view")).to_be_visible()
         expect(page.locator("#flash-editor-name")).to_have_value("Circle demo")
         assert page.request.get(f"{base}/api/run/status").json()["running"] is False
@@ -809,3 +888,442 @@ def test_settings_saved_with_a_recording_rate_still_load():
     saved = {"robot": "", "teleop": "", "camera": "", "fps": 10, "pipeline_settings": defaults()}
     (flash_editor.EDITOR_DIR / "settings.json").write_text(json.dumps({**saved, "depth_source": "sensor"}))
     assert "fps" not in flash_editor._read_settings().model_dump()
+
+
+def _listed_demos(episode, *identities, recent=None):
+    """Copy the fixture episode to where the editor records, once per demo, and list them."""
+    import shutil
+
+    entries = []
+    for identity in identities:
+        root = flash_editor.EDITOR_DIR / "recordings" / identity
+        shutil.copytree(episode.root, root)
+        entries.append(
+            {"id": identity, "root": str(root), "episode": 0, "created_at": 1, "name": f"Demo {identity}"}
+        )
+    library = {"recent": next((dict(e) for e in entries if e["id"] == recent), None), "demos": entries}
+    atomic_json(flash_editor.EDITOR_DIR / "demos.json", library)
+    return {e["id"]: Path(e["root"]) for e in entries}
+
+
+@pytest.fixture
+def no_editor_jobs(monkeypatch):
+    for name in (
+        "_recording",
+        "_record_process",
+        "_tracking_job",
+        "_execution_process",
+        "_execution_directory",
+    ):
+        monkeypatch.setattr(flash_editor, name, None)
+
+
+@pytest.fixture
+def dataset_registry(monkeypatch):
+    """The open-dataset registry a running server owns; deleting a demo closes it there."""
+    from lerobot.gui.api import datasets
+    from lerobot.gui.frame_cache import FrameCache
+    from lerobot.gui.state import AppState
+
+    monkeypatch.setattr(datasets, "_app_state", AppState(frame_cache=FrameCache(max_bytes=1_000_000)))
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_demo_removes_its_recording_and_keeps_rollouts(
+    episode, no_editor_jobs, dataset_registry
+):
+    roots = _listed_demos(episode, "doomed", "kept", recent="doomed")
+    rollout = flash_editor.EDITOR_DIR / "rollouts" / f"rollout-{'0' * 32}"
+    atomic_json(rollout / "run.json", {"demo_id": "doomed", "state": "complete", "created_at": 1})
+
+    library = await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+
+    assert [d["id"] for d in library["demos"]] == ["kept"]
+    assert not roots["doomed"].exists()
+    assert (roots["kept"] / "meta" / "info.json").is_file()
+    assert (rollout / "run.json").is_file()
+    # The last recording must not come back on the next read of the list.
+    assert library["recent"] is None
+    assert await flash_editor.library() == library
+    with pytest.raises(HTTPException) as error:
+        await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+    assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "job, refused",
+    [
+        ("recording", True),
+        ("tracking it", True),
+        ("running it on the robot", True),
+        # Stop robot takes the lock a delete holds, so the robot moving at all refuses it.
+        ("running another demo", True),
+        ("returning the robot to rest", True),
+        ("finished tracking it", False),
+    ],
+)
+async def test_a_demo_in_use_is_not_deleted(
+    episode, no_editor_jobs, dataset_registry, monkeypatch, job, refused
+):
+    roots = _listed_demos(episode, "doomed")
+    running = SimpleNamespace(returncode=None)
+    if job == "recording":
+        # A demo is listed only once its recorder has exited, so this is another take.
+        monkeypatch.setattr(
+            flash_editor, "_recording", {"id": "new", "root": str(roots["doomed"].parent / "new")}
+        )
+        monkeypatch.setattr(flash_editor, "_record_process", running)
+    elif job.endswith("tracking it"):
+        process = running if job == "tracking it" else SimpleNamespace(returncode=0)
+        monkeypatch.setattr(
+            flash_editor, "_tracking_job", (roots["doomed"] / "flash" / "v1" / "result", process)
+        )
+    elif job == "returning the robot to rest":
+        monkeypatch.setattr(flash_editor, "_execution_process", running)
+        monkeypatch.setattr(
+            flash_editor, "_execution_directory", flash_editor.EDITOR_DIR / "rest-moves" / "move"
+        )
+    else:
+        rollout = flash_editor.EDITOR_DIR / "rollouts" / f"rollout-{'1' * 32}"
+        demo = "doomed" if job == "running it on the robot" else "another"
+        atomic_json(rollout / "run.json", {"demo_id": demo, "state": "running", "created_at": 1})
+        monkeypatch.setattr(flash_editor, "_execution_process", running)
+        monkeypatch.setattr(flash_editor, "_execution_directory", rollout)
+
+    if refused:
+        with pytest.raises(HTTPException) as error:
+            await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+        assert error.value.status_code == 409
+        assert (roots["doomed"] / "meta" / "info.json").is_file()
+        assert [d["id"] for d in (await flash_editor.library())["demos"]] == ["doomed"]
+    else:
+        await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+        assert not roots["doomed"].exists()
+
+
+@pytest.mark.asyncio
+async def test_deleting_again_removes_what_a_failed_delete_left_behind(
+    episode, no_editor_jobs, dataset_registry, monkeypatch
+):
+    import shutil
+
+    roots = _listed_demos(episode, "doomed")
+    remnant = roots["doomed"].parent / ".deleting-doomed"
+    remove = shutil.rmtree
+
+    def busy_once(path, ignore_errors=False, **kwargs):
+        if not ignore_errors:
+            raise OSError(16, "Device or resource busy", str(path))
+        return remove(path, ignore_errors=ignore_errors, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", busy_once)
+    with pytest.raises(HTTPException) as error:
+        await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+    assert "Delete it again" in error.value.detail
+    # Out of use, still listed, and its files are waiting under a hidden name.
+    assert not roots["doomed"].exists() and remnant.is_dir()
+    assert [d["id"] for d in (await flash_editor.library())["demos"]] == ["doomed"]
+
+    # While the files still cannot be removed the demo stays listed: the list is the
+    # only thing that still points at them.
+    monkeypatch.setattr(shutil, "rmtree", lambda path, ignore_errors=False, **kwargs: None)
+    with pytest.raises(HTTPException) as error:
+        await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+    assert "Delete it again" in error.value.detail and remnant.is_dir()
+    assert [d["id"] for d in (await flash_editor.library())["demos"]] == ["doomed"]
+
+    monkeypatch.setattr(shutil, "rmtree", remove)
+    library = await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+
+    assert library["demos"] == []
+    assert not remnant.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_delete_waiting_for_the_file_worker_holds_up_no_launch(
+    episode, no_editor_jobs, dataset_registry
+):
+    import threading
+
+    from lerobot.gui.api import datasets
+
+    roots = _listed_demos(episode, "doomed")
+    opened = LeRobotDataset("test/editor", root=roots["doomed"])
+    finish_copy = threading.Event()
+    # A copy running in the Data tab: the one file worker is taken.
+    datasets._fileops_executor.submit(finish_copy.wait, 30)
+    try:
+        delete = asyncio.create_task(flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed")))
+        for _ in range(500):
+            if roots["doomed"].resolve() in flash_editor._deleting:
+                break
+            await asyncio.sleep(0.01)
+        assert not delete.done() and roots["doomed"].exists()
+        # Teleoperate, Record, Track and Run all start under this lock.
+        assert not run._launch_lock.locked()
+        # Nothing new starts on the demo that is going away.
+        with pytest.raises(HTTPException, match="already being deleted"):
+            await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+        with pytest.raises(HTTPException, match="being deleted"):
+            await flash_editor._track_demo(
+                opened, flash_editor.TrackDemo(dataset_id="doomed", episode=0, revision=1)
+            )
+        with pytest.raises(ValueError, match="was deleted"):
+            flash_editor._open_demo({"root": str(roots["doomed"])})
+    finally:
+        finish_copy.set()
+    library = await delete
+    assert library["demos"] == [] and not roots["doomed"].exists()
+    assert flash_editor._deleting == set()
+
+
+@pytest.mark.asyncio
+async def test_a_demo_whose_dataset_is_busy_stays_listed_and_on_disk(
+    episode, no_editor_jobs, dataset_registry
+):
+    from lerobot.gui.api import datasets
+
+    roots = _listed_demos(episode, "doomed")
+    # What an edit being applied to it from the Data tab holds.
+    async with datasets._app_state.get_lock(str(roots["doomed"])):
+        with pytest.raises(HTTPException) as error:
+            await flash_editor.delete_demo(flash_editor.DeleteDemo(id="doomed"))
+    assert error.value.status_code == 423 and "busy" in error.value.detail
+    assert (roots["doomed"] / "meta" / "info.json").is_file()
+    assert [d["id"] for d in (await flash_editor.library())["demos"]] == ["doomed"]
+
+
+@pytest.mark.asyncio
+async def test_a_demo_outside_the_recordings_folder_is_unlisted_but_left_on_disk(
+    episode, no_editor_jobs, dataset_registry
+):
+    entry = {"id": "elsewhere", "root": str(episode.root), "episode": 0, "created_at": 1, "name": "Elsewhere"}
+    atomic_json(flash_editor.EDITOR_DIR / "demos.json", {"recent": None, "demos": [entry]})
+
+    library = await flash_editor.delete_demo(flash_editor.DeleteDemo(id="elsewhere"))
+
+    assert library["demos"] == []
+    assert (episode.root / "meta" / "info.json").is_file()
+
+
+def test_each_listed_demo_deletes_from_its_own_row(gui_page, episode, no_editor_jobs, monkeypatch):
+    from playwright.sync_api import expect
+
+    from lerobot.gui.api import datasets
+
+    def registered(root):
+        return any(Path(d.root).resolve() == root.resolve() for d in datasets._app_state.datasets.values())
+
+    def delete(name):
+        page.get_by_role("button", name=f"Delete {name}", exact=True).click()
+        dialog = page.locator("dialog.app-dialog")
+        expect(dialog).to_contain_text(name)
+        dialog.get_by_role("button", name="Delete", exact=True).click()
+        expect(page.locator("#flash-editor-status")).to_have_text(f"Deleted {name}.")
+
+    roots = _listed_demos(episode, "doomed", "other", "kept")
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    demos = page.locator("#flash-editor-demos .flash-demo-nav")
+    demos.filter(has_text="Demo doomed").click()
+    page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
+    # A demo with one camera has nothing to show beside it.
+    expect(page.locator("#flash-editor-cameras")).to_be_hidden()
+    assert registered(roots["doomed"])
+
+    # Cancelling the question deletes nothing.
+    page.get_by_role("button", name="Delete Demo other", exact=True).click()
+    page.locator("dialog.app-dialog").get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.locator("dialog.app-dialog")).to_be_hidden()
+    expect(demos).to_have_count(3)
+    assert (roots["other"] / "meta" / "info.json").is_file()
+
+    # A delete the server refuses says why and leaves the demo listed.
+    tracking = (roots["other"] / "flash" / "v1" / "result", SimpleNamespace(returncode=None))
+    monkeypatch.setattr(flash_editor, "_tracking_job", tracking)
+    page.get_by_role("button", name="Delete Demo other", exact=True).click()
+    page.locator("dialog.app-dialog").get_by_role("button", name="Delete", exact=True).click()
+    expect(page.locator("#flash-editor-status")).to_have_text("Cancel tracking before deleting this demo")
+    expect(demos).to_have_count(3)
+    assert (roots["other"] / "meta" / "info.json").is_file()
+    monkeypatch.setattr(flash_editor, "_tracking_job", None)
+
+    # Deleting another demo leaves the open one open.
+    delete("Demo other")
+    expect(demos).to_have_text([re.compile("^Demo doomed"), re.compile("^Demo kept")])
+    expect(page.locator("#flash-editor-title")).to_have_text("Demo doomed")
+    assert page.evaluate("flashEditor.player !== null")
+    assert not roots["other"].exists()
+
+    # An edit not yet saved goes with the open demo: nothing is left to save into a deleted folder.
+    page.evaluate("editorChanged()")  # what every edit to the open demo calls
+    expect(page.locator("#flash-editor-save")).to_be_enabled()
+    delete("Demo doomed")
+    expect(page.locator("#flash-editor-title")).to_have_text("Live")
+    expect(demos).to_have_text([re.compile("^Demo kept")])
+    assert page.evaluate("flashEditor.dirty") is False
+    assert not roots["doomed"].exists()
+    assert not registered(roots["doomed"])
+    assert (roots["kept"] / "meta" / "info.json").is_file()
+    assert errors == []
+
+
+def test_delete_is_greyed_out_while_the_robot_moves(gui_page, episode, no_editor_jobs, monkeypatch):
+    from playwright.sync_api import expect
+
+    _listed_demos(episode, "kept")
+    move = flash_editor.EDITOR_DIR / "rest-moves" / "move"
+    move.mkdir(parents=True)
+    moving = SimpleNamespace(returncode=None, pid=1)
+    monkeypatch.setattr(flash_editor, "_execution_directory", move)
+    monkeypatch.setattr(flash_editor, "_execution_process", moving)
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    remove = page.get_by_role("button", name="Delete Demo kept", exact=True)
+    expect(remove).to_be_disabled()
+    # The list is drawn again when the robot stops, not only when the demos change.
+    moving.returncode = 0
+    expect(remove).to_be_enabled()
+
+
+def test_demo_playback_shows_the_cameras_beside_the_tracked_one(gui_page, tmp_path, no_editor_jobs):
+    from playwright.sync_api import expect
+
+    _listed_demos(_record_episode(tmp_path / "demo", wrist=True), "wrist")
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    page.wait_for_function("flashEditor.player?.state().lastPainted >= 0")
+
+    assert page.evaluate("flashEditor.document.camera") == "observation.images.scene"
+    tile = page.locator("#flash-editor-cameras canvas")
+    expect(tile).to_have_count(1)
+    expect(tile).to_be_visible()
+    expect(page.locator("#flash-editor-cameras figcaption")).to_have_text("wrist")
+    # Neither camera recorded depth, so there is nothing to show in 3D.
+    expect(page.locator("#flash-editor-view-depth")).to_be_disabled()
+    expect(page.locator("#flash-editor-view-depth")).to_have_attribute(
+        "title", "This camera recorded no depth"
+    )
+    # The wrist's own frame is painted there, not a blank or a copy of the scene.
+    width, height, red, _, blue, _ = page.evaluate(
+        """() => {const c=document.querySelector('#flash-editor-cameras canvas');
+        return [c.width,c.height,...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data];}"""
+    )
+    assert (width, height) == (64, 48)
+    assert blue > 150 and red < 80, (red, blue)
+    assert errors == []
+
+
+def test_two_wrist_cameras_each_play_in_a_tile_that_stays_in_view(gui_page, tmp_path, no_editor_jobs):
+    from playwright.sync_api import expect
+
+    # Taller than wide, so two of them at the column's width are higher than the stage.
+    cameras = {"left_wrist": ((96, 64), (0, 0, 220)), "right_wrist": ((96, 64), (0, 200, 0))}
+    _listed_demos(_record_episode(tmp_path / "demo", others=cameras), "wrists")
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
+
+    expect(page.locator("#flash-editor-cameras figcaption")).to_have_text(["left_wrist", "right_wrist"])
+    painted = page.evaluate(
+        """() => [...document.querySelectorAll('#flash-editor-cameras canvas')].map(c =>
+            [...c.getContext('2d').getImageData(c.width>>1,c.height>>1,1,1).data].slice(0,3))"""
+    )
+    (_, left_green, left_blue), (_, right_green, right_blue) = painted
+    assert left_blue > 150 and left_green < 80, painted
+    assert right_green > 130 and right_blue < 80, painted
+    # Neither camera is pushed out of the column: the tiles share its height.
+    column = page.locator("#flash-editor-cameras").bounding_box()
+    tiles = [tile.bounding_box() for tile in page.locator(".flash-editor-camera-tile").all()]
+    assert tiles[0]["y"] + tiles[0]["height"] <= tiles[1]["y"]
+    assert tiles[1]["y"] + tiles[1]["height"] <= column["y"] + column["height"] + 1
+    assert all(tile["height"] > 40 for tile in tiles)
+    assert errors == []
+
+
+def test_divider_sizes_the_other_cameras_and_is_remembered(gui_page, tmp_path, no_editor_jobs):
+    import shutil
+
+    from playwright.sync_api import expect
+
+    roots = _listed_demos(_record_episode(tmp_path / "demo", wrist=True), "wrist")
+    alone = _record_episode(tmp_path / "alone")
+    shutil.copytree(alone.root, roots["wrist"].parent / "alone")
+    library = flash_editor._read_library()
+    library["demos"].append(
+        {
+            "id": "alone",
+            "root": str(roots["wrist"].parent / "alone"),
+            "episode": 0,
+            "created_at": 2,
+            "name": "Demo alone",
+        }
+    )
+    atomic_json(flash_editor.EDITOR_DIR / "demos.json", library)
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def open_demo(name):
+        page.locator("#flash-editor-demos .flash-demo-nav").filter(has_text=name).click()
+        page.wait_for_function(
+            "name => flashEditor.mode === 'demo' && flashEditor.entry?.name === name"
+            " && flashEditor.player?.state().lastPainted >= 0",
+            arg=name,
+        )
+
+    def width(selector):
+        return page.locator(selector).bounding_box()["width"]
+
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    open_demo("Demo wrist")
+    divider = page.locator("#flash-editor-cameras-divider")
+    expect(divider).to_be_visible()
+    cameras, main = width("#flash-editor-cameras"), width("#flash-editor-image-host")
+
+    handle = divider.bounding_box()
+    page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + handle["width"] / 2 - 60, handle["y"] + handle["height"] / 2, steps=4)
+    page.mouse.up()
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 60, abs=2)
+    assert width("#flash-editor-image-host") == pytest.approx(main - 60, abs=2)
+    assert float(divider.get_attribute("aria-valuenow")) == pytest.approx(cameras + 60, abs=2)
+
+    divider.focus()
+    page.keyboard.press("ArrowRight")
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 40, abs=2)
+
+    # A demo with one camera has nothing to divide; the next demo with a wrist gets the chosen width.
+    open_demo("Demo alone")
+    expect(divider).to_be_hidden()
+    page.reload()
+    open_demo("Demo wrist")
+    expect(divider).to_be_visible()
+    assert width("#flash-editor-cameras") == pytest.approx(cameras + 40, abs=2)
+
+    # Objects are picked on the main view, so the other cameras never take more than half.
+    divider.focus()
+    page.keyboard.press("End")
+    assert width("#flash-editor-cameras") == pytest.approx(width(".flash-editor-stage") / 2, abs=2)
+    assert divider.get_attribute("aria-valuenow") == divider.get_attribute("aria-valuemax")
+    page.keyboard.press("Home")
+    assert width("#flash-editor-cameras") == pytest.approx(
+        float(divider.get_attribute("aria-valuemin")), abs=2
+    )
+    assert width("#flash-editor-cameras") > 0
+    assert errors == []

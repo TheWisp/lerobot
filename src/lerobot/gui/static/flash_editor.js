@@ -150,17 +150,23 @@ async function refreshFlashDemoLibrary(){
 }
 function renderFlashDemoLibrary(){
     const library=flashEditor.library;
-    const key=JSON.stringify([library,flashEditor.rollouts,flashEditor.mode,flashEditor.entry?.id,!!flashEditor.recording]);
+    const key=JSON.stringify([library,flashEditor.rollouts,flashEditor.mode,flashEditor.entry?.id,!!flashEditor.recording,flashEditor.busy,!!flashEditor.trackingPid,!!flashEditor.execution?.running]);
     if(flashEditor.libraryRenderKey===key)return;
     flashEditor.libraryRenderKey=key;
     editorElement('live').setAttribute('aria-current',flashEditor.mode==='live'?'page':'false');
     editorElement('demos').replaceChildren();
     for(const entry of library.demos){
+        const open=flashEditor.entry?.id===entry.id&&flashEditor.mode==='demo';
+        const row=document.createElement('div');row.className='flash-demo-row';
         const button=editorButton(entry.name,()=>openFlashDemoEntry(entry));button.className='flash-demo-nav';
-        button.setAttribute('aria-current',flashEditor.entry?.id===entry.id&&flashEditor.mode==='demo'?'page':'false');
+        button.setAttribute('aria-current',open?'page':'false');
         button.disabled=!!flashEditor.recording;
         const date=document.createElement('small');date.textContent=new Date(entry.created_at*1000).toLocaleString();button.append(date);
-        editorElement('demos').append(button);
+        // The server refuses any demo still in use; this only greys out what the page already knows.
+        const remove=editorButton('×',()=>deleteFlashDemo(entry));remove.className='flash-demo-delete';
+        remove.setAttribute('aria-label','Delete '+entry.name);remove.title='Delete demo';
+        remove.disabled=flashEditor.busy||!!flashEditor.recording||!!flashEditor.execution?.running||(open&&!!flashEditor.trackingPid);
+        row.append(button,remove);editorElement('demos').append(row);
     }
     if(!library.demos.length){const hint=document.createElement('p');hint.textContent='Record with teleop, then choose Finish recording to save your demo here.';editorElement('demos').append(hint);}
     editorElement('rollouts').replaceChildren();
@@ -214,6 +220,24 @@ async function showFlashDemoViewer(){
     editorElement('live-host').append(viewer);editorElement('live-host').hidden=false;editorElement('image-host').hidden=true;
     startObsStreamViewer();
 }
+async function deleteFlashDemo(entry){
+    if(!entry||flashEditor.busy||flashEditor.recording)return;
+    if(!await Dialogs.confirm(`"${entry.name}" and its tracking are deleted from disk. Rollouts made from it stay.`,{
+        title:'Delete demo?',confirmLabel:'Delete',danger:true}))return;
+    flashEditor.busy=true;renderFlashEditor();
+    // Removing files can wait behind a copy running in the Data tab.
+    editorStatus(`Deleting ${entry.name}…`);
+    try{
+        flashEditor.library=await editorRequest('/api/run/flash/editor/library/delete',{id:entry.id});
+        if(flashEditor.mode==='demo'&&flashEditor.entry?.id===entry.id){
+            flashEditor.player?.close();flashEditor.player=null;
+            // Unsaved edits belong to the deleted demo; never write them back.
+            Object.assign(flashEditor,{mode:'live',entry:null,document:null,dataset:null,dirty:false});
+        }
+        editorStatus(`Deleted ${entry.name}.`);
+    }catch(error){editorStatus(error.message);}
+    finally{flashEditor.busy=false;renderFlashEditor();}
+}
 function flashEditorName() {if(flashEditor.document){flashEditor.document.name=editorElement('name').value.trim()||'Untitled demo';editorChanged();}}
 async function renameFlashDemo(){flashEditorName();await keepFlashDemo();}
 async function openFlashEditorDataset(path,episode=0) {
@@ -259,16 +283,30 @@ function openFlashDemoPlayer() {
     const canvas=editorElement('image');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
     editorElement('play').disabled=true;editorElement('position').disabled=true;
     editorElement('image-host').hidden=false;editorElement('live-host').hidden=true;
+    editorElement('cameras').replaceChildren();editorElement('cameras').hidden=editorElement('cameras-divider').hidden=true;
     if(!camera){editorStatus('This episode has no camera frames. Add a camera in Robot Setup before recording a demo.');return false;}
     if(source.cameras[camera].dtype!=='video'){
         editorStatus('This camera was stored as individual images. Record with video enabled to use the shared episode player.');return false;
     }
+    // Objects are picked and tracked on one camera; the others (a wrist camera) play beside it.
+    const tiles=new Map([[camera,canvas]]);
+    for(const [key,feature] of Object.entries(source.cameras)){
+        if(key===camera||feature.dtype!=='video')continue;
+        const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
+        const view=document.createElement('canvas');[view.height,view.width]=feature.shape;
+        tile.style.aspectRatio=`${view.width} / ${view.height}`;
+        const name=key.replace(/^observation\.images\./,'');view.setAttribute('aria-label',`${name} camera`);
+        const caption=document.createElement('figcaption');caption.textContent=name;
+        tile.append(view,caption);editorElement('cameras').append(tile);tiles.set(key,view);
+    }
+    editorElement('cameras').hidden=editorElement('cameras-divider').hidden=tiles.size<2;
+    flashEditor.fitCameras?.();
     const selection=flashDemoSelection(flashEditor.document), scene=flashEditor.view!=='2d';
-    const player=ChunkPlayer.create({datasetId:dataset.id,fps:source.fps,length:source.length,cameras:[camera],profile:'native',
+    const player=ChunkPlayer.create({datasetId:dataset.id,fps:source.fps,length:source.length,cameras:[...tiles.keys()],profile:'native',
         loadFrameData:(start,count,signal,episode)=>loadFlashDemoDisplay(dataset.id,episode,start,count,scene,signal),
-        tiles:()=>editorElement('image'),onPaint:(frame,episode,evidence)=>{
+        tiles:key=>tiles.get(key)||null,onPaint:(frame,episode,evidence)=>{
             if(flashEditor.player!==player)return;
-            flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;editorElement('position').value=frame;
+            flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;flashEditor.overlayCamera=camera;editorElement('position').value=frame;
             editorElement('time').textContent=`Frame ${frame} · ${source.length} frames · ${(frame/source.fps).toFixed(2)} s`;
             showFlashDemoKeyframe();drawFlashDemoMarks();
         },onHold:held=>{
@@ -353,8 +391,10 @@ async function loadFlashDemoDisplay(dataset,episode,start,count,scene,signal){
     if(rows.length!==count)throw new Error('Incomplete demo display chunk');
     return rows;
 }
+// Recorded depth shows before tracking; tracking's processed depth replaces it where saved.
+function flashDemoHasDepth(){return !!flashEditor.displaySchema||!!flashEditor.source?.depth_cameras?.includes(flashEditor.document?.camera);}
 async function setFlashDemoView(view){
-    if(view!=='2d'&&!flashEditor.displaySchema)return;
+    if(view!=='2d'&&!flashDemoHasDepth())return;
     flashEditor.player?.pause();editorElement('play').textContent='Play';
     if(view==='3d'&&!flashEditor.viewer){
         const module=await import('/static/rgbd_scene.js?v=12');
@@ -516,8 +556,8 @@ function drawFlashDemoMarks(){
     drawFlashDemoTrajectory();
     for(const mode of ['2d','3d','depth']){
         const button=editorElement('view-'+mode);
-        button.setAttribute('aria-pressed',String(view===mode));button.disabled=mode!=='2d'&&!flashEditor.displaySchema;
-        button.title=button.disabled?'Track objects to save processed depth and surfaces':'';
+        button.setAttribute('aria-pressed',String(view===mode));button.disabled=mode!=='2d'&&!flashDemoHasDepth();
+        button.title=button.disabled?'This camera recorded no depth':'';
     }
     canvas.hidden=marks.hidden=view!=='2d';scene.hidden=view!=='3d';depthCanvas.hidden=view!=='depth';
     editorElement('scene-host').hidden=view!=='3d';
@@ -533,7 +573,11 @@ function drawFlashDemoMarks(){
     const rect=canvas.getBoundingClientRect();
     Object.assign(marks.style,{width:rect.width+'px',height:rect.height+'px',left:(rect.left-host.left)+'px',top:(rect.top-host.top)+'px'});
     const ctx=marks.getContext('2d');ctx.clearRect(0,0,marks.width,marks.height);
-    const overlay=doc&&flashEditor.overlaySelection===flashDemoSelection(doc)&&flashEditor.overlay?.frame===flashEditor.frame?flashEditor.overlay:null;
+    // Tracking's results belong to the objects they were tracked for. A frame that carries only the
+    // recorded depth depends on the camera alone, so choosing objects does not blank Depth or 3D.
+    const current=flashEditor.overlay?.frame===flashEditor.frame?flashEditor.overlay:null;
+    const recordedOnly=current&&!Object.keys(current.objects||{}).length&&flashEditor.overlayCamera===doc?.camera;
+    const overlay=doc&&current&&(flashEditor.overlaySelection===flashDemoSelection(doc)||recordedOnly)?current:null;
     const groups=overlay?flashSceneGroups(overlay.scene_group_tracks,overlay.objects,
         flashGroupMode('flash-editor-groups')):[];
     for(const state of editorElement('objects').querySelectorAll('[data-object-state]')){
@@ -543,7 +587,7 @@ function drawFlashDemoMarks(){
     }
     if(view==='depth'){
         if(overlay?.depth)drawFlashDepth(depthCanvas.getContext('2d'),overlay,depthCanvas,{state:flashEditor,info:editorElement('depth-info'),highlight:false});
-        else {depthCanvas.getContext('2d').clearRect(0,0,depthCanvas.width,depthCanvas.height);editorElement('depth-info').textContent='No processed depth on this frame';}
+        else {depthCanvas.getContext('2d').clearRect(0,0,depthCanvas.width,depthCanvas.height);editorElement('depth-info').textContent='No depth on this frame';}
         return;
     }
     if(view==='3d'){
@@ -816,8 +860,48 @@ function initFlashOutputDivider(){
     new ResizeObserver(()=>resize(preferred,false)).observe(main);
 }
 
+// The main view and the column of other cameras share the stage; the divider moves the boundary.
+function initFlashCamerasDivider(){
+    const handle=editorElement('cameras-divider'),cameras=editorElement('cameras'),stage=handle.parentElement;
+    const storage='flash-editor-cameras-width',least=120,step=20;
+    let preferred=Number(localStorage.getItem(storage))||0;
+    const resize=(width,persist=true)=>{
+        if(cameras.hidden||!stage.clientWidth)return;
+        // The main view keeps at least half of the stage: objects are picked on it.
+        const maximum=Math.max(least,stage.clientWidth/2),value=Math.max(least,Math.min(width,maximum));
+        cameras.style.flex=`0 0 ${value}px`;cameras.style.maxWidth='none';
+        handle.setAttribute('aria-valuemin',String(least));
+        handle.setAttribute('aria-valuemax',String(Math.round(maximum)));
+        handle.setAttribute('aria-valuenow',String(Math.round(value)));
+        if(persist){preferred=value;localStorage.setItem(storage,String(value));}
+        drawFlashDemoMarks();
+    };
+    // Until someone drags it the column keeps its stylesheet width.
+    flashEditor.fitCameras=()=>{if(preferred)resize(preferred,false);};
+    handle.addEventListener('pointerdown',event=>{
+        event.preventDefault();handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');
+        const x=event.clientX,width=cameras.getBoundingClientRect().width;
+        const move=e=>resize(width+x-e.clientX);
+        const finish=()=>{
+            handle.classList.remove('dragging');
+            handle.removeEventListener('pointermove',move);
+            handle.removeEventListener('pointerup',finish);handle.removeEventListener('pointercancel',finish);
+        };
+        handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',finish);handle.addEventListener('pointercancel',finish);
+    });
+    handle.addEventListener('keydown',event=>{
+        if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
+            event.preventDefault();
+            const width=cameras.getBoundingClientRect().width;
+            resize(event.key==='Home'?least:event.key==='End'?Infinity:width+(event.key==='ArrowLeft'?step:-step));
+        }
+    });
+    new ResizeObserver(()=>flashEditor.fitCameras()).observe(stage);
+}
+
 document.addEventListener('DOMContentLoaded',()=>{
     initFlashOutputDivider();
+    initFlashCamerasDivider();
     const handle=editorElement('library-divider'),section=editorElement('demo-section'),sidebar=editorElement('sidebar');
     const resize=height=>{
         const maximum=Math.max(100,sidebar.clientHeight-220),value=Math.max(100,Math.min(height,maximum));
