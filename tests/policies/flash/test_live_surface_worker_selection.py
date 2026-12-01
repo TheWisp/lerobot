@@ -153,8 +153,8 @@ def test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pau
     )
     monkeypatch.setattr(
         flash_live_scene,
-        "live_scene_packet",
-        lambda frame, live, row, *args, **kwargs: flash_live_scene.encode_rgbd_scene(frame, row),
+        "live_scene_result",
+        lambda frame, live, row, *args, **kwargs: (flash_live_scene.encode_rgbd_scene(frame, row), None),
     )
     worker.run(
         tmp_path,

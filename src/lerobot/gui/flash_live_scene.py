@@ -5,8 +5,10 @@ import struct
 
 import cv2
 import numpy as np
+import orjson
 
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION
+from lerobot.policies.flash.result_record import mask_runs, result_summary
 
 from .flash_pose_overlay import reference_axes
 
@@ -60,9 +62,17 @@ def encode_rgbd_image(frame, rgb_format):
     return encoded.tobytes()
 
 
-def encode_rgbd_scene(frame, header, *, rgb_format="png", encoded_rgb=None):
+def scene_depth(frame):
+    """The scene packet's depth: metric float32, zero where the camera has no depth."""
     depth = frame.metric_depth()
-    depth = np.where(np.isfinite(depth) & (depth > 0), depth, 0).astype("<f4")
+    return np.where(np.isfinite(depth) & (depth > 0), depth, 0).astype("<f4")
+
+
+def encode_rgbd_scene(frame, header, *, rgb_format="png", encoded_rgb=None, depth=None):
+    """Precondition: ``encoded_rgb`` and ``depth``, when given, are ``encode_rgbd_image(frame, rgb_format)``
+    and ``scene_depth(frame)`` of this ``frame``."""
+    if depth is None:
+        depth = scene_depth(frame)
     before = frame.depth_before_filters
     before_bytes = before.astype("<u2", copy=False).tobytes() if before is not None else b""
     if encoded_rgb is None:
@@ -84,7 +94,13 @@ def encode_rgbd_scene(frame, header, *, rgb_format="png", encoded_rgb=None):
         "base_from_camera": frame.base_from_camera.tolist(),
         "calibration_version": frame.calibration_version,
     }
-    metadata = json.dumps(header, allow_nan=False, separators=(",", ":")).encode()
+    # Compact JSON, about ten times faster than the standard library on this
+    # header. Unlike json.dumps(allow_nan=False), NaN and infinities become null
+    # and text is UTF-8 rather than ASCII.
+    try:
+        metadata = orjson.dumps(header, option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS)
+    except TypeError:  # An integer beyond 64 bits or a lone surrogate, which json.dumps writes.
+        metadata = json.dumps(header, allow_nan=False, separators=(",", ":")).encode()
     return struct.pack("<I", len(metadata)) + metadata + depth.tobytes() + before_bytes + encoded_rgb
 
 
@@ -119,14 +135,15 @@ def object_evidence(result, method):
     }
 
 
-def frame_evidence(row, masks):
+def frame_evidence(row, masks, masks_rle=None):
+    """Precondition: ``masks_rle``, when given, is ``mask_runs(masks)``."""
     # Preserve the exact masks, including holes. Display contours alone cannot
     # reproduce the observation supplied to the pipeline.
-    runs = {}
-    for role, mask in masks.items():
-        edges = np.flatnonzero(np.diff(np.pad(mask.ravel().astype(np.int8), (1, 1))))
-        runs[role] = np.column_stack((edges[::2], edges[1::2] - edges[::2])).tolist()
-    return {"evidence_schema": 1, "result": row, "masks_rle": runs}
+    return {
+        "evidence_schema": 1,
+        "result": row,
+        "masks_rle": mask_runs(masks) if masks_rle is None else masks_rle,
+    }
 
 
 def live_scene_packet(
@@ -142,6 +159,44 @@ def live_scene_packet(
     rgb_format="png",
     encoded_rgb=None,
 ):
+    return live_scene_result(
+        frame,
+        live,
+        row,
+        masks,
+        matches,
+        group_overlay=group_overlay,
+        depth_processing=depth_processing,
+        depth_source=depth_source,
+        rgb_format=rgb_format,
+        encoded_rgb=encoded_rgb,
+    )[0]
+
+
+def live_scene_result(
+    frame,
+    live,
+    row,
+    masks,
+    matches=None,
+    *,
+    group_overlay=None,
+    depth_processing=None,
+    depth_source="sensor",
+    rgb_format="png",
+    encoded_rgb=None,
+    depth=None,
+    masks_rle=None,
+):
+    """``(packet, summary)``: ``live_scene_packet`` and the history's ``result_summary`` of its header.
+
+    Precondition: ``encoded_rgb``, ``depth`` and ``masks_rle``, when given, are
+    ``encode_rgbd_image(frame, rgb_format)``, ``scene_depth(frame)`` and
+    ``mask_runs(masks)``, so a caller that already made them for this frame
+    does not make them again.
+    """
+    if depth is None:
+        depth = scene_depth(frame)
     objects = {}
     for role, reference in live.engine.references.items():
         track = live.engine.candidates[live.method][role]
@@ -173,27 +228,24 @@ def live_scene_packet(
                 "contours": [],
             },
         )
-    return encode_rgbd_scene(
-        frame,
-        {
-            "frame": frame.frame_id,
-            "time_s": frame.source_time_s,
-            "method": live.method,
-            "pipeline_version": PIPELINE_VERSION,
-            "objects": objects,
-            "scene_group_tracks": (
-                group_overlay.update(
-                    row.get("scene_group_tracks", []), frame_size=(frame.rgb.shape[1], frame.rgb.shape[0])
-                )
-                if group_overlay is not None
-                else row.get("scene_group_tracks", [])
-            ),
-            **frame_evidence(row, masks),
-            "image_matches": matches,
-            "depth_processing": depth_processing,
-            "depth_source": depth_source,
-            "depth_filter_revision": frame.depth_filter_revision,
-        },
-        rgb_format=rgb_format,
-        encoded_rgb=encoded_rgb,
-    )
+    header = {
+        "frame": frame.frame_id,
+        "time_s": frame.source_time_s,
+        "method": live.method,
+        "pipeline_version": PIPELINE_VERSION,
+        "objects": objects,
+        "scene_group_tracks": (
+            group_overlay.update(
+                row.get("scene_group_tracks", []), frame_size=(frame.rgb.shape[1], frame.rgb.shape[0])
+            )
+            if group_overlay is not None
+            else row.get("scene_group_tracks", [])
+        ),
+        **frame_evidence(row, masks, masks_rle),
+        "image_matches": matches,
+        "depth_processing": depth_processing,
+        "depth_source": depth_source,
+        "depth_filter_revision": frame.depth_filter_revision,
+    }
+    packet = encode_rgbd_scene(frame, header, rgb_format=rgb_format, encoded_rgb=encoded_rgb, depth=depth)
+    return packet, result_summary(header, depth.nbytes)

@@ -10,9 +10,12 @@ from threading import Event
 
 import numpy as np
 import pytest
+import zstandard as zstd
 
 from benchmarks.flash_experiment_inputs import decode_mask
-from lerobot.gui.flash_live_scene import encode_rgbd_scene, frame_evidence
+from lerobot.gui.flash_live_scene import encode_rgbd_scene, frame_evidence, scene_depth
+from lerobot.policies.flash.result_record import result_summary
+from lerobot.policies.flash.rollout_recording import RunJournal
 from lerobot.policies.flash.tracking_history import (
     RollingHistory,
     capture_packet,
@@ -512,3 +515,157 @@ def test_camera_history_reports_disk_full_without_shortening_its_window(tmp_path
     assert [row["frame"] for row in index["frames"]] == [0]
     assert index["dropped_frames"] == 1
     assert "disk reserve" in index["error"]
+
+
+def rig_frame(index, time_s):
+    rng = np.random.default_rng(index)
+    depth = rng.integers(300, 2000, (480, 848), dtype=np.uint16)
+    depth[::7, ::5] = 0  # Holes, which the scene depth writes as zero.
+    return replace(
+        frame(index),
+        rgb=rng.integers(0, 256, (480, 848, 3), np.uint8),
+        depth=depth,
+        intrinsics=np.array([[600.0, 0, 424], [0, 600.0, 240], [0, 0, 1]]),
+        source_time_s=time_s,
+        available_time_s=time_s,
+    )
+
+
+def live_result_header(captured, depth_source):
+    """A result header with the kinds of values a live one carries."""
+    rng = np.random.default_rng(captured.frame_id)
+    mask = np.zeros(captured.depth.shape, bool)
+    mask[100:300, 200:500] = True
+    mask[150:160, 300:310] = False
+    pose = np.eye(4)
+    pose[:3, 3] = rng.normal(0, 0.1, 3)
+    row = {"objects": {"cube": {"group_growing_status": "lost"}}, "processing_ms": 61.5, "count": 2**63 - 1}
+    return {
+        "frame": captured.frame_id,
+        "time_s": captured.source_time_s,
+        "method": "group_growing",
+        "objects": {
+            "cube": {
+                "name": 'grüner Würfel "A"',
+                "status": "lost",
+                "reason": "No pose passed the current image checks",
+                "pose": None,
+                "surface": rng.normal(0, 0.05, (2000, 3)).tolist(),
+                "diagnostics": {
+                    "fit": {"rmse_m": 1.25e-7, "inliers": 812, "accepted": False},
+                    "rejected_camera_from_reference": pose.tolist(),
+                },
+            }
+        },
+        "scene_group_tracks": [
+            {"id": 4, "ids": [7, 9, 11], "pixels": rng.uniform(0, 480, (3, 2)).tolist(), "links": [[0, 1]]}
+        ],
+        **frame_evidence(row, {"cube": mask}),
+        "image_matches": None,
+        "depth_source": depth_source,
+    }
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"spread_m": np.float64(0.25)}, {"by_group": {4: "kept"}}, {"count": 10**21}, {"prompt": "cube \ud800"}],
+    ids=["numpy-float", "integer-key", "beyond-64-bit", "lone-surrogate"],
+)
+def test_packet_header_keeps_values_the_standard_library_encoded(extra):
+    captured = rig_frame(5, 12.0)
+    header = {**live_result_header(captured, "sensor"), **extra}
+    packet = encode_rgbd_scene(captured, header, rgb_format="jpeg")
+    n = struct.unpack("<I", packet[:4])[0]
+    encoded = json.loads(packet[4 : 4 + n])
+    assert {key: encoded[key] for key in header} == json.loads(json.dumps(header))
+
+
+@pytest.mark.parametrize("depth_source", ["sensor", "foundation_stereo"])
+@pytest.mark.parametrize("with_summary", [True, False], ids=["summary", "parsed"])
+def test_saved_result_is_the_packet_header_plus_its_ready_time(
+    tmp_path, monkeypatch, depth_source, with_summary
+):
+    captured = rig_frame(5, 12.0)
+    header = live_result_header(captured, depth_source)
+    depth = scene_depth(captured)
+    packet = encode_rgbd_scene(captured, header, rgb_format="jpeg", depth=depth)
+    journal = RunJournal(tmp_path / "journal")
+    try:  # However this ends, close the journal: its writer thread would keep pytest from exiting.
+        history = new_history(tmp_path / "recent", journal=journal)
+        try:
+            history.submit_frame(captured)
+            history.queue.join()
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    "lerobot.policies.flash.tracking_history.time.perf_counter", lambda: 12.345678901234567
+                )
+                history.attach_result(packet, result_summary(header, depth.nbytes) if with_summary else None)
+            history.queue.join()
+        finally:
+            history.close()
+    finally:
+        journal.close()
+    n = struct.unpack("<I", packet[:4])[0]
+    encoded_header = json.loads(packet[4 : 4 + n])
+    assert {key: encoded_header[key] for key in header} == header
+
+    # Before the writer reused the packet's bytes it parsed the header, added
+    # one field and wrote it again: the saved overlay must read back the same.
+    saved = json.loads((history.directory / "0000000005.overlay.json").read_bytes())
+    assert saved == {**encoded_header, "tracking_ready_time_s": 12.345678901234567}
+    row = read_index(history.directory)["frames"][0]
+    assert row["objects"] == {
+        "cube": {
+            "name": 'grüner Würfel "A"',
+            "status": "lost",
+            "reason": "No pose passed the current image checks",
+        }
+    }
+    assert row["tracking_ready_time_s"] == 12.345678901234567
+    model = history.directory / "0000000005.model_depth.zst"
+    if depth_source == "sensor":
+        assert not model.exists() and "tracking_depth_source" not in row
+    else:
+        assert model.read_bytes() == zstd.ZstdCompressor(level=3).compress(depth.tobytes())
+        assert row["tracking_depth_source"] == depth_source
+    assert row["bytes"] == sum(path.stat().st_size for path in history.directory.glob("0000000005.*"))
+    events = [json.loads(line) for line in (tmp_path / "journal" / "events.jsonl").read_text().splitlines()]
+    assert [e["result"] for e in events if e["kind"] == "perception.result"] == [encoded_header]
+
+
+def test_index_after_every_kind_of_change_is_the_whole_index_encoded(tmp_path):
+    history = new_history(tmp_path / "recent", seconds=0.5)
+
+    def published():
+        history.queue.join()
+        assert (history.directory / "index.json").read_text() == json.dumps(history._index(), allow_nan=False)
+        assert set(history._row_text) <= {row["frame"] for row in history.rows}
+
+    mask = np.zeros(frame(0).depth.shape, bool)
+    mask[10:20, 30:40] = True
+    for i in range(30):  # Rows older than half a second expire along the way.
+        captured = replace(frame(i), source_time_s=i / 30, available_time_s=i / 30)
+        history.submit_frame(captured)
+        published()
+        history.attach_processed_frame(captured, "foundation_stereo", complete=False)
+        published()
+        history.attach_processed_frame(captured, "foundation_stereo", masks={"part": mask})
+        published()
+        history.attach_result(packet(i))
+        published()
+    history.clear()
+    published()
+    for i in range(3):  # Frame numbers whose rows were encoded before the clear.
+        history.submit_frame(replace(frame(i), source_time_s=100.0 + i, available_time_s=100.0 + i))
+        published()
+        history.attach_result(packet(i))
+        published()
+    history.submit(packet(102))  # The whole-packet path rewrites fields of every retained row.
+    published()
+    # A frame number listed twice: each row must keep its own text.
+    history.submit_frame(replace(frame(102), source_time_s=102.1, available_time_s=102.1))
+    published()
+    history.attach_result(packet(102))
+    published()
+    assert [row["frame"] for row in history.rows].count(102) == 2
+    history.close()

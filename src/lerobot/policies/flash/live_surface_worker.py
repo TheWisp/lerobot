@@ -32,6 +32,7 @@ from .live_surface_io import (
 )
 from .live_surface_session import LIVE_METHOD, LiveSurfaceSession
 from .observations import LatestRGBDFrameStore, RGBDFrame
+from .result_record import mask_runs
 from .surface_acceleration import SearchPool, compiled_kernels
 from .surface_tracking import load_ufm
 from .tracking_history import RollingHistory
@@ -65,8 +66,8 @@ def run(
     from lerobot.gui.flash_live_scene import (
         encode_rgbd_image,
         encode_rgbd_scene,
-        frame_evidence,
-        live_scene_packet,
+        live_scene_result,
+        scene_depth,
     )
     from lerobot.overlays.adapters import Sam3TrackByDetectionAdapter
 
@@ -465,9 +466,11 @@ def run(
             try:
                 started = time.perf_counter()
                 measured_masks = live.measure_masks(frame)
+                masks_rle = mask_runs(measured_masks[1])
                 if history:
-                    history.attach_processed_frame(frame, depth_source_name, masks=measured_masks[1])
+                    history.attach_processed_frame(frame, depth_source_name, masks_rle=masks_rle)
                 display_rgb = encode_rgbd_image(frame, "jpeg")
+                display_depth = scene_depth(frame)
                 processed_packet = encode_rgbd_scene(
                     frame,
                     {
@@ -477,10 +480,11 @@ def run(
                         "scene_group_tracks": [],
                         "depth_source": depth_source_name,
                         "processed_input": True,
-                        "masks_rle": frame_evidence({}, measured_masks[1])["masks_rle"],
+                        "masks_rle": masks_rle,
                     },
                     rgb_format="jpeg",
                     encoded_rgb=display_rgb,
+                    depth=display_depth,
                 )
                 temporary = directory / "scene.tmp"
                 temporary.write_bytes(processed_packet)
@@ -490,7 +494,7 @@ def run(
                 if on_observation is not None:
                     on_observation(frame, row)
                 render_started = time.perf_counter()
-                packet = live_scene_packet(
+                packet, summary = live_scene_result(
                     frame,
                     live,
                     row,
@@ -501,12 +505,15 @@ def run(
                     depth_source=depth_source_name,
                     rgb_format="jpeg",
                     encoded_rgb=display_rgb,
+                    depth=display_depth,
+                    # The step returns the masks it was given, unedited; their runs are made.
+                    masks_rle=masks_rle if masks is measured_masks[1] else None,
                 )
                 temporary = directory / "scene.tmp"
                 temporary.write_bytes(packet)
                 temporary.replace(directory / "scene.bin")
                 if history:
-                    history.attach_result(packet)
+                    history.attach_result(packet, summary)
                 elapsed = time.perf_counter() - started
                 state(
                     "tracking",

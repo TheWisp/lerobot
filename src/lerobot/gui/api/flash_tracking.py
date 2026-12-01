@@ -455,7 +455,7 @@ async def history_overlay(recording: str, index: int):
         for i in range(index, -1, -1):
             path = directory / "episode" / "flash" / "v1" / "overlays" / f"{i:06d}.json"
             if path.is_file():
-                return {"source_index": i, **json.loads(path.read_text())}
+                return {"source_index": i, **json.loads(path.read_bytes())}
         return {"source_index": None, "objects": {}, "scene_group_tracks": []}
 
     return await asyncio.get_running_loop().run_in_executor(_io, read)

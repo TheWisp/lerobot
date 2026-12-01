@@ -994,7 +994,7 @@ async def rollout_log(identity: str):
         origin = None
         path = directory / "events.jsonl"
         if path.exists():
-            with path.open() as stream:
+            with path.open(encoding="utf-8") as stream:
                 for line in stream:
                     if not line.endswith("\n"):
                         break

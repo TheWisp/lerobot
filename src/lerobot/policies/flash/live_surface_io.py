@@ -22,8 +22,13 @@ def tracker_depth_layout(rgb: np.ndarray, depth: np.ndarray) -> np.ndarray:
 
 
 def write_snapshot(path: Path, value: dict) -> None:
+    write_snapshot_text(path, json.dumps(value, allow_nan=False))
+
+
+def write_snapshot_text(path: Path, text: str | bytes) -> None:
+    """Replace ``path`` so that a reader sees either the old or the new contents."""
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, allow_nan=False))
+    temporary.write_bytes(text.encode() if isinstance(text, str) else text)
     temporary.replace(path)
 
 

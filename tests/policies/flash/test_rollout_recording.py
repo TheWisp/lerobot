@@ -1,9 +1,15 @@
 """Run evidence crosses the real producer, filesystem and history-reader boundaries."""
 
 import json
+import os
+import subprocess
+import sys
+import textwrap
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
+import orjson
 import pytest
 
 from lerobot.policies.flash.rollout_recording import RecordedRobot, RunJournal
@@ -115,3 +121,88 @@ def test_control_receipts_join_exact_published_revision_and_motor_io(robot, tmp_
         actions = publications[receipt["revision"]]["actions"]
         assert receipt["requested"] in actions
     assert any(e["kind"] == "execution.range_finished" for e in events)
+
+
+def test_event_from_encoded_json_reads_back_as_the_decoded_value_event(tmp_path, monkeypatch):
+    value = {
+        "frame": 12,
+        "objects": {"cube": {"name": 'grüner Würfel "A"\n', "pose": None, "accepted": False}},
+        "surface": np.random.default_rng(3).normal(0, 0.05, (500, 3)).tolist(),
+        "small": 1.25e-7,
+        "large": 1e21,
+        "count": 2**63 - 1,
+        "negative_zero": -0.0,
+        "empty": {"list": [], "dict": {}},
+    }
+    encoded = orjson.dumps(value)  # As the display packet's header is encoded.
+    monkeypatch.setattr("lerobot.policies.flash.rollout_recording.time.perf_counter", lambda: 7.125)
+    decoded_journal, encoded_journal = RunJournal(tmp_path / "decoded"), RunJournal(tmp_path / "encoded")
+    try:  # However this ends, close both: a journal's writer thread would keep pytest from exiting.
+        for journal in (decoded_journal, encoded_journal):
+            journal.emit("camera.capture", frame_id=12)
+        decoded_journal.emit("perception.result", result=value)
+        encoded_journal.emit_encoded("perception.result", result=encoded)
+    finally:
+        try:
+            decoded_journal.close()
+        finally:
+            encoded_journal.close()
+    lines = (tmp_path / "encoded" / "events.jsonl").read_bytes().splitlines()
+    expected = (tmp_path / "decoded" / "events.jsonl").read_bytes().splitlines()
+    assert [json.loads(line) for line in lines] == [json.loads(line) for line in expected]
+    assert json.loads(lines[1])["sequence"] == 1
+
+
+ASCII_LOCALE_RUN = textwrap.dedent(
+    """
+    import codecs, json, locale, struct, sys
+    from pathlib import Path
+
+    if codecs.lookup(locale.getpreferredencoding(False)).name != "ascii":
+        sys.exit(77)
+    sys.path.insert(0, sys.argv[2])
+    from lerobot.gui.flash_live_scene import encode_rgbd_scene
+    from lerobot.policies.flash.rollout_recording import RunJournal
+    from lerobot.policies.flash.rollout_trajectory import read_trajectory
+    from lerobot.policies.flash.tracking_history import read_packet
+    from tests.policies.flash.test_tracking_history import live_result_header, new_history, rig_frame
+
+    root = Path(sys.argv[1])
+    captured = rig_frame(5, 12.0)
+    header = live_result_header(captured, "sensor")
+    name = header["objects"]["cube"]["name"]
+    assert not name.isascii()
+    journal = RunJournal(root / "journal")
+    try:
+        history = new_history(root / "recent", journal=journal)
+        try:
+            history.submit_frame(captured)
+            history.queue.join()
+            history.attach_result(encode_rgbd_scene(captured, header, rgb_format="jpeg"))
+            history.queue.join()
+        finally:
+            history.close()
+    finally:
+        journal.close()
+    read_trajectory(root / "journal")
+    packet = read_packet(history.directory, 5)
+    n = struct.unpack("<I", packet[:4])[0]
+    assert json.loads(packet[4 : 4 + n])["objects"]["cube"]["name"] == name
+    """
+)
+
+
+def test_saved_result_and_journal_read_back_under_an_ascii_locale(tmp_path):
+    """The header is UTF-8 JSON, so its files must not be written or read in the locale's encoding."""
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    repository = Path(__file__).resolve().parents[3]
+    result = subprocess.run(
+        [sys.executable, "-c", ASCII_LOCALE_RUN, str(tmp_path), str(repository)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if result.returncode == 77:
+        pytest.skip("No ASCII locale on this host")
+    assert result.returncode == 0, result.stderr[-3000:]

@@ -25,7 +25,8 @@ import numpy as np
 import zstandard as zstd
 
 from .dataset_export import repack_episode_data
-from .live_surface_io import write_snapshot
+from .live_surface_io import write_snapshot, write_snapshot_text
+from .result_record import mask_runs, result_summary
 
 
 def history_root():
@@ -69,7 +70,7 @@ def read_packet(directory, frame):
                 update = json.loads(processed.read_text())
                 header.update(update)
             if overlay.exists():
-                update = json.loads(overlay.read_text())
+                update = json.loads(overlay.read_bytes())
                 if update.get("depth_source"):
                     header["tracking_depth_source"] = update["depth_source"]
                 header.update(
@@ -531,6 +532,7 @@ class RollingHistory:
         self.rows = []
         self.by_frame = {}
         self._last_index_write = 0.0
+        self._row_text = {}  # frame -> (row, its JSON); see _index_text
         self.dropped = 0
         self.error = None
         self.closed = False
@@ -576,38 +578,45 @@ class RollingHistory:
                 self.error = "Rollout camera writer fell behind; recording is incomplete"
                 raise RuntimeError(self.error) from None
 
-    def attach_result(self, packet):
-        """Add a processed result to its already captured frame by ID."""
+    def attach_result(self, packet, summary=None):
+        """Add a processed result to its already captured frame by ID.
+
+        Args:
+            packet: bytes from ``encode_rgbd_scene``.
+            summary: ``result_summary`` of the header encoded in ``packet``.
+                Without it the writer parses the header to make one.
+
+        The saved overlay is the packet's header text plus
+        ``tracking_ready_time_s``, never re-encoded.
+        """
         if self.closed:
             raise RuntimeError("History already closed")
         if self.journal:
             size = struct.unpack("<I", packet[:4])[0]
-            self.journal.emit("perception.result", result=json.loads(packet[4 : 4 + size]))
+            self.journal.emit_encoded("perception.result", result=packet[4 : 4 + size])
         try:
-            self.queue.put_nowait(("result", (packet, time.perf_counter())))
+            self.queue.put_nowait(("result", (packet, summary, time.perf_counter())))
         except Full:
             self.error = "Tracking result could not be recorded: history writer queue full"
             if self.journal:
                 raise RuntimeError(self.error) from None
 
-    def attach_processed_frame(self, frame, depth_source, *, masks=None, complete=True):
+    def attach_processed_frame(self, frame, depth_source, *, masks=None, masks_rle=None, complete=True):
         """Record depth and optional SAM output against one captured frame ID.
 
         Called at the producer boundary, before the pose fitter. The writer
         owns the compressed copy, so model and tracker throughput remain separate.
+        Pass the SAM output as ``masks`` or, already encoded, as
+        ``masks_rle=mask_runs(masks)``; not both.
         """
         if self.closed:
             raise RuntimeError("History already closed")
+        assert masks is None or masks_rle is None, "pass masks or their runs, not both"
         frame_id = frame if isinstance(frame, int) else frame.frame_id
         depth = None
         if depth_source != "sensor":
             depth = np.ascontiguousarray(frame.metric_depth(), dtype="<f4").tobytes()
-        runs = None
-        if masks is not None:
-            runs = {}
-            for role, mask in masks.items():
-                edges = np.flatnonzero(np.diff(np.pad(mask.ravel().astype(np.int8), (1, 1))))
-                runs[role] = np.column_stack((edges[::2], edges[1::2] - edges[::2])).tolist()
+        runs = mask_runs(masks) if masks is not None else masks_rle
         event = (frame_id, depth_source, time.perf_counter(), depth, runs, complete)
         if self.journal:
             self.journal.emit(
@@ -634,6 +643,24 @@ class RollingHistory:
             "error": self.error,
         }
 
+    def _index_text(self):
+        """``json.dumps(self._index(), allow_nan=False)``, re-encoding only rows changed since the last call.
+
+        Every in-place change to a row must drop its entry from ``self._row_text``;
+        a different row object for a frame is never given another row's text.
+        """
+        index = self._index()
+        assert list(index)[:2] == ["schema_version", "frames"]
+        rows = []
+        for row in self.rows:
+            cached = self._row_text.get(row["frame"])
+            if cached is None or cached[0] is not row:
+                cached = self._row_text[row["frame"]] = (row, json.dumps(row, allow_nan=False))
+            rows.append(cached[1])
+        del index["frames"]
+        head = json.dumps({"schema_version": index.pop("schema_version")})[:-1]
+        return head + ', "frames": [' + ", ".join(rows) + "], " + json.dumps(index, allow_nan=False)[1:]
+
     def _publish_index(self, *, force=False):
         # A full run has no fixed-size window. Checkpoint its display index at
         # most once per second, rather than rewriting the growing index on
@@ -641,7 +668,7 @@ class RollingHistory:
         # event journal are persisted independently as they arrive.
         now = time.monotonic()
         if self.seconds is not None or force or now - self._last_index_write >= 1:
-            write_snapshot(self.directory / "index.json", self._index())
+            write_snapshot_text(self.directory / "index.json", self._index_text())
             self._last_index_write = now
 
     def _write(self, packet):
@@ -661,12 +688,10 @@ class RollingHistory:
             "time_s": header["time_s"],
             "bytes": len(encoded),
             "dependencies": sorted(dependencies),
-            "objects": {
-                role: {key: obj.get(key) for key in ("name", "status", "reason")}
-                for role, obj in header["objects"].items()
-            },
+            "objects": result_summary(header, None)["objects"],
         }
         with locked(self.directory, exclusive=True):
+            self._row_text.clear()  # This path rewrites fields of every retained row.
             cutoff = row["time_s"] - self.seconds if self.seconds is not None else float("-inf")
             window = [r for r in self.rows + [row] if r["time_s"] >= cutoff]
             needed = {i for r in window for i in r["dependencies"]}
@@ -740,6 +765,7 @@ class RollingHistory:
             self._publish_index()
 
     def _remove_frame(self, frame):
+        self._row_text.pop(frame, None)
         for suffix in (".bin.z", ".bin.zst", ".processed.json", ".overlay.json", ".model_depth.zst"):
             # safe-destruct: remove only generated files for this rolling buffer frame.
             (self.directory / f"{frame:010d}{suffix}").unlink(missing_ok=True)
@@ -750,6 +776,8 @@ class RollingHistory:
             row = self.by_frame.get(frame_id)
             if row is None:
                 return  # Its camera capture expired or was not retained.
+            # Before any change, so a failed write cannot leave its text stale.
+            self._row_text.pop(frame_id, None)
             path = self.directory / f"{frame_id:010d}.processed.json"
             previous = json.loads(path.read_text()) if path.is_file() else {}
             if previous and previous["processed_depth_source"] != source:
@@ -779,29 +807,37 @@ class RollingHistory:
             self._publish_index()
 
     def _write_result(self, event):
-        packet, ready_time_s = event
+        packet, summary, ready_time_s = event
         n = struct.unpack("<I", packet[:4])[0]
-        header = json.loads(packet[4 : 4 + n])
-        header["tracking_ready_time_s"] = ready_time_s
+        if summary is None:
+            header = json.loads(packet[4 : 4 + n])
+            summary = result_summary(header, header.get("depth_bytes"))
         with locked(self.directory, exclusive=True):
-            row = self.by_frame.get(header["frame"])
+            row = self.by_frame.get(summary["frame"])
             if row is None:
                 return  # The camera frame expired or was not retained.
+            # Before any change, so a failed write cannot leave its text stale.
+            self._row_text.pop(row["frame"], None)
             path = self.directory / f"{row['frame']:010d}.overlay.json"
             before = path.stat().st_size if path.is_file() else 0
-            write_snapshot(path, header)
-            if header.get("depth_source", "sensor") != "sensor":
+            # The header with one more field, without parsing and re-encoding it.
+            assert packet[3 + n : 4 + n] == b"}", "result header must be a JSON object"
+            write_snapshot_text(
+                path,
+                packet[4 : 3 + n]
+                + b',"tracking_ready_time_s":'
+                + json.dumps(ready_time_s, allow_nan=False).encode()
+                + b"}",
+            )
+            if summary["depth_source"] != "sensor":
                 depth_start = 4 + n
-                depth_bytes = packet[depth_start : depth_start + header["depth_bytes"]]
+                depth_bytes = packet[depth_start : depth_start + summary["depth_bytes"]]
                 model_path = self.directory / f"{row['frame']:010d}.model_depth.zst"
                 if not model_path.is_file():
                     model_path.write_bytes(zstd.ZstdCompressor(level=3).compress(depth_bytes))
                     row["bytes"] += model_path.stat().st_size
-                row["tracking_depth_source"] = header["depth_source"]
-            row["objects"] = {
-                role: {key: obj.get(key) for key in ("name", "status", "reason")}
-                for role, obj in header.get("objects", {}).items()
-            }
+                row["tracking_depth_source"] = summary["depth_source"]
+            row["objects"] = summary["objects"]
             row["tracking_ready_time_s"] = ready_time_s
             row["bytes"] += path.stat().st_size - before
             self._publish_index()
