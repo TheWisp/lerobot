@@ -70,7 +70,7 @@ def read_packet(directory, frame):
                 update = json.loads(processed.read_text())
                 header.update(update)
             if overlay.exists():
-                update = json.loads(overlay.read_text())
+                update = json.loads(overlay.read_bytes())
                 if update.get("depth_source"):
                     header["tracking_depth_source"] = update["depth_source"]
                 header.update(

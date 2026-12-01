@@ -5,6 +5,7 @@ import struct
 
 import cv2
 import numpy as np
+import orjson
 
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION
 from lerobot.policies.flash.result_record import mask_runs, result_summary
@@ -93,7 +94,13 @@ def encode_rgbd_scene(frame, header, *, rgb_format="png", encoded_rgb=None, dept
         "base_from_camera": frame.base_from_camera.tolist(),
         "calibration_version": frame.calibration_version,
     }
-    metadata = json.dumps(header, allow_nan=False, separators=(",", ":")).encode()
+    # Compact JSON, about ten times faster than the standard library on this
+    # header. Unlike json.dumps(allow_nan=False), NaN and infinities become null
+    # and text is UTF-8 rather than ASCII.
+    try:
+        metadata = orjson.dumps(header, option=orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_NON_STR_KEYS)
+    except TypeError:  # An integer beyond 64 bits or a lone surrogate, which json.dumps writes.
+        metadata = json.dumps(header, allow_nan=False, separators=(",", ":")).encode()
     return struct.pack("<I", len(metadata)) + metadata + depth.tobytes() + before_bytes + encoded_rgb
 
 

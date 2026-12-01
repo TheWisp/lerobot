@@ -43,9 +43,9 @@ class RunJournal:
     def emit_encoded(self, kind, **fields):
         """``emit(kind, **{key: json.loads(text)})`` without decoding ``text``.
 
-        Precondition: each value is JSON bytes written by
-        ``json.dumps(..., allow_nan=False, separators=(",", ":"))``, so the
-        journal line is byte-identical to the decoded ``emit``'s.
+        Precondition: each value is bytes, the UTF-8 JSON text of one value,
+        such as the display packet's header. The line then reads back as the
+        decoded ``emit``'s event.
         """
         self._emit(kind, {}, fields)
 
@@ -75,7 +75,7 @@ class RunJournal:
 
     def _write(self):
         try:
-            with (self.directory / "events.jsonl").open("a") as stream:
+            with (self.directory / "events.jsonl").open("a", encoding="utf-8") as stream:
                 while (line := self.queue.get()) is not None:
                     stream.write(line + "\n")
                     stream.flush()

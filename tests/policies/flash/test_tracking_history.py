@@ -539,7 +539,7 @@ def live_result_header(captured, depth_source):
     mask[150:160, 300:310] = False
     pose = np.eye(4)
     pose[:3, 3] = rng.normal(0, 0.1, 3)
-    row = {"objects": {"cube": {"group_growing_status": "lost"}}, "processing_ms": 61.5, "count": 10**21}
+    row = {"objects": {"cube": {"group_growing_status": "lost"}}, "processing_ms": 61.5, "count": 2**63 - 1}
     return {
         "frame": captured.frame_id,
         "time_s": captured.source_time_s,
@@ -564,6 +564,20 @@ def live_result_header(captured, depth_source):
         "image_matches": None,
         "depth_source": depth_source,
     }
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"spread_m": np.float64(0.25)}, {"by_group": {4: "kept"}}, {"count": 10**21}, {"prompt": "cube \ud800"}],
+    ids=["numpy-float", "integer-key", "beyond-64-bit", "lone-surrogate"],
+)
+def test_packet_header_keeps_values_the_standard_library_encoded(extra):
+    captured = rig_frame(5, 12.0)
+    header = {**live_result_header(captured, "sensor"), **extra}
+    packet = encode_rgbd_scene(captured, header, rgb_format="jpeg")
+    n = struct.unpack("<I", packet[:4])[0]
+    encoded = json.loads(packet[4 : 4 + n])
+    assert {key: encoded[key] for key in header} == json.loads(json.dumps(header))
 
 
 @pytest.mark.parametrize("depth_source", ["sensor", "foundation_stereo"])
@@ -593,6 +607,7 @@ def test_saved_result_is_the_packet_header_plus_its_ready_time(
         journal.close()
     n = struct.unpack("<I", packet[:4])[0]
     encoded_header = json.loads(packet[4 : 4 + n])
+    assert {key: encoded_header[key] for key in header} == header
 
     # Before the writer reused the packet's bytes it parsed the header, added
     # one field and wrote it again: the saved overlay must read back the same.

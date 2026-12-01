@@ -18,7 +18,7 @@ def read_trajectory(directory):
     segment = 0
     path = directory / "events.jsonl"
     if path.exists():
-        with path.open() as stream:
+        with path.open(encoding="utf-8") as stream:
             for line in stream:
                 if not line.endswith("\n"):
                     break  # A live writer or interrupted write; never invent a point.
