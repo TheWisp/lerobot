@@ -753,6 +753,8 @@ class WholeSurfaceFit:
             self.config.mask_boundary_tolerance_px,
             np.ceil(self.k[0, 0] * self.config.surface_spacing_m / np.median(depth)),
         )
+        if self._separated_protrusion_support(uv, neighborhood, required):
+            return True
         pairs = cKDTree(uv).query_pairs(neighborhood, output_type="ndarray")
         edges = np.concatenate((pairs, pairs[:, ::-1]))
         graph = csr_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(uv), len(uv)))
@@ -764,6 +766,34 @@ class WholeSurfaceFit:
         np.minimum.at(low, labels, uv)
         np.maximum.at(high, labels, uv)
         return bool(np.any(np.linalg.norm(high - low, axis=1) > 2 * neighborhood))
+
+    @staticmethod
+    def _separated_protrusion_support(uv, neighborhood, required):
+        """Prove the existing rejection rule with a bounded sample of bad rays.
+
+        Find ``required`` witnesses farther than two neighborhoods apart. If
+        they remain disconnected, the full graph has enough components. If
+        any two connect through omitted points, that component's bounding box
+        exceeds two neighborhoods. Either case already rejects in the full
+        check. Failure to find witnesses is inconclusive, never acceptance.
+        The neighborhood still comes from ALL contradicted points above.
+        """
+        sample = uv[np.linspace(0, len(uv) - 1, min(len(uv), 64), dtype=int)]
+        if len(sample) < required:
+            return False
+        # Match the full graph's float64 component bounds: a float32 distance
+        # can round above 2r even when that component's extent does not.
+        sample = sample.astype(np.float64, copy=False)
+        distances = np.full(len(sample), np.inf)
+        selected = sample[0]
+        separation = np.nextafter(2 * neighborhood, np.inf)
+        for _ in range(required - 1):
+            distances = np.minimum(distances, np.linalg.norm(sample - selected, axis=1))
+            farthest = int(np.argmax(distances))
+            if distances[farthest] <= separation:
+                return False
+            selected = sample[farthest]
+        return True
 
     def score(self, pose: np.ndarray) -> float:
         residual = self.residual(pose)
