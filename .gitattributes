@@ -41,3 +41,5 @@ tests/policies/flash/fixtures/green_toy_kalman_recovery_*.npz filter=lfs diff=lf
 tests/policies/flash/fixtures/controller_visibility_recovery_*.npz filter=lfs diff=lfs merge=lfs -text
 # Compact lossless camera observations for sparse-motion/reacquisition regression.
 tests/policies/flash/fixtures/motion_recovery_20261117/*.npz filter=lfs diff=lfs merge=lfs -text
+# Recorded depth and masks of a still gamepad under the arm (its video is LFS through *.mp4).
+tests/policies/flash/fixtures/pregrasp_drift_*/*.npz filter=lfs diff=lfs merge=lfs -text
