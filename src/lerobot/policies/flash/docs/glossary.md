@@ -149,9 +149,9 @@ centre. Converting a tracker pose for robot use requires the camera-to-base tran
 `base_from_reference = base_from_camera @ camera_from_reference`.
 Camera coordinates, robot-base coordinates, and the fixed object coordinates are distinct.
 
-Code: [`SurfacePatch.points`](../experimental_surface_session.py#L295) converts measured camera
+Code: [`SurfacePatch.points`](../experimental_surface_session.py#L316) converts measured camera
 points into reference coordinates; [`PoseKalmanFilter`](../surface_kalman.py#L70) uses a fixed
-object point. [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L771)
+object point. [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794)
 initializes the fixed coordinates; [`ObjectGroupAssociation.record_observation`](../object_group_association.py#L174)
 composes the camera-to-base transform.
 Design: [persistent coordinates](tracking_pipeline.md#what-persists-between-frames).
@@ -171,8 +171,13 @@ Hidden or unknown surface is not removed merely for being unseen. This working m
 the coordinate origin and original patch measurements remain fixed. Rejected poses and predictions
 cannot refresh or grow the map. See [surface persistence and refresh](tracking_pipeline.md#what-persists-between-frames).
 
-Code: [`SurfacePatch`](../experimental_surface_session.py#L286) and
-[`SurfaceStore`](../experimental_surface_session.py#L299), and
+With `pose_from_earlier_frame` on, the published pose is not the fit's own. The stored surface
+as it was at an earlier frame is kept aside, unchanged by refresh, and fitted to the tracker's
+current stored surface where the tracker's pose places it; that fit's pose is published
+([`EarlierFramePose`](../earlier_frame_pose.py#L48)). Tracking keeps using the fit's own pose.
+
+Code: [`SurfacePatch`](../experimental_surface_session.py#L307) and
+[`SurfaceStore`](../experimental_surface_session.py#L320), and
 [`RefreshingSurfaceStore`](../surface_refresh.py#L27).
 
 ## Local surface fitting
@@ -208,7 +213,7 @@ the two surface means, and start one fit from whichever has lower geometry cost.
 can shift the measured centre, so the original translation remains eligible. Acceptance still
 requires the geometry checks.
 
-Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L856) chooses the starting
+Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L879) chooses the starting
 pose; [`WholeSurfaceFit._solve`](../surface_grounding.py#L743) and
 [`fit_once`](../surface_grounding.py#L757) run one bounded fit;
 [`LibraryMatcher.refine`](../surface_registration.py#L202) supplies the correspondence-distance and
@@ -303,7 +308,7 @@ object was measured this frame.
 
 Code: [`PoseKalmanFilter.predict`](../surface_kalman.py#L113),
 [`ObjectGroupAssociation.query`](../object_group_association.py#L129), and
-[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L856).
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L879).
 
 ## Kalman pose update
 
@@ -332,7 +337,7 @@ When neither a fit nor a prediction passes the applicable checks, the result is 
 Code: [`PoseKalmanFilter.correct`](../surface_kalman.py#L168),
 [`_correct`](../surface_kalman.py#L181), and
 [`accept_checked_fit`](../surface_kalman.py#L93);
-[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L962) checks the fused pose.
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L985) checks the fused pose.
 
 ## Accepted observation / reference image
 
@@ -346,7 +351,7 @@ The last accepted image may be older than the previous processed image. Acceptin
 not redefine the fixed [object coordinates](#object-coordinates-and-pose). “Accepted” reports the
 estimator's decision; it is not independent ground-truth verification.
 
-Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1070)
+Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1096)
 stores `accepted_frame`, `accepted_pose`, and `accepted_observation`.
 
 ## Tracking loss and recovery
@@ -367,7 +372,7 @@ Loss of point tracks does not imply loss of segmentation or depth. An object can
 a usable current surface observation after all old point tracks disappear. Conversely, a
 segmentation mask alone does not establish an accepted 3D pose.
 
-Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L771),
-[`_publish_prediction`](../experimental_surface_session.py#L1123), and
-[`_result`](../experimental_surface_session.py#L1179).
+Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794),
+[`_publish_prediction`](../experimental_surface_session.py#L1179), and
+[`_result`](../experimental_surface_session.py#L1235).
 Design: [initialization and frame sequence](tracking_pipeline.md#initialization-and-frame-sequence).

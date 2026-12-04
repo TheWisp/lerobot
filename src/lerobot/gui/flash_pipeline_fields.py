@@ -285,6 +285,13 @@ def pipeline_fields():
                     {},
                 ),
                 (
+                    "surface_experiment.pose_from_earlier_frame",
+                    "Take the pose from an earlier frame",
+                    "bool",
+                    "Fit an earlier frame's stored surface to the tracker's current surface and publish the pose it gives, so the published pose does not drift as refresh re-saves the surface. When it no longer matches, the earlier frame advances to the frame before. The fit and the stored surface are unchanged.",
+                    {},
+                ),
+                (
                     "surface_experiment.max_points",
                     "Stored point limit",
                     "int",

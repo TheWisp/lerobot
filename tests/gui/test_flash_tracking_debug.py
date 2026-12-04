@@ -194,6 +194,34 @@ def test_new_live_inspector_launches_shared_worker_and_passes_exact_settings(tmp
         flash_tracking.TrackingStart(pipeline_settings=settings)
 
 
+def test_earlier_frame_pose_checks_small_gicp_before_camera_launch(tmp_path, monkeypatch):
+    # The earlier frame is registered with small_gicp even when the fit uses another backend.
+    from lerobot.policies.flash.surface_session_config import defaults
+
+    checked = []
+
+    async def check_backend(backend):
+        checked.append(backend)
+
+    async def launch(args, **kwargs):
+        pass
+
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(run, "_ensure_no_active_process", lambda: None)
+    monkeypatch.setattr(run, "_launch_subprocess", launch)
+    monkeypatch.setattr(flash_tracking, "_check_registration_backend", check_backend)
+    monkeypatch.setattr("lerobot.gui.api.robot.release_preview_cameras", lambda: None)
+    monkeypatch.setattr(flash_tracking, "_directory", None)
+    monkeypatch.setattr(flash_tracking.tempfile, "mkdtemp", lambda **_: str(tmp_path))
+    for enabled, expected in ((False, ["visible_icp"]), (True, ["visible_icp", "small_gicp"])):
+        settings = defaults()
+        settings["config"]["shape"]["registration"]["backend"] = "visible_icp"
+        settings["surface_experiment"]["pose_from_earlier_frame"] = enabled
+        checked.clear()
+        asyncio.run(flash_tracking.start(flash_tracking.TrackingStart(pipeline_settings=settings)))
+        assert checked == expected
+
+
 def test_optional_registration_is_checked_in_the_worker_python_before_camera_launch(monkeypatch):
     seen = []
 

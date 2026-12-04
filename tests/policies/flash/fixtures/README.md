@@ -128,3 +128,14 @@ editor tracking folder:
 ```bash
 PYTHONPATH=src:. uv run python -m benchmarks.flash_pregrasp_drift --export RECORDING TRACKING
 ```
+
+`test_pregrasp_drift_regression.py` starts the tracker fresh at image 0 with
+the shared default settings plus `pose_from_earlier_frame`, one solver thread, and
+the gamepad alone. With a clear view (images 250-263) the published pose must be
+within the 5 mm / 5° budget of `gamepad_stationary.json` from the reference pose.
+At image 388, the last still image and the pose a grasp would use, the published
+pose must be closer to the reference pose than the tracker's own, in position and
+orientation; at every image after the cable has gone (from 346), the published
+centre must be. Images covered by the cable are not
+checked: their depth is distorted. A further check requires the unoccluded images
+250-263 to be observed, so a tracker that publishes nothing cannot pass.

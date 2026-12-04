@@ -9,6 +9,7 @@ import orjson
 
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION
 from lerobot.policies.flash.result_record import mask_runs, result_summary
+from lerobot.policies.flash.surface_observation import move
 
 from .flash_pose_overlay import reference_axes
 
@@ -102,6 +103,20 @@ def encode_rgbd_scene(frame, header, *, rgb_format="png", encoded_rgb=None, dept
     except TypeError:  # An integer beyond 64 bits or a lone surrogate, which json.dumps writes.
         metadata = json.dumps(header, allow_nan=False, separators=(",", ":")).encode()
     return struct.pack("<I", len(metadata)) + metadata + depth.tobytes() + before_bytes + encoded_rgb
+
+
+def published_surface(points, result, method):
+    """Stored-surface points in the coordinates of the published pose, so the two draw together.
+
+    The stored surface is saved in the fit's coordinates. ``pose_from_earlier_frame``
+    publishes another pose than the fit's own; drawn with that pose as they are, the
+    points would sit off the object by the drift the setting removes.
+    """
+    own = result.get(method + "_details", {}).get("fit_camera_from_reference")
+    pose = result.get(method)
+    if own is None or pose is None:
+        return points
+    return move(np.asarray(points, dtype=float), np.linalg.inv(pose) @ np.asarray(own, dtype=float))
 
 
 def object_evidence(result, method):
@@ -207,7 +222,7 @@ def live_scene_result(
         group = result[live.method + "_details"].get("group", {})
         objects[role] = {
             "name": live.mask_source.prompts[role],
-            "surface": track.store.points.tolist(),
+            "surface": np.asarray(published_surface(track.store.points, result, live.method)).tolist(),
             **object_evidence(result, live.method),
             "axis_points": reference_axes(reference).tolist(),
             "surface_used": track._prepared_reference.points.tolist()

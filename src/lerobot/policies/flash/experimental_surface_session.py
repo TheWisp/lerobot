@@ -15,6 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
+from .earlier_frame_pose import EarlierFramePose
 from .geometry import transform
 from .surface_grounding import (
     PreparedReferenceSurface,
@@ -86,6 +87,10 @@ class GrowingSurfaceConfig:
     # Recover a rejected fusion with its checked fit while retaining the
     # predicted uncertainty, accepted matching image, and stored surface.
     allow_fitted_pose_fallback: bool = True
+    # Publish the pose an earlier frame's stored surface gives when fitted to the
+    # tracker's current surface, so the published pose does not drift as refresh
+    # re-saves the surface. Tracking is unchanged.
+    pose_from_earlier_frame: bool = False
     uncertainty: PoseUncertaintyConfig = field(
         default_factory=lambda: PoseUncertaintyConfig(
             enabled=True, mode="kalman", max_visible_outlier_fraction=0.25
@@ -140,6 +145,7 @@ class GrowingSurfaceConfig:
                 "partial_surface_matching",
                 "local_growth_enabled",
                 "refresh_observed_surface",
+                "pose_from_earlier_frame",
             )
         ):
             raise ValueError("surface experiment switches must be booleans")
@@ -754,6 +760,11 @@ class GrowingSurfaceSession:
         self.kalman = None
         self._prepared_reference = None
         self._accepted_target = None
+        self.earlier_frame = (
+            EarlierFramePose(self.config, shape_config.registration)
+            if self.config.pose_from_earlier_frame
+            else None
+        )
 
     def prepare_geometry(self, prepared):
         """One measured geometry context for this frame's group checks and fit."""
@@ -1093,6 +1104,26 @@ class GrowingSurfaceSession:
         self.accepted_observation = prepared["current"]
         self.accepted_intrinsics = prepared["intrinsics"].copy()
         self._accepted_target = prepared_target
+
+    def published_pose(self, result):
+        """The pose to publish for the frame whose ``update`` returned ``result``.
+
+        The fit's own pose, unless ``pose_from_earlier_frame`` is on. Tracking keeps
+        using the fit's own pose either way, so call this once per frame, after
+        ``update`` and after anything that must see the fit's own pose. The stored
+        surface stays in the fit's coordinates: when the two poses differ, the fit's
+        own is kept in the diagnostics for whoever draws that surface.
+        """
+        pose = result["camera_from_reference"]
+        if self.earlier_frame is None:
+            return pose
+        result["diagnostics"]["fit_camera_from_reference"] = pose
+        published = self.earlier_frame.update(
+            None if pose is None else np.asarray(pose, dtype=float),
+            result["status"] == "initialized",
+            self.store.points,
+        )
+        return None if published is None else published.tolist()
 
     def _accepted_view(self):
         # Callers may replace accepted_observation directly; kept tables then no longer apply.

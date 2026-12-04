@@ -181,6 +181,21 @@ def save_document(dataset, episode: int, document: DemoDocument) -> DemoDocument
     return saved
 
 
+def same_settings(recorded, current):
+    """Whether two pipeline settings run the same tracker.
+
+    Settings saved before a setting existed ran with its default, so a missing key
+    equals that default. Without this, adding an opt-in setting would mark every
+    already-tracked demo as changed.
+    """
+    from .surface_session_config import validate
+
+    try:
+        return validate(recorded) == validate(current)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def tracking_stale_reason(inputs, document, *, settings=None, depth_source=None):
     """One freshness rule for display, regeneration and execution preparation."""
     from .pipeline_version import is_current
@@ -189,7 +204,7 @@ def tracking_stale_reason(inputs, document, *, settings=None, depth_source=None)
         return "Tracking code changed"
     if tracking_selection(DemoDocument.model_validate(inputs["document"])) != tracking_selection(document):
         return "Object selection changed"
-    if settings is not None and inputs.get("settings") != settings:
+    if settings is not None and not same_settings(inputs.get("settings"), settings):
         return "Tracking settings changed"
     if depth_source is not None and inputs.get("depth_source") != depth_source:
         return "Depth source changed"

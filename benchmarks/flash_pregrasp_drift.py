@@ -204,11 +204,16 @@ def load_fixture(root=FIXTURE):
 
 
 def replay(fixture=None, settings=None):
-    """Poses published for every fixture image by a freshly started tracker."""
+    """What a freshly started tracker publishes for every fixture image, and its own state.
+
+    ``pose`` is the published pose; ``own_pose`` is the pose the tracker itself fits and
+    refreshes with, which a setting may publish differently but must not change.
+    """
     meta, frames = fixture or load_fixture()
     session = LiveSurfaceSession(settings or defaults(), SimpleNamespace(prompts={ROLE: meta["object_name"]}))
     rows = {}
     try:
+        track = session.engine.candidates[LIVE_METHOD][ROLE]
         for frame, masks in frames:
             row, _, _ = session.step(frame, measured_masks=(frame.frame_id, masks, 0.0))
             result = row["objects"][ROLE]
@@ -216,12 +221,19 @@ def replay(fixture=None, settings=None):
             rows[frame.frame_id] = {
                 "status": result.get(LIVE_METHOD + "_status"),
                 "pose": None if pose is None else np.array(pose),
+                "own_pose": None if track.pose is None else track.pose.copy(),
             }
-        track = session.engine.candidates[LIVE_METHOD][ROLE]
         reference, reference_frame = np.array(track.reference), track.reference_frame
+        stored = track.store.points.copy()
     finally:
         session.close()
-    return {"rows": rows, "reference": reference, "reference_frame": reference_frame, "meta": meta}
+    return {
+        "rows": rows,
+        "reference": reference,
+        "reference_frame": reference_frame,
+        "stored": stored,
+        "meta": meta,
+    }
 
 
 def main():

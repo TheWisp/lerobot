@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
 
+from lerobot.gui.flash_live_scene import published_surface
+
 
 class LabelledSurface:
     def __init__(self, points):
@@ -83,7 +85,9 @@ def score_surface_trace(spec, truth, details, method, reference, *, run=None, ro
         if not len(points):
             missing_surface_frames += 1
             continue
-        distances.append(surface.distances_mm(points, np.asarray(pose), truth[index]))
+        distances.append(
+            surface.distances_mm(published_surface(points, row, method), np.asarray(pose), truth[index])
+        )
     result.update(
         frames_scored=len(distances),
         missing_surface_frames=missing_surface_frames,

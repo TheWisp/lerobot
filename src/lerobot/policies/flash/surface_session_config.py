@@ -59,6 +59,9 @@ def validate(values):
     # replayed with different semantics.
     if surface_values is not None and surface_values.pop("refinement_max_weight", 0) != 0:
         raise ValueError("The averaging experiment was removed; choose refresh_observed_surface instead")
+    if surface_values is not None:
+        # Settings recorded before this switch existed ran without it, whatever its default becomes.
+        surface_values.setdefault("pose_from_earlier_frame", False)
     if group_values is not None:
         # Recorded settings from before pose-evidence tuning moved downstream.
         previous_weight = group_values.pop("point_evidence_weight", None)
