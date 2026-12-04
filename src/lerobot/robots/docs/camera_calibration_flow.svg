@@ -1,0 +1,535 @@
+<svg viewBox="0 0 900 1104" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,-apple-system,sans-serif">
+  <rect width="900" height="1104" fill="#fafafa"/>
+  <rect x="10" y="10" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="31" cy="27" r="9.5" fill="#3b6ea5"/>
+  <text x="31" y="31" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">1</text>
+  <text x="47" y="32" font-size="13" font-weight="700" fill="#222">Print the tags, put them out, Start</text>
+  <text x="22" y="50" font-size="10.5" fill="#555">left: not calibrated · right: not calibrated · camera: top</text>
+  <rect x="22" y="58" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="27" y="69" font-size="9" fill="#888">3D view</text>
+  <polygon points="42.0,153.0 162.0,153.0 177.0,171.0 27.0,171.0" fill="#dcdfe3"/>
+  <rect x="101" y="151" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="62.0,157.0 72.0,157.0 73.5,161.5 60.5,161.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="64.5,158.0 69.5,158.0 70.2,160.4 63.8,160.4" fill="#222"/>
+  <polygon points="83.0,161.0 93.0,161.0 94.5,165.5 81.5,165.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="85.5,162.0 90.5,162.0 91.2,164.4 84.8,164.4" fill="#222"/>
+  <polygon points="103.0,146.0 113.0,146.0 114.5,150.5 101.5,150.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="105.5,147.0 110.5,147.0 111.2,149.4 104.8,149.4" fill="#222"/>
+  <polygon points="123.0,160.0 133.0,160.0 134.5,164.5 121.5,164.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="125.5,161.0 130.5,161.0 131.2,163.4 124.8,163.4" fill="#222"/>
+  <polygon points="141.0,156.0 151.0,156.0 152.5,160.5 139.5,160.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="143.5,157.0 148.5,157.0 149.2,159.4 142.8,159.4" fill="#222"/>
+  <rect x="92" y="66" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="92.0,72.0 74.0,78.0 68.0,110.0 68.0,136.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="112.0,72.0 130.0,78.0 136.0,110.0 136.0,136.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="190" y="58" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="198.0,84.0 420.0,84.0 426.0,172.0 192.0,172.0" fill="#4a4f57"/>
+  <rect x="297" y="107" width="24" height="24" fill="#6a717b"/>
+  <rect x="238" y="118" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="241" y="121" width="5" height="5" fill="#222"/>
+  <rect x="246" y="125" width="3" height="4" fill="#222"/>
+  <rect x="274" y="142" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="277" y="145" width="5" height="5" fill="#222"/>
+  <rect x="282" y="149" width="3" height="4" fill="#222"/>
+  <rect x="302" y="112" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="305" y="115" width="5" height="5" fill="#222"/>
+  <rect x="310" y="119" width="3" height="4" fill="#222"/>
+  <rect x="340" y="144" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="343" y="147" width="5" height="5" fill="#222"/>
+  <rect x="348" y="151" width="3" height="4" fill="#222"/>
+  <rect x="372" y="116" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="375" y="119" width="5" height="5" fill="#222"/>
+  <rect x="380" y="123" width="3" height="4" fill="#222"/>
+  <rect x="396" y="148" width="14" height="14" fill="#f2f2f2" stroke="#888" stroke-width="0.6"/>
+  <rect x="399" y="151" width="5" height="5" fill="#222"/>
+  <rect x="404" y="155" width="3" height="4" fill="#222"/>
+  <polyline points="190.0,64.0 220.0,82.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="220" cy="82" r="6.5" fill="#8b929c"/>
+  <polyline points="428.0,64.0 398.0,82.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="398" cy="82" r="6.5" fill="#8b929c"/>
+  <text x="309" y="70" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="22" y="184" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="32" cy="196" r="4.5" fill="#bbb"/>
+  <text x="42" y="200" font-size="11" fill="#222">Print the tags and put them where the top camera</text>
+  <text x="42" y="214" font-size="11" fill="#222">sees them and the arms reach them, spread out.</text>
+  <text x="42" y="232" font-size="10" fill="#3b6ea5">Print tags (PDF) · 8 to a sheet</text>
+  <rect x="354" y="193" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="387.0" y="209" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Start</text>
+  <text x="22" y="259" font-size="10" fill="#777">Any number, any IDs, any heights: one tag here sits on a box. Start takes the robot.</text>
+  <rect x="460" y="10" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="481" cy="27" r="9.5" fill="#3b6ea5"/>
+  <text x="481" y="31" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">2</text>
+  <text x="497" y="32" font-size="13" font-weight="700" fill="#222">Find the fingertip · left arm</text>
+  <text x="472" y="50" font-size="10.5" fill="#555">arm: left · 6 tags measured · fingertip: 3 of 6 touches</text>
+  <rect x="472" y="58" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="477" y="69" font-size="9" fill="#888">3D view</text>
+  <polygon points="492.0,153.0 612.0,153.0 627.0,171.0 477.0,171.0" fill="#dcdfe3"/>
+  <rect x="551" y="151" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="512.0,157.0 522.0,157.0 523.5,161.5 510.5,161.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="514.5,158.0 519.5,158.0 520.2,160.4 513.8,160.4" fill="#222"/>
+  <polygon points="533.0,161.0 543.0,161.0 544.5,165.5 531.5,165.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="535.5,162.0 540.5,162.0 541.2,164.4 534.8,164.4" fill="#222"/>
+  <polygon points="553.0,146.0 563.0,146.0 564.5,150.5 551.5,150.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="555.5,147.0 560.5,147.0 561.2,149.4 554.8,149.4" fill="#222"/>
+  <polygon points="573.0,160.0 583.0,160.0 584.5,164.5 571.5,164.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="575.5,161.0 580.5,161.0 581.2,163.4 574.8,163.4" fill="#222"/>
+  <polygon points="591.0,156.0 601.0,156.0 602.5,160.5 589.5,160.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="593.5,157.0 598.5,157.0 599.2,159.4 592.8,159.4" fill="#222"/>
+  <rect x="542" y="66" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="542.0,72.0 522.0,80.0 522.0,118.0 538.0,162.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="538" cy="162" r="2.6" fill="#f90"/>
+  <circle cx="530.0" cy="140.0" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="530.0" y1="140.0" x2="544.0" y2="140.0" stroke="#d33" stroke-width="2"/>
+  <line x1="530.0" y1="140.0" x2="530.0" y2="127.0" stroke="#2a2" stroke-width="2"/>
+  <line x1="530.0" y1="140.0" x2="522.0" y2="148.0" stroke="#33c" stroke-width="2"/>
+  <polyline points="562.0,72.0 580.0,78.0 586.0,110.0 586.0,136.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="640" y="58" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="648.0,84.0 870.0,84.0 876.0,172.0 642.0,172.0" fill="#4a4f57"/>
+  <rect x="747" y="107" width="24" height="24" fill="#6a717b"/>
+  <rect x="688" y="118" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="691" y="121" width="5" height="5" fill="#222"/>
+  <rect x="696" y="125" width="3" height="4" fill="#222"/>
+  <rect x="724" y="142" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="727" y="145" width="5" height="5" fill="#222"/>
+  <rect x="732" y="149" width="3" height="4" fill="#222"/>
+  <rect x="752" y="112" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="755" y="115" width="5" height="5" fill="#222"/>
+  <rect x="760" y="119" width="3" height="4" fill="#222"/>
+  <rect x="790" y="144" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="793" y="147" width="5" height="5" fill="#222"/>
+  <rect x="798" y="151" width="3" height="4" fill="#222"/>
+  <rect x="822" y="116" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="825" y="119" width="5" height="5" fill="#222"/>
+  <rect x="830" y="123" width="3" height="4" fill="#222"/>
+  <rect x="846" y="148" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="849" y="151" width="5" height="5" fill="#222"/>
+  <rect x="854" y="155" width="3" height="4" fill="#222"/>
+  <polyline points="640.0,64.0 680.0,98.0 718.0,134.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="718" cy="134" r="6.5" fill="#8b929c"/>
+  <polyline points="878.0,64.0 848.0,82.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="848" cy="82" r="6.5" fill="#8b929c"/>
+  <circle cx="724" cy="142" r="5.5" fill="none" stroke="#f90" stroke-width="2.2"/>
+  <text x="759" y="70" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="472" y="184" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="482" cy="196" r="4.5" fill="#3c3"/>
+  <text x="492" y="200" font-size="11" fill="#222">Touch the ringed corner again, tilted about a</text>
+  <text x="492" y="214" font-size="11" fill="#222">different axis from the last touches.</text>
+  <text x="492" y="232" font-size="10" fill="#666">3 of 6 · uncertain by 9 mm across, 4 mm along the gripper</text>
+  <rect x="804" y="193" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="837.0" y="209" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Touch</text>
+  <text x="472" y="259" font-size="10" fill="#777">After Close gripper: drag the handle until the fingertip rests on the corner, then Touch.</text>
+  <rect x="10" y="284" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="31" cy="301" r="9.5" fill="#3b6ea5"/>
+  <text x="31" y="305" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">3</text>
+  <text x="47" y="306" font-size="13" font-weight="700" fill="#222">Touch corners · left arm</text>
+  <text x="22" y="324" font-size="10.5" fill="#555">arm: left · fingertip found, 3.1 mm · corners: 7</text>
+  <rect x="22" y="332" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="27" y="343" font-size="9" fill="#888">3D view</text>
+  <polygon points="42.0,427.0 162.0,427.0 177.0,445.0 27.0,445.0" fill="#dcdfe3"/>
+  <rect x="101" y="425" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="62.0,431.0 72.0,431.0 73.5,435.5 60.5,435.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="64.5,432.0 69.5,432.0 70.2,434.4 63.8,434.4" fill="#222"/>
+  <polygon points="83.0,435.0 93.0,435.0 94.5,439.5 81.5,439.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="85.5,436.0 90.5,436.0 91.2,438.4 84.8,438.4" fill="#222"/>
+  <polygon points="103.0,420.0 113.0,420.0 114.5,424.5 101.5,424.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="105.5,421.0 110.5,421.0 111.2,423.4 104.8,423.4" fill="#222"/>
+  <polygon points="123.0,434.0 133.0,434.0 134.5,438.5 121.5,438.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="125.5,435.0 130.5,435.0 131.2,437.4 124.8,437.4" fill="#222"/>
+  <polygon points="141.0,430.0 151.0,430.0 152.5,434.5 139.5,434.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="143.5,431.0 148.5,431.0 149.2,433.4 142.8,433.4" fill="#222"/>
+  <rect x="92" y="340" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="92.0,346.0 68.0,358.0 60.0,394.0 67.0,432.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="67" cy="432" r="2.6" fill="#f90"/>
+  <circle cx="63.5" cy="413.0" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="63.5" y1="413.0" x2="77.5" y2="413.0" stroke="#d33" stroke-width="2"/>
+  <line x1="63.5" y1="413.0" x2="63.5" y2="400.0" stroke="#2a2" stroke-width="2"/>
+  <line x1="63.5" y1="413.0" x2="55.5" y2="421.0" stroke="#33c" stroke-width="2"/>
+  <polyline points="112.0,346.0 130.0,352.0 136.0,384.0 136.0,410.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="190" y="332" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="198.0,358.0 420.0,358.0 426.0,446.0 192.0,446.0" fill="#4a4f57"/>
+  <rect x="297" y="381" width="24" height="24" fill="#6a717b"/>
+  <rect x="238" y="392" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="241" y="395" width="5" height="5" fill="#222"/>
+  <rect x="246" y="399" width="3" height="4" fill="#222"/>
+  <rect x="274" y="416" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="277" y="419" width="5" height="5" fill="#222"/>
+  <rect x="282" y="423" width="3" height="4" fill="#222"/>
+  <rect x="302" y="386" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="305" y="389" width="5" height="5" fill="#222"/>
+  <rect x="310" y="393" width="3" height="4" fill="#222"/>
+  <rect x="340" y="418" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="343" y="421" width="5" height="5" fill="#222"/>
+  <rect x="348" y="425" width="3" height="4" fill="#222"/>
+  <rect x="372" y="390" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="375" y="393" width="5" height="5" fill="#222"/>
+  <rect x="380" y="397" width="3" height="4" fill="#222"/>
+  <rect x="396" y="422" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="399" y="425" width="5" height="5" fill="#222"/>
+  <rect x="404" y="429" width="3" height="4" fill="#222"/>
+  <circle cx="274" cy="416" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="288" cy="416" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="274" cy="430" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="302" cy="386" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="316" cy="386" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="340" cy="418" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="340" cy="432" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <polyline points="190.0,338.0 212.0,362.0 232.0,384.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="232" cy="384" r="6.5" fill="#8b929c"/>
+  <polyline points="428.0,338.0 398.0,356.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="398" cy="356" r="6.5" fill="#8b929c"/>
+  <polygon points="178.0,337.5 211.5,374.0 224.0,362.5 190.5,326.0" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <polygon points="200.0,361.4 231.4,396.0 244.0,384.6 212.6,350.0" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <circle cx="238" cy="392" r="5.5" fill="none" stroke="#f90" stroke-width="2.2"/>
+  <text x="245" y="386" font-size="10" font-weight="700" fill="#f90">8</text>
+  <text x="309" y="344" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="22" y="458" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="32" cy="470" r="4.5" fill="#3c3"/>
+  <text x="42" y="474" font-size="11" fill="#222">Touch corner 8, resting the fingertip on it</text>
+  <text x="42" y="488" font-size="11" fill="#222">without pushing, or click another corner.</text>
+  <text x="42" y="506" font-size="10" fill="#666">7 corners on 3 tags · predicted miss 7.9 mm, target 6 mm</text>
+  <rect x="354" y="467" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="387.0" y="483" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Touch</text>
+  <text x="22" y="533" font-size="10" fill="#777">Suggested: a tag not yet touched, farthest from the touched ones. Tilt changes when asked.</text>
+  <rect x="460" y="284" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="481" cy="301" r="9.5" fill="#3b6ea5"/>
+  <text x="481" y="305" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">4</text>
+  <text x="497" y="306" font-size="13" font-weight="700" fill="#222">Verify · the arm revisits corners</text>
+  <text x="472" y="324" font-size="10.5" fill="#555">arm: left · 14 corners on 4 tags · predicted miss 3.2 mm</text>
+  <rect x="472" y="332" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="477" y="343" font-size="9" fill="#888">3D view</text>
+  <polygon points="492.0,427.0 612.0,427.0 627.0,445.0 477.0,445.0" fill="#dcdfe3"/>
+  <rect x="551" y="425" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="512.0,431.0 522.0,431.0 523.5,435.5 510.5,435.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="514.5,432.0 519.5,432.0 520.2,434.4 513.8,434.4" fill="#222"/>
+  <polygon points="533.0,435.0 543.0,435.0 544.5,439.5 531.5,439.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="535.5,436.0 540.5,436.0 541.2,438.4 534.8,438.4" fill="#222"/>
+  <polygon points="553.0,420.0 563.0,420.0 564.5,424.5 551.5,424.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="555.5,421.0 560.5,421.0 561.2,423.4 554.8,423.4" fill="#222"/>
+  <polygon points="573.0,434.0 583.0,434.0 584.5,438.5 571.5,438.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="575.5,435.0 580.5,435.0 581.2,437.4 574.8,437.4" fill="#222"/>
+  <polygon points="591.0,430.0 601.0,430.0 602.5,434.5 589.5,434.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="593.5,431.0 598.5,431.0 599.2,433.4 592.8,433.4" fill="#222"/>
+  <rect x="542" y="340" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="542.0,346.0 524.0,356.0 534.0,386.0 557.0,410.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="557" cy="410" r="2.6" fill="#f90"/>
+  <circle cx="545.5" cy="398.0" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="545.5" y1="398.0" x2="559.5" y2="398.0" stroke="#d33" stroke-width="2"/>
+  <line x1="545.5" y1="398.0" x2="545.5" y2="385.0" stroke="#2a2" stroke-width="2"/>
+  <line x1="545.5" y1="398.0" x2="537.5" y2="406.0" stroke="#33c" stroke-width="2"/>
+  <polyline points="562.0,346.0 580.0,352.0 586.0,384.0 586.0,410.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="640" y="332" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="648.0,358.0 870.0,358.0 876.0,446.0 642.0,446.0" fill="#4a4f57"/>
+  <rect x="747" y="381" width="24" height="24" fill="#6a717b"/>
+  <rect x="688" y="392" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="691" y="395" width="5" height="5" fill="#222"/>
+  <rect x="696" y="399" width="3" height="4" fill="#222"/>
+  <rect x="724" y="416" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="727" y="419" width="5" height="5" fill="#222"/>
+  <rect x="732" y="423" width="3" height="4" fill="#222"/>
+  <rect x="752" y="386" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="755" y="389" width="5" height="5" fill="#222"/>
+  <rect x="760" y="393" width="3" height="4" fill="#222"/>
+  <rect x="790" y="418" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="793" y="421" width="5" height="5" fill="#222"/>
+  <rect x="798" y="425" width="3" height="4" fill="#222"/>
+  <rect x="822" y="390" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="825" y="393" width="5" height="5" fill="#222"/>
+  <rect x="830" y="397" width="3" height="4" fill="#222"/>
+  <rect x="846" y="422" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="849" y="425" width="5" height="5" fill="#222"/>
+  <rect x="854" y="429" width="3" height="4" fill="#222"/>
+  <circle cx="724" cy="416" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="738" cy="416" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="724" cy="430" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="752" cy="386" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="766" cy="386" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="790" cy="418" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="790" cy="432" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="688" cy="392" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="702" cy="392" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="702" cy="406" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="766" cy="400" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="804" cy="418" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="738" cy="430" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="688" cy="406" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <polyline points="640.0,338.0 694.0,362.0 744.0,378.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="744" cy="378" r="6.5" fill="#8b929c"/>
+  <polyline points="878.0,338.0 848.0,356.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="848" cy="356" r="6.5" fill="#8b929c"/>
+  <polygon points="628.8,342.3 698.3,373.2 705.2,357.7 635.7,326.8" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <polygon points="683.3,367.5 749.5,388.7 754.7,372.5 688.5,351.3" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <circle cx="752" cy="386" r="5.5" fill="none" stroke="#f90" stroke-width="2.2"/>
+  <text x="759" y="344" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="472" y="458" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="482" cy="470" r="4.5" fill="#3c3"/>
+  <text x="492" y="474" font-size="11" fill="#222">The arm came here from the camera and the fit alone.</text>
+  <text x="492" y="488" font-size="11" fill="#222">Drag the fingertip onto it, then Touch.</text>
+  <text x="492" y="506" font-size="10" fill="#666">revisited 2 corners · misses 3.9, 5.2 mm · target 6 mm</text>
+  <rect x="804" y="467" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="837.0" y="483" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Touch</text>
+  <text x="472" y="533" font-size="10" fill="#777">Miss: how far the real corner is from where the fit put it. Untouched tags go first.</text>
+  <rect x="10" y="558" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="31" cy="575" r="9.5" fill="#3b6ea5"/>
+  <text x="31" y="579" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">5</text>
+  <text x="47" y="580" font-size="13" font-weight="700" fill="#222">Save · left arm</text>
+  <text x="22" y="598" font-size="10.5" fill="#555">arm: left · 14 corners on 4 tags · revisited 3</text>
+  <rect x="22" y="606" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="27" y="617" font-size="9" fill="#888">3D view</text>
+  <polygon points="42.0,701.0 162.0,701.0 177.0,719.0 27.0,719.0" fill="#dcdfe3"/>
+  <rect x="101" y="699" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="62.0,705.0 72.0,705.0 73.5,709.5 60.5,709.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="64.5,706.0 69.5,706.0 70.2,708.4 63.8,708.4" fill="#222"/>
+  <polygon points="83.0,709.0 93.0,709.0 94.5,713.5 81.5,713.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="85.5,710.0 90.5,710.0 91.2,712.4 84.8,712.4" fill="#222"/>
+  <polygon points="103.0,694.0 113.0,694.0 114.5,698.5 101.5,698.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="105.5,695.0 110.5,695.0 111.2,697.4 104.8,697.4" fill="#222"/>
+  <polygon points="123.0,708.0 133.0,708.0 134.5,712.5 121.5,712.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="125.5,709.0 130.5,709.0 131.2,711.4 124.8,711.4" fill="#222"/>
+  <polygon points="141.0,704.0 151.0,704.0 152.5,708.5 139.5,708.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="143.5,705.0 148.5,705.0 149.2,707.4 142.8,707.4" fill="#222"/>
+  <rect x="92" y="614" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="92.0,620.0 68.0,634.0 60.0,662.0 80.0,680.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="80" cy="680" r="2.6" fill="#f90"/>
+  <circle cx="70.0" cy="671.0" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="70.0" y1="671.0" x2="84.0" y2="671.0" stroke="#d33" stroke-width="2"/>
+  <line x1="70.0" y1="671.0" x2="70.0" y2="658.0" stroke="#2a2" stroke-width="2"/>
+  <line x1="70.0" y1="671.0" x2="62.0" y2="679.0" stroke="#33c" stroke-width="2"/>
+  <polyline points="112.0,620.0 130.0,626.0 136.0,658.0 136.0,684.0" fill="none" stroke="#9aa2ad" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="190" y="606" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="198.0,632.0 420.0,632.0 426.0,720.0 192.0,720.0" fill="#4a4f57"/>
+  <rect x="297" y="655" width="24" height="24" fill="#6a717b"/>
+  <rect x="238" y="666" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="241" y="669" width="5" height="5" fill="#222"/>
+  <rect x="246" y="673" width="3" height="4" fill="#222"/>
+  <rect x="274" y="690" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="277" y="693" width="5" height="5" fill="#222"/>
+  <rect x="282" y="697" width="3" height="4" fill="#222"/>
+  <rect x="302" y="660" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="305" y="663" width="5" height="5" fill="#222"/>
+  <rect x="310" y="667" width="3" height="4" fill="#222"/>
+  <rect x="340" y="692" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="343" y="695" width="5" height="5" fill="#222"/>
+  <rect x="348" y="699" width="3" height="4" fill="#222"/>
+  <rect x="372" y="664" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="375" y="667" width="5" height="5" fill="#222"/>
+  <rect x="380" y="671" width="3" height="4" fill="#222"/>
+  <rect x="396" y="696" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="399" y="699" width="5" height="5" fill="#222"/>
+  <rect x="404" y="703" width="3" height="4" fill="#222"/>
+  <circle cx="274" cy="690" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="288" cy="690" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="274" cy="704" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="302" cy="660" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="316" cy="660" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="340" cy="692" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="340" cy="706" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="238" cy="666" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="252" cy="666" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="252" cy="680" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="316" cy="674" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="354" cy="692" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="288" cy="704" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="238" cy="680" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <polyline points="190.0,612.0 220.0,632.0 242.0,642.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="242" cy="642" r="6.5" fill="#8b929c"/>
+  <polyline points="428.0,612.0 398.0,630.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="398" cy="630" r="6.5" fill="#8b929c"/>
+  <polygon points="178.2,614.4 222.4,643.8 231.8,629.6 187.6,600.2" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <polygon points="208.7,636.2 246.2,653.3 253.3,637.8 215.8,620.7" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <text x="309" y="618" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="22" y="732" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="32" cy="744" r="4.5" fill="#3c3"/>
+  <text x="42" y="748" font-size="11" fill="#222">Revisited 3 corners: miss 4.1 mm median, 5.2</text>
+  <text x="42" y="762" font-size="11" fill="#222">worst. The dashed outline stays on the arm.</text>
+  <text x="42" y="780" font-size="10" fill="#666">within the 6 mm target · click a corner to revisit another</text>
+  <rect x="354" y="741" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="387.0" y="757" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Save</text>
+  <text x="22" y="807" font-size="10" fill="#777">Two tags were never touched, and need not be. Save writes openarm2_left.geometry.json.</text>
+  <rect x="460" y="558" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="481" cy="575" r="9.5" fill="#3b6ea5"/>
+  <text x="481" y="579" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">6</text>
+  <text x="497" y="580" font-size="13" font-weight="700" fill="#222">Saved · on to the right arm</text>
+  <text x="472" y="598" font-size="10.5" fill="#555">left: calibrated 30 Nov, revisit miss 4.1 mm · right: not calibrated</text>
+  <rect x="472" y="606" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="477" y="617" font-size="9" fill="#888">3D view</text>
+  <polygon points="492.0,701.0 612.0,701.0 627.0,719.0 477.0,719.0" fill="#dcdfe3"/>
+  <rect x="551" y="699" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="512.0,705.0 522.0,705.0 523.5,709.5 510.5,709.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="514.5,706.0 519.5,706.0 520.2,708.4 513.8,708.4" fill="#222"/>
+  <polygon points="533.0,709.0 543.0,709.0 544.5,713.5 531.5,713.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="535.5,710.0 540.5,710.0 541.2,712.4 534.8,712.4" fill="#222"/>
+  <polygon points="553.0,694.0 563.0,694.0 564.5,698.5 551.5,698.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="555.5,695.0 560.5,695.0 561.2,697.4 554.8,697.4" fill="#222"/>
+  <polygon points="573.0,708.0 583.0,708.0 584.5,712.5 571.5,712.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="575.5,709.0 580.5,709.0 581.2,711.4 574.8,711.4" fill="#222"/>
+  <polygon points="591.0,704.0 601.0,704.0 602.5,708.5 589.5,708.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="593.5,705.0 598.5,705.0 599.2,707.4 592.8,707.4" fill="#222"/>
+  <rect x="542" y="614" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="542.0,620.0 518.0,634.0 510.0,662.0 530.0,680.0" fill="none" stroke="#c3c8cf" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="562.0,620.0 580.0,626.0 586.0,658.0 586.0,684.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="586.0" cy="671.0" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="586.0" y1="671.0" x2="600.0" y2="671.0" stroke="#d33" stroke-width="2"/>
+  <line x1="586.0" y1="671.0" x2="586.0" y2="658.0" stroke="#2a2" stroke-width="2"/>
+  <line x1="586.0" y1="671.0" x2="578.0" y2="679.0" stroke="#33c" stroke-width="2"/>
+  <rect x="640" y="606" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="648.0,632.0 870.0,632.0 876.0,720.0 642.0,720.0" fill="#4a4f57"/>
+  <rect x="747" y="655" width="24" height="24" fill="#6a717b"/>
+  <rect x="688" y="666" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="691" y="669" width="5" height="5" fill="#222"/>
+  <rect x="696" y="673" width="3" height="4" fill="#222"/>
+  <rect x="724" y="690" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="727" y="693" width="5" height="5" fill="#222"/>
+  <rect x="732" y="697" width="3" height="4" fill="#222"/>
+  <rect x="752" y="660" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="755" y="663" width="5" height="5" fill="#222"/>
+  <rect x="760" y="667" width="3" height="4" fill="#222"/>
+  <rect x="790" y="692" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="793" y="695" width="5" height="5" fill="#222"/>
+  <rect x="798" y="699" width="3" height="4" fill="#222"/>
+  <rect x="822" y="664" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="825" y="667" width="5" height="5" fill="#222"/>
+  <rect x="830" y="671" width="3" height="4" fill="#222"/>
+  <rect x="846" y="696" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="849" y="699" width="5" height="5" fill="#222"/>
+  <rect x="854" y="703" width="3" height="4" fill="#222"/>
+  <polyline points="640.0,612.0 670.0,632.0 692.0,642.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="692" cy="642" r="6.5" fill="#8b929c"/>
+  <polyline points="878.0,612.0 848.0,630.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="848" cy="630" r="6.5" fill="#8b929c"/>
+  <text x="759" y="618" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="472" y="732" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="482" cy="744" r="4.5" fill="#3c3"/>
+  <text x="492" y="748" font-size="11" fill="#222">Saved for the left arm. Drag it clear of the</text>
+  <text x="492" y="762" font-size="11" fill="#222">tags; the right arm is not calibrated yet.</text>
+  <text x="492" y="780" font-size="10" fill="#666">The left arm then holds still while the right moves.</text>
+  <rect x="770" y="741" width="100" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="820.0" y="757" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Calibrate right</text>
+  <text x="472" y="807" font-size="10" fill="#777">Enabled once the left arm is clear. On a one-arm robot this is step 8.</text>
+  <rect x="10" y="832" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="31" cy="849" r="9.5" fill="#3b6ea5"/>
+  <text x="31" y="853" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">7</text>
+  <text x="47" y="854" font-size="13" font-weight="700" fill="#222">Steps 2 to 5 · right arm</text>
+  <text x="22" y="872" font-size="10.5" fill="#555">arm: right · fingertip found, 3.4 mm · corners: 4</text>
+  <rect x="22" y="880" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="27" y="891" font-size="9" fill="#888">3D view</text>
+  <polygon points="42.0,975.0 162.0,975.0 177.0,993.0 27.0,993.0" fill="#dcdfe3"/>
+  <rect x="101" y="973" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="62.0,979.0 72.0,979.0 73.5,983.5 60.5,983.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="64.5,980.0 69.5,980.0 70.2,982.4 63.8,982.4" fill="#222"/>
+  <polygon points="83.0,983.0 93.0,983.0 94.5,987.5 81.5,987.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="85.5,984.0 90.5,984.0 91.2,986.4 84.8,986.4" fill="#222"/>
+  <polygon points="103.0,968.0 113.0,968.0 114.5,972.5 101.5,972.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="105.5,969.0 110.5,969.0 111.2,971.4 104.8,971.4" fill="#222"/>
+  <polygon points="123.0,982.0 133.0,982.0 134.5,986.5 121.5,986.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="125.5,983.0 130.5,983.0 131.2,985.4 124.8,985.4" fill="#222"/>
+  <polygon points="141.0,978.0 151.0,978.0 152.5,982.5 139.5,982.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="143.5,979.0 148.5,979.0 149.2,981.4 142.8,981.4" fill="#222"/>
+  <rect x="92" y="888" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="92.0,894.0 68.0,908.0 60.0,936.0 80.0,954.0" fill="none" stroke="#c3c8cf" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="112.0,894.0 134.0,906.0 142.0,942.0 146.0,979.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="146" cy="979" r="2.6" fill="#f90"/>
+  <circle cx="144.0" cy="960.5" r="8" fill="none" stroke="#d4a017" stroke-width="1.6"/>
+  <line x1="144.0" y1="960.5" x2="158.0" y2="960.5" stroke="#d33" stroke-width="2"/>
+  <line x1="144.0" y1="960.5" x2="144.0" y2="947.5" stroke="#2a2" stroke-width="2"/>
+  <line x1="144.0" y1="960.5" x2="136.0" y2="968.5" stroke="#33c" stroke-width="2"/>
+  <rect x="190" y="880" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="198.0,906.0 420.0,906.0 426.0,994.0 192.0,994.0" fill="#4a4f57"/>
+  <rect x="297" y="929" width="24" height="24" fill="#6a717b"/>
+  <rect x="238" y="940" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="241" y="943" width="5" height="5" fill="#222"/>
+  <rect x="246" y="947" width="3" height="4" fill="#222"/>
+  <rect x="274" y="964" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="277" y="967" width="5" height="5" fill="#222"/>
+  <rect x="282" y="971" width="3" height="4" fill="#222"/>
+  <rect x="302" y="934" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="305" y="937" width="5" height="5" fill="#222"/>
+  <rect x="310" y="941" width="3" height="4" fill="#222"/>
+  <rect x="340" y="966" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="343" y="969" width="5" height="5" fill="#222"/>
+  <rect x="348" y="973" width="3" height="4" fill="#222"/>
+  <rect x="372" y="938" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="375" y="941" width="5" height="5" fill="#222"/>
+  <rect x="380" y="945" width="3" height="4" fill="#222"/>
+  <rect x="396" y="970" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="399" y="973" width="5" height="5" fill="#222"/>
+  <rect x="404" y="977" width="3" height="4" fill="#222"/>
+  <circle cx="354" cy="966" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="396" cy="970" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="410" cy="970" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <circle cx="316" cy="934" r="2.6" fill="#3c3" stroke="#063" stroke-width="0.5"/>
+  <polyline points="190.0,886.0 220.0,906.0 242.0,916.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="242" cy="916" r="6.5" fill="#8b929c"/>
+  <polyline points="428.0,886.0 404.0,908.0 382.0,930.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="382" cy="930" r="6.5" fill="#8b929c"/>
+  <polygon points="428.5,874.0 392.0,907.5 403.5,920.0 440.0,886.5" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <polygon points="404.0,896.0 370.0,930.0 382.0,942.0 416.0,908.0" fill="none" stroke="#f90" stroke-width="1.4" stroke-dasharray="4 2.5"/>
+  <circle cx="372" cy="938" r="5.5" fill="none" stroke="#f90" stroke-width="2.2"/>
+  <text x="379" y="932" font-size="10" font-weight="700" fill="#f90">5</text>
+  <text x="309" y="892" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="22" y="1006" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="32" cy="1018" r="4.5" fill="#3c3"/>
+  <text x="42" y="1022" font-size="11" fill="#222">Touch corner 5, resting the fingertip on it</text>
+  <text x="42" y="1036" font-size="11" fill="#222">without pushing, or click another corner.</text>
+  <text x="42" y="1054" font-size="10" fill="#666">4 corners on 3 tags · move tags while the arm is off them</text>
+  <rect x="354" y="1015" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="387.0" y="1031" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Touch</text>
+  <text x="22" y="1081" font-size="10" fill="#777">The right arm uses the tags it reaches; none has to be shared with the left arm.</text>
+  <rect x="460" y="832" width="430" height="262" fill="#fff" stroke="#888"/>
+  <circle cx="481" cy="849" r="9.5" fill="#3b6ea5"/>
+  <text x="481" y="853" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">8</text>
+  <text x="497" y="854" font-size="13" font-weight="700" fill="#222">Done · arms go to rest</text>
+  <text x="472" y="872" font-size="10.5" fill="#555">left: calibrated, miss 4.1 mm · right: calibrated, miss 4.6 mm</text>
+  <rect x="472" y="880" width="160" height="118" fill="#f4f6f8" stroke="#999"/>
+  <text x="477" y="891" font-size="9" fill="#888">3D view</text>
+  <polygon points="492.0,975.0 612.0,975.0 627.0,993.0 477.0,993.0" fill="#dcdfe3"/>
+  <rect x="551" y="973" width="14" height="9" fill="#c9ced6" stroke="#999" stroke-width="0.6"/>
+  <polygon points="512.0,979.0 522.0,979.0 523.5,983.5 510.5,983.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="514.5,980.0 519.5,980.0 520.2,982.4 513.8,982.4" fill="#222"/>
+  <polygon points="533.0,983.0 543.0,983.0 544.5,987.5 531.5,987.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="535.5,984.0 540.5,984.0 541.2,986.4 534.8,986.4" fill="#222"/>
+  <polygon points="553.0,968.0 563.0,968.0 564.5,972.5 551.5,972.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="555.5,969.0 560.5,969.0 561.2,971.4 554.8,971.4" fill="#222"/>
+  <polygon points="573.0,982.0 583.0,982.0 584.5,986.5 571.5,986.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="575.5,983.0 580.5,983.0 581.2,985.4 574.8,985.4" fill="#222"/>
+  <polygon points="591.0,978.0 601.0,978.0 602.5,982.5 589.5,982.5" fill="#fff" stroke="#555" stroke-width="0.7"/>
+  <polygon points="593.5,979.0 598.5,979.0 599.2,981.4 592.8,981.4" fill="#222"/>
+  <polyline points="542.0,894.0 518.0,908.0 510.0,936.0 530.0,954.0" fill="none" stroke="#9aa2ad" stroke-width="3" stroke-dasharray="3 2" stroke-linecap="round"/>
+  <polyline points="562.0,894.0 584.0,906.0 592.0,942.0 596.0,979.0" fill="none" stroke="#9aa2ad" stroke-width="3" stroke-dasharray="3 2" stroke-linecap="round"/>
+  <rect x="542" y="888" width="20" height="22" fill="#b0b8c2" stroke="#6b7480"/>
+  <polyline points="542.0,894.0 524.0,900.0 518.0,932.0 518.0,958.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="562.0,894.0 580.0,900.0 586.0,932.0 586.0,958.0" fill="none" stroke="#6b7480" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="640" y="880" width="238" height="118" fill="#2b2f36" stroke="#999"/>
+  <polygon points="648.0,906.0 870.0,906.0 876.0,994.0 642.0,994.0" fill="#4a4f57"/>
+  <rect x="747" y="929" width="24" height="24" fill="#6a717b"/>
+  <rect x="688" y="940" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="691" y="943" width="5" height="5" fill="#222"/>
+  <rect x="696" y="947" width="3" height="4" fill="#222"/>
+  <rect x="724" y="964" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="727" y="967" width="5" height="5" fill="#222"/>
+  <rect x="732" y="971" width="3" height="4" fill="#222"/>
+  <rect x="752" y="934" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="755" y="937" width="5" height="5" fill="#222"/>
+  <rect x="760" y="941" width="3" height="4" fill="#222"/>
+  <rect x="790" y="966" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="793" y="969" width="5" height="5" fill="#222"/>
+  <rect x="798" y="973" width="3" height="4" fill="#222"/>
+  <rect x="822" y="938" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="825" y="941" width="5" height="5" fill="#222"/>
+  <rect x="830" y="945" width="3" height="4" fill="#222"/>
+  <rect x="846" y="970" width="14" height="14" fill="#f2f2f2" stroke="#3c3" stroke-width="1.8"/>
+  <rect x="849" y="973" width="5" height="5" fill="#222"/>
+  <rect x="854" y="977" width="3" height="4" fill="#222"/>
+  <polyline points="640.0,886.0 670.0,904.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="670" cy="904" r="6.5" fill="#8b929c"/>
+  <polyline points="878.0,886.0 848.0,904.0" fill="none" stroke="#8b929c" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="848" cy="904" r="6.5" fill="#8b929c"/>
+  <text x="759" y="892" font-size="9" fill="#cfd5dc" text-anchor="middle">top · live</text>
+  <rect x="472" y="1006" width="406" height="56" fill="#fff" stroke="#3b6ea5" stroke-width="1.2"/>
+  <circle cx="482" cy="1018" r="4.5" fill="#3c3"/>
+  <text x="492" y="1022" font-size="11" fill="#222">Saved for both arms. With the right arm clear of</text>
+  <text x="492" y="1036" font-size="11" fill="#222">the tags, Done moves both arms to rest.</text>
+  <text x="492" y="1054" font-size="10" fill="#666">No rest position: drag each arm somewhere safe, Release.</text>
+  <rect x="804" y="1015" width="66" height="24" rx="3" fill="#3b6ea5"/>
+  <text x="837.0" y="1031" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">Done</text>
+  <text x="472" y="1081" font-size="10" fill="#777">Robot and camera are released. FLASH uses each arm's file on a one-arm profile of it.</text>
+</svg>
