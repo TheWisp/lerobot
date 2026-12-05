@@ -1,0 +1,74 @@
+[
+  {
+    "revision": 0,
+    "request_sequence": 525,
+    "published_sequence": 529,
+    "request_relative_s": 6.404734686017036,
+    "published_relative_s": 6.413659757934511,
+    "demo_frame": 245,
+    "reference": "world",
+    "baseline_actions_match_max_abs_delta": 0.0,
+    "first_two_solves": [
+      {
+        "solve": 1,
+        "position_mm": 24.70632238286694,
+        "rotation_deg": 0.10064466790037546
+      },
+      {
+        "solve": 2,
+        "position_mm": 7.124114083732489,
+        "rotation_deg": 0.020935807445114175
+      }
+    ],
+    "checked_planner_error": "Frame 245: no acceptable IK solution found (tool error 24.7 mm / 0.1\u00b0, limits 10 mm / 10\u00b0)",
+    "solves_before_rejection": 1
+  },
+  {
+    "revision": 1,
+    "request_sequence": 810,
+    "published_sequence": 816,
+    "request_relative_s": 7.8363644648343325,
+    "published_relative_s": 7.870735591743141,
+    "demo_frame": 344,
+    "reference": "object_1",
+    "baseline_actions_match_max_abs_delta": 0.0,
+    "first_two_solves": [
+      {
+        "solve": 1,
+        "position_mm": 37.390212052448234,
+        "rotation_deg": 0.12207757211490564
+      },
+      {
+        "solve": 2,
+        "position_mm": 11.89222699064424,
+        "rotation_deg": 0.04481416586010533
+      }
+    ],
+    "checked_planner_error": "Frame 344: no acceptable IK solution found (tool error 37.4 mm / 0.1\u00b0, limits 10 mm / 10\u00b0)",
+    "solves_before_rejection": 1
+  },
+  {
+    "revision": 21,
+    "request_sequence": 1798,
+    "published_sequence": 1805,
+    "request_relative_s": 12.803086262661964,
+    "published_relative_s": 13.18839016975835,
+    "demo_frame": 523,
+    "reference": "object_2",
+    "baseline_actions_match_max_abs_delta": 0.0,
+    "first_two_solves": [
+      {
+        "solve": 1,
+        "position_mm": 137.63500067983063,
+        "rotation_deg": 2.7543960798772584
+      },
+      {
+        "solve": 2,
+        "position_mm": 149.3092475242948,
+        "rotation_deg": 2.348640184031412
+      }
+    ],
+    "checked_planner_error": "Frame 523: no acceptable IK solution found (tool error 137.6 mm / 2.8\u00b0, limits 10 mm / 10\u00b0)",
+    "solves_before_rejection": 1
+  }
+]

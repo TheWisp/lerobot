@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=173">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=37">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=15">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=16">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -481,6 +481,15 @@
                         <button id="flash-editor-stop" class="btn-stop" onclick="stopFlashDemo()" disabled hidden>Stop robot</button>
                     </div>
                 </header>
+                <div id="flash-editor-motion-checks" class="flash-editor-motion-checks">
+                    <span>Safety check</span>
+                    <div class="flash-group-modes" role="group" aria-label="Safety check for demo execution">
+                        <button id="flash-editor-motion-off" aria-pressed="false" onclick="setFlashMotionChecks('off')">Off</button>
+                        <button id="flash-editor-motion-best_effort" aria-pressed="false" onclick="setFlashMotionChecks('best_effort')">Best effort</button>
+                        <button id="flash-editor-motion-stop" aria-pressed="true" onclick="setFlashMotionChecks('stop')">Emergency stop</button>
+                    </div>
+                    <span id="flash-editor-motion-hint">End run and request hold if IK misses by over 10 mm / 10°, or a joint goal exceeds configured limits.</span>
+                </div>
                 <p id="flash-editor-status" role="status">Choose your setup in Settings, then open Live.</p>
                 <p id="flash-editor-execution" role="status" hidden></p>
                 <div id="flash-editor-live-host" hidden></div>
@@ -1066,7 +1075,7 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_pipeline_settings.js?v=2"></script>
     <script src="/static/flash_trajectory.js?v=5"></script>
     <script src="/static/flash_live.js?v=55"></script>
-    <script src="/static/flash_editor.js?v=28"></script>
+    <script src="/static/flash_editor.js?v=30"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>

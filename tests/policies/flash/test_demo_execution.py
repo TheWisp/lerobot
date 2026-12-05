@@ -126,6 +126,7 @@ def motor_robot(robot):
     state[robot.cartesian_model().joint_names[0]] += 10
     io = SimpleNamespace(
         geometry=robot.geometry,
+        config=robot.config,
         cartesian_model=robot.cartesian_model,
         action_features=robot.action_features,
         is_connected=False,
@@ -156,10 +157,10 @@ def test_every_robot_run_resets_before_planning_from_readback(motor_robot, tmp_p
     planning_states = []
     reset_states = []
 
-    def plan_from_readback(*args):
+    def plan_from_readback(*args, **kwargs):
         planning_states.append(dict(args[3]))
         reset_states.append(list(motor_robot.sent))
-        return original_plan(*args)
+        return original_plan(*args, **kwargs)
 
     monkeypatch.setattr(worker, "plan_demo_range", plan_from_readback)
     for attempt in range(2):
@@ -241,7 +242,10 @@ def test_interrupted_or_invalid_reset_never_dispatches_demo(motor_robot, tmp_pat
         loop.close()
     assert loop.commands_sent == 0
     assert loop.index == 0
-    assert len(motor_robot.sent) == (3 if failure == "stop" else 0)
+    assert len(motor_robot.sent) == (4 if failure == "stop" else 0)
+    if failure == "stop":
+        # Cancelling the reset replaces the previous goal with measured joints.
+        assert motor_robot.sent[-1] == {name: value + 0.01 for name, value in motor_robot.sent[-2].items()}
     assert not motor_robot.is_connected
     status = json.loads((tmp_path / "execution.json").read_text())
     assert status["state"] == ("stopped" if failure in {"stop", "already_stopped"} else "failed")
@@ -262,9 +266,9 @@ def test_saved_rest_is_simulated_without_physical_access(robot, tmp_path, monkey
     planned_from = []
     original_plan = worker.plan_demo_range
 
-    def plan_after_reset(*args):
+    def plan_after_reset(*args, **kwargs):
         planned_from.append(dict(args[3]))
-        return original_plan(*args)
+        return original_plan(*args, **kwargs)
 
     monkeypatch.setattr(worker, "plan_demo_range", plan_after_reset)
     loop = ExecutionLoop(plan, robot, tmp_path, stop, simulate=True, rest_position=rest)
@@ -394,9 +398,13 @@ def test_worker_terminal_records_agree_after_cleanup(motor_robot, tmp_path, monk
     assert run_status["state"] == execution_status["state"] == expected
     assert run_status["outcome"] == "unknown"
     assert run_status["keyframe"] == len(plan["keyframes"])
-    # No automatic rest motion at the end: the last command remains the demo's.
-    assert len(motor_robot.sent) == 150 + run_status["commands"]
-    assert motor_robot.sent[-1]["gripper.pos"] == plan["keyframes"][-1]["gripper"]
+    # Completion preserves the demo goal; an interrupted run issues one measured hold.
+    interrupted = outcome == "stop_after_last_command"
+    assert len(motor_robot.sent) == 150 + run_status["commands"] + int(interrupted)
+    if interrupted:
+        assert motor_robot.sent[-1] == {name: value + 0.01 for name, value in motor_robot.sent[-2].items()}
+    else:
+        assert motor_robot.sent[-1]["gripper.pos"] == plan["keyframes"][-1]["gripper"]
     motor_robot.disconnect.assert_called_once()
 
 
@@ -558,7 +566,8 @@ def test_camera_updates_do_not_restart_a_partly_sent_approach(robot, tmp_path):
 def test_running_simulation_retargets_while_motor_queue_keeps_moving(robot, tmp_path):
     plan = plan_for(robot)
     plan["keyframes"][0]["reference_from_tool"][0][3] += 0.04
-    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    # This fixture's initial IK misses by 10.8 mm. Exercise approximate retargeting explicitly.
+    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True, motion_checks={"mode": "best_effort"})
     now = perf_counter()
     loop.observations = evidence(source=now, available=now)
     try:
@@ -924,6 +933,7 @@ def test_motor_disconnect_is_independent_of_perception_shutdown(robot, tmp_path,
     """The real dispatch branch owns a fake I/O boundary, never a serial port."""
 
     class IO:
+        config = robot.config
         geometry = robot.geometry
         action_features = robot.action_features
 

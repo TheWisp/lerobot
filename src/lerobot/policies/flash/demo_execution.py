@@ -272,6 +272,7 @@ class PlannedDemoRange:
     demo_duration_s: float
     reference_pose: np.ndarray
     start_index: int
+    motion_checks: dict | None = None
 
 
 def _robot_action(model, joints_deg, gripper):
@@ -312,13 +313,28 @@ def _reference_for_range(plan, first, observations):
     return reference, evidence
 
 
-def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FPS):
+def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FPS, motion_checks=None):
     """Convert a demo range to a queue; new targets rebuild the unissued suffix.
 
     The robot owns IK and joint units. The editor supplies only the recorded
     tool path, the latest reference pose, and the recorded gripper actions.
-    No separate Cartesian gate, search, or per-tick IK sits in this path.
+    Optional pose checks use FK on each solved goal, never another IK solve.
     """
+    checks = {"solutions": 0, "approximate": 0, "max_position_error_m": 0.0, "max_orientation_error_deg": 0.0}
+
+    def solve(seed, target, key):
+        joints = _solve_robot_ik(model, seed, target, float(key["gripper"]))
+        if motion_checks is not None:
+            result = motion_checks.check_ik(
+                model, _robot_action(model, joints, float(key["gripper"])), target, frame=key["frame"]
+            )
+            if result is not None:
+                checks["solutions"] += 1
+                checks["approximate"] += int(result["approximate"])
+                for field in ("position_error_m", "orientation_error_deg"):
+                    checks["max_" + field] = max(checks["max_" + field], result[field])
+        return joints
+
     keys = plan["keyframes"]
     first = keys[index]
     end = index + 1
@@ -346,7 +362,7 @@ def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FP
     start_tool = model.forward(state)
     entry_distance = float(np.linalg.norm(targets[0][:3, 3] - start_tool[:3, 3]))
     entry_ticks = max(1, int(np.ceil(entry_distance / speed * fps)))
-    first_joints = _solve_robot_ik(model, joints, targets[0], float(first["gripper"]))
+    first_joints = solve(joints, targets[0], first)
     first_gripper = float(state[model.gripper])
     actions.append(TimedAction(0, _robot_action(model, seed, first_gripper), f"entry:{first['frame']}"))
     for step in range(1, entry_ticks + 1):
@@ -359,7 +375,7 @@ def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FP
         actions.append(TimedAction(len(actions), action, f"entry:{first['frame']}"))
     joints = first_joints
     for key, target in zip(range_keys, targets, strict=True):
-        joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
+        joints = solve(joints, target, key)
         action = _robot_action(model, joints, float(key["gripper"]))
         actions.append(
             TimedAction(
@@ -381,4 +397,5 @@ def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FP
         duration_s,
         reference,
         index,
+        checks if motion_checks is not None else None,
     )

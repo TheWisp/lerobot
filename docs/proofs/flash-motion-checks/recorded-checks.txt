@@ -1,0 +1,14 @@
+Read-only validation of stored commands from rollout 4661a220.
+Recorded commands were evaluated using the recorded calibrated robot model.
+This aggregate includes only queued demo targets, excluding approach solves; it does not locate the first rejection.
+See EVIDENCE.md for exact planning replay, approach checks and recorded camera footage.
+No IK was rerun for this aggregate and no robot was connected.
+Counts include unused planned solutions and replans, not only executed commands.
+Stop thresholds: 10 mm translation / 10 degrees rotation; either violation rejects.
+
+object_1: 1406 solved commands, 4 rejected; position error min/median/max 0.00/0.11/11.89 mm; max rotation error 0.04 degrees
+object_2: 1199 solved commands, 1199 rejected; position error min/median/max 114.95/135.77/182.42 mm; max rotation error 3.95 degrees
+world: 1 solved commands, 0 rejected; position error min/median/max 7.12/7.12/7.12 mm; max rotation error 0.02 degrees
+
+Warm mean FK+comparison time per command (10 repeats): median 12.5 us; range 12.3-12.7 us.
+Timing was collected during other local test work; it is not an end-to-end robot benchmark.

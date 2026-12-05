@@ -28,6 +28,7 @@ from lerobot.policies.flash.demo_document import (
     save_document,
     tracking_stale_reason,
 )
+from lerobot.policies.flash.motion_checks import MotionChecks
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION, is_current
 
 from . import run
@@ -833,9 +834,14 @@ class PrepareDemo(BaseModel):
     id: str
 
 
+class RunDemo(PrepareDemo):
+    motion_checks: MotionChecks = Field(default_factory=MotionChecks)
+
+
 class ApplyDemo(BaseModel):
     plan: str = Field(pattern=r"^[0-9a-f]{32}$")
     simulate: bool = True
+    motion_checks: MotionChecks = Field(default_factory=MotionChecks)
 
 
 _execution_process = None
@@ -903,10 +909,12 @@ async def execution_log(pid: int):
 
 
 @router.post("/run-demo")
-async def run_demo(request: PrepareDemo):
+async def run_demo(request: RunDemo):
     """One user action; preparation and validation still precede robot launch."""
     prepared = await prepare_demo(request)
-    return await apply_demo(ApplyDemo(plan=prepared["plan"], simulate=False))
+    return await apply_demo(
+        ApplyDemo(plan=prepared["plan"], simulate=False, motion_checks=request.motion_checks)
+    )
 
 
 def _rollout_directory(identity):
@@ -1132,6 +1140,7 @@ async def apply_demo(request: ApplyDemo):
                     "plan_directory": str(folder),
                     "robot": profile,
                     "simulate": request.simulate,
+                    "motion_checks": request.motion_checks.model_dump(),
                 },
                 "initial_selection": {"id": "editor-demo", "action": "select", "prompt": "demo objects"},
             },
@@ -1163,7 +1172,16 @@ async def apply_demo(request: ApplyDemo):
                 "created_at": time.time(),
                 "state": "running",
                 "outcome": "unknown",
+                "motion_checks": request.motion_checks.model_dump(),
                 "mode": "simulation" if request.simulate else "robot",
+            },
+        )
+        atomic_json(
+            destination / "execution.json",
+            {
+                "mode": "simulation" if request.simulate else "robot",
+                "state": "starting",
+                "motion_checks": request.motion_checks.model_dump(),
             },
         )
         for name in ("plan.json", "source.json", "reference.npz"):

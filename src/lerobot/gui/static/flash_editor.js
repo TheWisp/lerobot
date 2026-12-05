@@ -1,5 +1,5 @@
 /* Demo authoring only: Run owns hardware, ChunkPlayer owns episode playback. */
-const flashEditor = {visible:false, generation:0, dataset:null, document:null, source:null,
+const flashEditor = {motionMode:'stop', visible:false, generation:0, dataset:null, document:null, source:null,
     player:null, frame:0, dirty:false, picking:null, reference:'world', rangeStart:null, busy:false, recording:null, mode:'live', library:{demos:[]}, rollouts:[], entry:null, view:'2d'};
 const editorElement = id => document.getElementById('flash-editor-'+id);
 async function editorRequest(url, body, method='POST') {
@@ -7,6 +7,28 @@ async function editorRequest(url, body, method='POST') {
     const value=await response.json();
     if(!response.ok)throw new Error(typeof value.detail==='string'?value.detail:JSON.stringify(value.detail||value));
     return value;
+}
+function setFlashMotionChecks(mode){
+    if(flashEditor.busy||flashEditor.recording||flashEditor.execution?.running)return;
+    if(!['off','best_effort','stop'].includes(mode))return;
+    flashEditor.motionMode=mode;renderFlashEditor();
+}
+function renderFlashMotionChecks(){
+    const running=flashEditor.execution?.running;
+    const mode=running?flashEditor.execution.motion_checks?.mode:flashEditor.motionMode;
+    editorElement('motion-checks').hidden=flashEditor.mode==='rollout'||!!flashEditor.recording||flashEditor.execution?.operation==='rest'&&running;
+    for(const value of ['off','best_effort','stop']){
+        const button=editorElement('motion-'+value);
+        button.setAttribute('aria-pressed',String(mode===value));
+        button.disabled=flashEditor.busy||!!flashEditor.recording||!!running;
+    }
+    const checks=running?flashEditor.execution.motion_checks:null;
+    const mm=(checks?.position_tolerance_m??0.01)*1000, degrees=checks?.orientation_tolerance_deg??10;
+    editorElement('motion-hint').textContent={
+        off:'Extra execution checks off. Robot driver limits still apply.',
+        best_effort:'Accept approximate IK and clip joint goals to configured limits. Misses are reported.',
+        stop:`End run and request hold if IK misses by over ${mm} mm / ${degrees}°, or a joint goal exceeds configured limits.`
+    }[mode]||'This run did not report its safety-check mode.';
 }
 function editorStatus(text) {editorElement('status').textContent=text;}
 async function editFlashDemoProfile(kind){
@@ -478,6 +500,7 @@ function editorButton(text,callback){const b=document.createElement('button');b.
 function renderFlashEditor(){
     const doc=flashEditor.document, busy=flashEditor.busy;
     const live=flashEditor.mode==='live', rollout=flashEditor.mode==='rollout';
+    renderFlashMotionChecks();
     editorElement('execution').hidden=!live||(!flashEditor.execution?.running&&flashEditor.execution?.returncode===undefined);
     editorElement('workspace').classList.toggle('flash-editor-rollout',rollout);
     editorElement('live-actions').hidden=!live;editorElement('demo-actions').hidden=live||rollout;
@@ -739,6 +762,10 @@ async function pollFlashDemo(){
         const rest=execution.operation==='rest';
         const executionState=execution.state==='complete'?(rest?'complete':'path complete — check placement'):execution.state;
         editorElement('execution').textContent=execution.reason||`${rest?'Reset robot':execution.mode==='robot'?'Robot':execution.mode==='simulation'?'Test run · no motion':'Run'} · ${executionState||'idle'}${execution.total?` · ${Math.min((execution.keyframe||0)+1,execution.total)} / ${execution.total}`:''}${execution.running&&execution.state==='complete'&&!rest?' · Choose End run to finish':''}`;
+        const checks=execution.motion_checks;
+        if(checks?.ik?.approximate||checks?.clipped_commands){
+            editorElement('execution').textContent+=` · Best effort: ${checks.ik?.approximate||0} approximate IK solutions in current plan, ${checks.clipped_commands||0} clipped commands`;
+        }
         if(wasExecuting&&!execution.running&&flashEditor.mode==='live')editorStatus(execution.reason||(rest?'Robot reset ended.': 'Rollout saved. Check placement in the recorded frames.'));
         await refreshFlashEditorOutput();
         for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','settings-save'])editorElement(id).disabled=!!status.running;
@@ -787,7 +814,7 @@ async function applyFlashDemo(id=editorElement('apply-demo').value){
         if(status.state!=='complete'||status.stale)throw new Error(status.stale_reason||status.reason||'Tracking must complete. Open the demo and Track again.');
         if(!flashEditor.visible||generation!==flashEditor.generation)throw new Error('Apply cancelled. Click Apply again when ready.');
         editorStatus('Starting robot…');
-        await editorRequest('/api/run/flash/editor/run-demo',{id});
+        await editorRequest('/api/run/flash/editor/run-demo',{id,motion_checks:{mode:flashEditor.motionMode}});
         flashEditor.player?.pause();flashEditor.mode='live';flashEditor.entry=null;renderFlashEditor();
         editorElement('apply-demo').value=id;
         mountFlashEditorPreview();
