@@ -34,13 +34,41 @@ at that object's live pose, and converted to joint actions through the robot's
 `CartesianModel`. `ActionQueue` and `MotorLoop` send them at 30 Hz; when the
 object's pose changes, a new plan replaces only the commands not yet sent.
 
+The editor's **Safety check** selector applies to demo runs, including their
+initial rest move. It defaults to **Emergency stop** on each page load and is
+locked while a run is active. Recording, teleoperation and the separate Reset
+robot command keep their existing behavior.
+
+| Mode           | IK result                                                | Joint goal before dispatch                                               |
+| -------------- | -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Off            | Accept the existing solver result                        | Existing driver behavior                                                 |
+| Best effort    | Report a miss and accept the joint-limited approximation | Clip to calibrated joint bounds and any configured `max_relative_target` |
+| Emergency stop | Reject a tool-pose miss over the tolerance               | Reject goals outside those same bounds                                   |
+
+IK checks use FK after each solve, in the planning thread. Defaults are **10 mm**
+position error and **10°** rotation error; either exceeding its tolerance rejects
+the result. The run API accepts `motion_checks` with `mode`,
+`position_tolerance_m`, and `orientation_tolerance_deg`, and records them in the
+rollout. These are task acceptance thresholds, not physical safety limits.
+A rejected solve means “no acceptable IK solution found,” not a proof that no
+solution exists. Emergency stop (API mode `stop`) rejects the entire new range
+before publishing it.
+
+On cancellation or failure after a command was attempted, execution reads the
+joints again and requests a position hold before disconnecting. The hold bypasses
+the event journal so a logging failure cannot prevent the write. Failure to read
+or write the hold is reported. The robot profile still controls whether torque
+is disabled on disconnect.
+
 Known limits:
 
-- `CartesianModel.inverse` can return an approximate, joint-clipped solution
-  without checking that the tool reaches the requested pose.
+- These checks do not detect collisions, limit acceleration, check measured tool
+  tracking error, or provide controlled braking. Hardware stopping is unverified.
 - A new plan starts where the arm should be for the object's new pose, not where
   the arm is. A large object move therefore becomes one large command, and
-  nothing in the software limits how fast the arm follows it.
+  there is no velocity limit here. `max_relative_target`, when configured in the
+  robot profile, bounds the goal's distance from measured joints in action units.
+  It is optional and does not establish a speed or acceleration limit.
 - Queue completion means the actions were sent. It does not establish that the
   tool reached the goal or that the manipulation succeeded.
 

@@ -1,0 +1,7 @@
+Each deliberate mutation was applied alone and restored after the named test failed.
+skip IK acceptance: expected regression failure in tests/policies/flash/test_motion_checks.py::test_real_ik_reachable_target_and_impossible_target[stop]
+continue past joint-limit rejection: expected regression failure in tests/policies/flash/test_motion_checks.py::test_limits_use_latest_measured_position_and_robot_action_units[stop]
+omit abort hold: expected regression failure in tests/policies/flash/test_motion_checks.py::test_rejected_ik_stops_before_demo_dispatch_and_holds_after_rest
+drop selected mode at API handoff: expected regression failure in tests/gui/test_flash_motion_checks.py::test_run_mode_reaches_worker_config_and_rollout_manifest[best_effort]
+drop selected mode in worker: expected regression failure in tests/gui/test_flash_editor_execution.py::test_apply_profile_reaches_worker_and_resets_before_waiting_for_objects
+drop selection from browser request: expected regression failure in tests/gui/test_flash_motion_checks.py::test_best_effort_selection_reaches_launch_from_the_actual_apply_button

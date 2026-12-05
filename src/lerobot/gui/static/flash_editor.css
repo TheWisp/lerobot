@@ -111,3 +111,7 @@
 #flash-editor-run-log .run-terminal {white-space:pre-wrap;}
 
 .flash-editor-rollout .flash-viewer-actions, .flash-demo-execution .flash-viewer-actions {display:none;}
+
+.flash-editor-motion-checks { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:8px 0; font-size:12px; }
+.flash-editor-motion-checks[hidden] { display:none; }
+#flash-editor-motion-hint { color:#aabdce; }

@@ -232,7 +232,9 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
         monkeypatch.setattr(flash_tracking, "_directory", directory)
 
     monkeypatch.setattr(flash_tracking, "start_worker", launch)
-    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"], simulate=False))
+    await flash_editor.apply_demo(
+        flash_editor.ApplyDemo(plan=result["plan"], simulate=False, motion_checks={"mode": "best_effort"})
+    )
     stop = Event()
     monkeypatch.setattr(stop, "wait", lambda _: stop.is_set())
     monkeypatch.setattr(worker, "Event", lambda: stop)
@@ -242,6 +244,7 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
 
     def camera_run(_directory, _config, **_kwargs):
         _kwargs["on_camera_ready"]()
+        assert _kwargs["on_camera_ready"].__self__.motion_checks.mode == "best_effort"
         deadline = perf_counter() + 3
         while perf_counter() < deadline:
             path = directory / "execution.json"
@@ -255,12 +258,16 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
 
     monkeypatch.setattr(worker, "run", camera_run)
     worker.main()
-    assert len(motor_robot.sent) == 150
-    assert motor_robot.sent[-1] == rest
+    assert len(motor_robot.sent) == 151
+    assert motor_robot.sent[-2] == rest
+    assert motor_robot.sent[-1] == {name: value + 0.01 for name, value in rest.items()}
     events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
     requested = [e["requested"] for e in events if e["kind"] == "robot.command_requested"]
     accepted = [e["accepted"] for e in events if e["kind"] == "robot.command_accepted"]
-    assert requested == motor_robot.sent == accepted
+    assert requested == motor_robot.sent[:-1] == accepted
+    holds = [e for e in events if e["kind"] == "execution.hold"]
+    assert len(holds) == 1
+    assert holds[0]["requested"] == holds[0]["accepted"] == motor_robot.sent[-1]
     assert events[-1]["kind"] == "run.finished"
     motor_robot.disconnect.assert_called_once()
     assert (await flash_editor.execution())["state"] == "stopped"

@@ -22,6 +22,7 @@ from .execution import ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
 from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
+from .motion_checks import CheckedRobot, MotionChecks
 from .rollout_recording import RecordedRobot, RunJournal, finish_run
 
 
@@ -32,10 +33,15 @@ class ExecutionLoop:
     dispatch never waits for IK, camera processing, or a new target.
     """
 
-    def __init__(self, plan, robot, directory, stop, *, simulate, rest_position=None, journal=None):
+    def __init__(
+        self, plan, robot, directory, stop, *, simulate, rest_position=None, journal=None, motion_checks=None
+    ):
         self.robot, self.directory, self.stop_event = robot, directory, stop
         self.journal = journal
         self.simulate = simulate
+        self.motion_checks = MotionChecks.model_validate(motion_checks or {})
+        self._checked_robot = None
+        self._ik_checks = None
         self.rest_position = dict(rest_position or {})
         self.model = robot.cartesian_model()
         if (
@@ -43,6 +49,8 @@ class ExecutionLoop:
             or self.model.description() != plan["robot_cartesian"]
         ):
             raise ValueError("Robot geometry or joint units changed since preparation")
+        # Pinocchio FK/IK mutate model data. Status reads must not race the planner.
+        self._status_model = robot.cartesian_model()
         self.plan = plan
         self.state = dict(plan["keyframes"][0]["state"])
         self.observations = {}
@@ -112,8 +120,10 @@ class ExecutionLoop:
 
     def start(self):
         io = self._SimulationRobot(self.state) if self.simulate else self.robot
-        if self.journal:
-            io = RecordedRobot(io, self.journal)
+        self._checked_robot = CheckedRobot(
+            io, self.model, self.motion_checks, getattr(self.robot.config, "max_relative_target", None)
+        )
+        io = RecordedRobot(self._checked_robot, self.journal) if self.journal else self._checked_robot
         self._motor = MotorLoop(
             io,
             self._queue,
@@ -185,6 +195,7 @@ class ExecutionLoop:
             dict(self.state),
             observations,
             time.perf_counter(),
+            motion_checks=self.motion_checks,
         )
         if self.journal:
             self.journal.emit(
@@ -242,6 +253,7 @@ class ExecutionLoop:
                 first_tick=first_tick,
                 keyframe=self.index,
                 evidence=planned.evidence,
+                motion_checks=planned.motion_checks,
                 target=planned.target,
                 actions=published,
                 replaces_revision=self._revision - 1,
@@ -250,6 +262,7 @@ class ExecutionLoop:
         if self._range_start_index is None:
             self._range_start_index = planned.start_index
         self._planned = planned
+        self._ik_checks = planned.motion_checks
         self.evidence = planned.evidence
         self.target = planned.target
         self.status = "moving"
@@ -264,8 +277,17 @@ class ExecutionLoop:
                 },
             )
 
+    def _check_status(self):
+        return {
+            **self.motion_checks.model_dump(),
+            "ik": self._ik_checks,
+            "clipped_commands": self._checked_robot.clipped_commands if self._checked_robot else 0,
+            "last_adjustment": self._checked_robot.last_adjustment if self._checked_robot else None,
+            "hold": self._checked_robot.hold_result if self._checked_robot else None,
+        }
+
     def _record_status(self, now):
-        tool = self.model.forward(self.state)
+        tool = self._status_model.forward(self.state)
         self._measurements.append((now, tool[:3, 3].copy()))
         speed = None
         if len(self._measurements) > 1:
@@ -277,6 +299,7 @@ class ExecutionLoop:
             self.directory / "execution.json",
             {
                 "mode": "simulation" if self.simulate else "robot",
+                "motion_checks": self._check_status(),
                 "state": self.status,
                 "reason": str(self.error) if self.error else None,
                 "keyframe": self.index,
@@ -381,6 +404,25 @@ class ExecutionLoop:
         finally:
             self._planner.shutdown(wait=False, cancel_futures=True)
             try:
+                if (
+                    self._checked_robot
+                    and self._checked_robot.command_attempted
+                    and (self.simulate or self.robot.is_connected)
+                    and self.status != "complete"
+                ):
+                    held = self._checked_robot.hold()
+                    if self.journal:
+                        try:
+                            # Log after the write: journal failure must not prevent a hold.
+                            self.journal.emit("execution.hold", **held)
+                        except Exception as exc:
+                            self.error = RuntimeError(
+                                f"{self.error or 'Run stopped'}; hold logging failed: {exc}"
+                            )
+            except Exception as exc:
+                self._checked_robot.hold_result = f"failed: {exc}"
+                self.error = RuntimeError(f"{self.error or 'Run stopped'}; hold failed: {exc}")
+            try:
                 if not self.simulate and self.robot.is_connected:
                     self.robot.disconnect()
             except Exception as exc:
@@ -397,6 +439,7 @@ class ExecutionLoop:
                     self.directory / "execution.json",
                     {
                         "mode": "simulation" if self.simulate else "robot",
+                        "motion_checks": self._check_status(),
                         "state": self.status,
                         "reason": str(self.error) if self.error else None,
                         "keyframe": self.index,
@@ -466,6 +509,7 @@ def main():
             simulate=setup["simulate"],
             rest_position=setup["robot"].get("rest_position"),
             journal=journal,
+            motion_checks=setup.get("motion_checks"),
         )
         run(
             directory,

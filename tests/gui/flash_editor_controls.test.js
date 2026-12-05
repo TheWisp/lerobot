@@ -166,3 +166,21 @@ test('browsing an idle demo or a saved run has no Stop operation', () => {
         assert.equal(h.el('stop').disabled, true);
     }
 });
+
+test('safety check starts at Emergency stop and cannot be changed during a run or launch', () => {
+    const h = editor();
+    h.context.renderFlashEditor();
+    assert.equal(h.el('motion-stop').attributes['aria-pressed'], 'true');
+    h.context.setFlashMotionChecks('best_effort');
+    assert.equal(h.state.motionMode, 'best_effort');
+    h.state.busy=true;
+    h.context.setFlashMotionChecks('off');
+    assert.equal(h.state.motionMode, 'best_effort');
+    h.state.busy=false;
+    h.state.execution={running:true, motion_checks:{mode:'off'}};
+    h.context.renderFlashEditor();
+    assert.equal(h.el('motion-off').attributes['aria-pressed'], 'true');
+    for (const mode of ['off','best_effort','stop']) assert.equal(h.el('motion-'+mode).disabled, true);
+    h.context.setFlashMotionChecks('stop');
+    assert.equal(h.state.motionMode, 'best_effort');
+});
