@@ -105,3 +105,37 @@ depth 4-10 mm farther than frame 436 and the saved surface read there. The crop
 (x 400-664, y 368-576, offsets multiples of the validation tile) reproduces the
 recorded exposed weights exactly. The provenance array names the clip, frames,
 recorded verdicts and code commit. No robot state or full episode is stored.
+
+`pregrasp_drift_20261201/` freezes 140 images of the demo "demo with wrist new
+clean" (`542a617486774239a551df3ffef6deda`, SO-107 arm, overhead RealSense
+848x480 at 30 fps): the reference image 0, then every image from 250 to 388. A
+green gamepad lies still on the tray until the gripper first pushes on it at
+image 389; from image 264 the arm's cable and then the gripper pass over it and
+hide up to 27% of it. `overhead.mp4` holds the recording's own AV1
+packets for those images (copied, not re-encoded; every second image is a key
+frame), and `manifest.json` the SHA-256 of each decoded image.
+`observations.npz` holds the saved FoundationStereo depth inside `depth_region`
+in 0.05 mm steps (missing elsewhere), the saved SAM3 mask of the gamepad, and
+the intrinsics. 7.4 MiB in Git LFS. `manifest.json` also gives the evidence that
+the gamepad is still. In the source tracking (both objects, every image,
+settings equal to the shared defaults) the gamepad's published pose drifted
+from 1.4 mm at image 262 to 15.6 mm at 388 (mean distance of its points from
+their reference positions) with status `observed_candidate` throughout. There
+are no independent 6D pose labels; the truth is the reference pose because the
+gamepad did not move. Regenerate from a local copy of the recording and its
+editor tracking folder:
+
+```bash
+PYTHONPATH=src:. uv run python -m benchmarks.flash_pregrasp_drift --export RECORDING TRACKING
+```
+
+`test_pregrasp_drift_regression.py` starts the tracker fresh at image 0 with
+the shared default settings plus `pose_from_earlier_frame`, one solver thread, and
+the gamepad alone. With a clear view (images 250-263) the published pose must be
+within the 5 mm / 5° budget of `gamepad_stationary.json` from the reference pose.
+At image 388, the last still image and the pose a grasp would use, the published
+pose must be closer to the reference pose than the tracker's own, in position and
+orientation; at every image after the cable has gone (from 346), the published
+centre must be. Images covered by the cable are not
+checked: their depth is distorted. A further check requires the unoccluded images
+250-263 to be observed, so a tracker that publishes nothing cannot pass.

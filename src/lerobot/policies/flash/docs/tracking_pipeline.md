@@ -387,6 +387,58 @@ been removed; `refresh_observed_surface=false` retains the append-only control.
 Retained working patches and the combined fitting map each obey `max_points`;
 original raw patches retain their separate `points_per_patch` limit.
 
+### Publishing the pose from an earlier frame
+
+Refresh saves the visible surface through each accepted pose. If that pose is
+slightly off, the re-saved points land slightly off in object coordinates, and
+the next frame's fit starts there. The stored surface then slides inside its own
+coordinates while the pose slides the other way, and the two together still
+match the image, so no check fails.
+
+`pose_from_earlier_frame=true` (off by default) publishes a pose that refresh
+cannot move. The stored surface of an earlier frame is kept aside, unchanged, and
+at every frame it is fitted by small_gicp, with the registration settings of the
+local surface fit, to the tracker's current stored surface where the tracker's
+own pose places it. The fit's pose, position and orientation together, is the one
+published. The fit, the stored surface, refresh and every tracking decision keep
+using the tracker's own pose, so they are the same with the setting on or off.
+
+The fit is accepted by the growth rule: at least `growth_min_overlap` of the
+earlier frame's surface must lie within `growth_agreement_m` of the tracker's
+surface, so the published surface never stands where the tracker's surface is
+not. When it is not accepted, the earlier frame advances to the frame right
+before, whose published pose came from the frame it replaces. If that frame is
+not accepted either, the chain restarts at the current frame from the pose the
+tracker's own motion carried there. The earlier frame never goes back to an older
+one, so error enters at an advance, not at every frame.
+
+The stored surface stays in the fit's coordinates, so it no longer shares
+coordinates with the published pose. The fit's own pose is kept in the frame's
+diagnostics, and display code converts the stored surface with it
+(`flash_live_scene.published_surface`) so surface and pose still draw together.
+
+Limits: the setting answers for drift, not for whether a surface fits a partial
+view. It can be no better than the tracker's surface it is fitted to: points the
+tracker keeps but cannot see, and cannot correct where its depth has no value,
+pull the fit. While an object is mostly covered the fit can settle on a wrong
+pose, and an advance made then keeps it. A symmetric object has several equally
+good fits, so the published orientation can end on another of them. The
+published pose is not filtered, so it moves more from frame to frame than the
+tracker's own. Each frame costs one more registration per object, two on a
+frame where the earlier frame advances.
+`earlier_frame_pose.EarlierFramePose` implements it and
+`GrowingSurfaceSession.published_pose` is its only caller.
+
+The setting changes the object poses a demo is built from, so it reaches the
+live run in two ways. A demo's gripper motion is stored relative to the object's
+tracked pose at the start of each keyframe range, and the live run places that
+motion from the live object pose. Both poses must come from the same rule: the
+demo's tracking settings are saved with its plan and the live tracker is built
+from them, so the two sides always agree. Turning the setting on makes a demo's
+existing tracking stale, and the editor asks for it to be tracked again before
+it can be applied. Tracking saved before a setting existed ran with that
+setting's default, so it is not stale for that reason alone.
+
 Tracking and surface growth have separate thresholds. Tracking requires 25% of
 the observed points within 5 mm of the stored surface. Default growth requires
 75% within 3 mm **before either adding a patch or confirming an earlier pending

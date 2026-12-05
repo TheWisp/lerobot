@@ -17,7 +17,7 @@ from benchmarks.flash_experiment_inputs import sample_at
 from benchmarks.flash_experiment_labels import load_pose_labels
 from benchmarks.flash_full_pose_score import score_transforms
 from benchmarks.flash_surface_score import LabelledSurface, distance_statistics
-from lerobot.gui.flash_live_scene import frame_evidence, object_evidence
+from lerobot.gui.flash_live_scene import frame_evidence, object_evidence, published_surface
 from lerobot.gui.flash_pose_overlay import reference_axes
 from lerobot.policies.flash.surface_observation import spatial_sample
 
@@ -92,6 +92,7 @@ def scene_packet(manifest: dict, index: int, method: str) -> bytes:
             # the denser observation retained separately for scoring and axes.
             with np.load(model_path.with_name("000001.npz"), allow_pickle=False) as saved:
                 initial_surface = saved["points"]
+        model = published_surface(model, result, method)
         first = summary.get("roles", {}).get(role, {}).get("reference_frame")
         if first is None:
             first = next((i for i, r in enumerate(rows) if r["objects"][role].get(method) is not None), None)

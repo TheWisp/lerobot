@@ -204,7 +204,12 @@ async def start_worker(
 ):
     from . import run
 
-    await _check_registration_backend(req.pipeline_settings["config"]["shape"]["registration"]["backend"])
+    backend = req.pipeline_settings["config"]["shape"]["registration"]["backend"]
+    await _check_registration_backend(backend)
+    surface = req.pipeline_settings.get("surface_experiment") or {}
+    if surface.get("pose_from_earlier_frame") and backend != "small_gicp":
+        # The earlier frame is registered with small_gicp whatever the fit's backend.
+        await _check_registration_backend("small_gicp")
     async with run._launch_lock:
         run._ensure_no_active_process()
         global _directory

@@ -25,7 +25,7 @@ import numpy as np
 from benchmarks.flash_experiment_inputs import samples
 from benchmarks.flash_flow_paths import FlowPaths
 from lerobot.gui.flash_group_overlay import GroupOverlay, SceneGroupOverlay
-from lerobot.gui.flash_live_scene import object_evidence
+from lerobot.gui.flash_live_scene import object_evidence, published_surface
 from lerobot.gui.flash_pose_overlay import reference_axes
 from lerobot.policies.flash.surface_grounding import project
 from lerobot.policies.flash.surface_observation import move, spatial_sample
@@ -47,6 +47,11 @@ def projected_geometry(reference, pose, intrinsics):
     if not np.isfinite(points).all() or np.any(points[:, 2] <= 0):
         return None
     return np.round(project(points, intrinsics), 2).tolist()
+
+
+def surface_geometry(axes, cloud, result, method):
+    """Axes in object coordinates, then the saved stored surface where the published pose draws it."""
+    return np.concatenate((axes, published_surface(cloud, result, method)))
 
 
 def display_matches(pair, times):
@@ -210,12 +215,15 @@ def export(run: Path, output: Path = DEFAULT_OUTPUT, *, check_cancel=None):
                                 model_path = run / "surface_models" / name / role / f"{version:06d}.npz"
                                 with np.load(model_path, allow_pickle=False) as model:
                                     points = model["points"]
-                                    cloud = points[spatial_sample(points, DISPLAY_SURFACE_POINTS)]
-                                    # Axes stay attached to the original coordinate frame,
-                                    # while the displayed measured surface can grow.
-                                    geometry = np.concatenate((references[role][:4], cloud))
-                                model_cache[key] = (version, geometry)
-                            reference = model_cache[key][1]
+                                    model_cache[key] = (
+                                        version,
+                                        points[spatial_sample(points, DISPLAY_SURFACE_POINTS)],
+                                    )
+                            # Axes stay attached to the original coordinate frame,
+                            # while the displayed measured surface can grow.
+                            reference = surface_geometry(
+                                references[role][:4], model_cache[key][1], row["objects"][role], name
+                            )
                         posed[name] = (
                             projected_geometry(reference, row["objects"][role].get(name), frame.intrinsics)
                             if reference is not None

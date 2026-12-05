@@ -24,6 +24,7 @@ from lerobot.policies.flash.demo_document import (
     atomic_json,
     document_path,
     load_document,
+    same_settings,
     save_document,
     tracking_stale_reason,
 )
@@ -1048,9 +1049,8 @@ async def prepare_demo(request: PrepareDemo):
             raise ValueError("Invalid tracking output directory")
         robot = _make_robot_from_profile(profile)  # No connect, no camera construction.
         plan = compile_demo(dataset, entry["episode"], document, tracking_folder, robot, setup.camera)
-        if (
-            setup.depth_source != plan["depth_source"]
-            or setup.model_dump(mode="json")["pipeline_settings"] != plan["settings"]
+        if setup.depth_source != plan["depth_source"] or not same_settings(
+            plan["settings"], setup.model_dump(mode="json")["pipeline_settings"]
         ):
             raise ValueError(
                 "Setup changed since tracking. Track the demo with this setup before applying it."

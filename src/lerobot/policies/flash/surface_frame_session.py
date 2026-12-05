@@ -512,7 +512,7 @@ class SurfaceFrameSession:
                     details["group"] = group_details
                 object_row.update(
                     {
-                        name: result["camera_from_reference"],
+                        name: track.published_pose(result),
                         name + "_ms": (time.perf_counter() - begin) * 1000,
                         name + "_status": result["status"],
                         name + "_details": details,
