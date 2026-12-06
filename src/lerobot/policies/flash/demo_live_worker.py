@@ -22,6 +22,7 @@ from .execution import ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
 from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
+from .rollout_cameras import open_other_cameras
 from .rollout_recording import RecordedRobot, RunJournal, finish_run
 
 
@@ -431,6 +432,7 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     journal = RunJournal(directory)
     motor = None
+    recordings = []
     failure = None
 
     def session_factory(settings, source, model, kernels, pool):
@@ -458,6 +460,8 @@ def main():
         plan = json.loads((folder / "plan.json").read_text())
         load_reference(folder / "reference.npz", [obj["id"] for obj in plan["document"]["objects"]])
         robot = _make_robot_from_profile(setup["robot"])
+        # Before anything can move the robot: a profile camera that cannot open fails the run here.
+        recordings = open_other_cameras(setup["robot"], setup["camera"], directory, journal)
         motor = ExecutionLoop(
             plan,
             robot,
@@ -491,6 +495,8 @@ def main():
             failure = exc
             raise
         finally:
+            for recording in recordings:
+                recording.close()
             state = "failed" if failure else "complete" if motor and motor.status == "complete" else "stopped"
             try:
                 try:

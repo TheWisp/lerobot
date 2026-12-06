@@ -19,7 +19,10 @@
 # pytest tests/cameras/test_opencv.py::test_connect
 # ```
 
+import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import cv2
@@ -297,3 +300,76 @@ def test_rotation(rotation, index_or_path):
             assert camera.width == original_width
             assert camera.height == original_height
             assert img.shape[:2] == (original_height, original_width)
+
+
+def _running_camera():
+    """A colour camera as it is while its read thread runs, without hardware."""
+    camera = OpenCVCamera(OpenCVCameraConfig(index_or_path=0, fps=30, width=64, height=48))
+    camera.thread = SimpleNamespace(is_alive=lambda: True)
+    camera.latest_frame = np.full((48, 64, 3), 7, np.uint8)
+    camera.latest_timestamp = time.perf_counter()
+    camera.latest_frame_sequence = 7
+    return camera
+
+
+def test_timed_read_cannot_mix_two_frames():
+    camera = _running_camera()
+    acquired = threading.Event()
+
+    def publish():
+        with camera.frame_lock:
+            acquired.set()
+            camera.latest_frame = camera.latest_frame + 1
+            time.sleep(0.01)  # The reader must wait for the complete publication.
+            camera.latest_timestamp += 1 / 30
+            camera.latest_frame_sequence += 1
+
+    before = camera.latest_timestamp
+    writer = threading.Thread(target=publish)
+    writer.start()
+    assert acquired.wait(1)
+    frame, stamp, sequence = camera.read_latest_timed()
+    writer.join()
+    assert sequence == 8
+    assert frame[0, 0, 0] == sequence
+    assert stamp == pytest.approx(before + 1 / 30)
+
+
+def test_timed_read_leaves_the_new_frame_event_for_other_readers():
+    camera = _running_camera()
+    camera.new_frame_event.set()
+    camera.read_latest_timed()
+    assert camera.new_frame_event.is_set()
+
+
+@pytest.mark.parametrize("fault", ["stale", "no_frame", "thread_stopped"])
+def test_timed_read_never_returns_an_old_or_missing_frame(fault):
+    camera = _running_camera()
+    if fault == "stale":
+        camera.latest_timestamp -= 1
+    elif fault == "no_frame":
+        camera.latest_frame = None
+    else:
+        camera.thread = SimpleNamespace(is_alive=lambda: False)
+    with pytest.raises((RuntimeError, TimeoutError)):
+        camera.read_latest_timed()
+
+
+def test_read_thread_numbers_every_frame_it_delivers():
+    camera = _running_camera()
+    camera.latest_frame_sequence = 0
+    camera.stop_event = threading.Event()
+    frames = iter([np.zeros((48, 64, 3), np.uint8)] * 3)
+
+    def hardware():
+        try:
+            return next(frames)
+        except StopIteration:
+            raise DeviceNotConnectedError("end of the test stream") from None
+
+    camera._read_from_hardware = hardware
+    camera._postprocess_image = lambda image: image
+    started = time.perf_counter()
+    camera._read_loop()
+    assert camera.latest_frame_sequence == 3
+    assert started <= camera.latest_timestamp <= time.perf_counter()

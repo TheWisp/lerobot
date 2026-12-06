@@ -119,6 +119,8 @@ class OpenCVCamera(Camera):
         # channel. None whenever stereo_split is off.
         self.latest_frame_right: NDArray[Any] | None = None
         self.latest_timestamp: float | None = None
+        # Counts frames delivered by the device since this object was created.
+        self.latest_frame_sequence: int = 0
         self.new_frame_event: Event = Event()
 
         self.rotation: int | None = get_cv2_rotation(config.rotation)
@@ -447,6 +449,42 @@ class OpenCVCamera(Camera):
 
         return left, right
 
+    def read_latest_timed(self, max_age_ms: int = 500) -> tuple[NDArray[Any], float, int]:
+        """The newest frame with its arrival time and frame number, read under one lock acquisition.
+
+        Reading the image through :meth:`read_latest` and the time separately lets the
+        grab thread install a new frame in between, which would stamp frame N with the
+        time of frame N+1. No hardware read and no event is consumed.
+
+        The time is ``latest_timestamp``: ``time.perf_counter()`` taken when the frame
+        became readable here, so the host's monotonic clock, later than the exposure by
+        the device's own delay and this driver's colour conversion, and comparable with
+        other cameras read in the same process. The frame number rises by one per
+        delivered frame, so a gap means frames this reader did not see and a repeat
+        means the same frame was read twice.
+
+        Pre: the read thread is running.
+        Post: the three values belong to one capture.
+        """
+        if self.thread is None or not self.thread.is_alive():
+            raise RuntimeError(f"{self} read thread is not running.")
+
+        with self.frame_lock:
+            frame = self.latest_frame
+            timestamp = self.latest_timestamp
+            sequence = self.latest_frame_sequence
+
+        if frame is None or timestamp is None:
+            raise RuntimeError(f"{self} has not captured any frames yet.")
+
+        age_ms = (time.perf_counter() - timestamp) * 1e3
+        if age_ms > max_age_ms:
+            raise TimeoutError(
+                f"{self} latest frame is too old: {age_ms:.1f} ms (max allowed: {max_age_ms} ms)."
+            )
+
+        return frame, timestamp, sequence
+
     def read_latest_right(self, max_age_ms: int = 500) -> NDArray[Any]:
         """Most recent right eye of a side-by-side stereo device.
 
@@ -583,6 +621,7 @@ class OpenCVCamera(Camera):
                     self.latest_frame = processed_frame
                     self.latest_frame_right = right_frame
                     self.latest_timestamp = capture_time
+                    self.latest_frame_sequence += 1
                 self.new_frame_event.set()
                 failure_count = 0
 

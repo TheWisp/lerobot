@@ -11,7 +11,10 @@ The GUI's **FLASH** tab has three views:
   keyframe ranges relative to an object or the robot base, and review the demo
   tracking. **Apply to robot** replays the demo against the objects' live poses,
   **Stop robot** ends the run, and **Reset robot** returns the arm to the rest
-  position saved in its robot profile. Each run is saved as a rollout.
+  position saved in its robot profile. Each run is saved as a rollout. A run
+  also records the robot profile's other OpenCV cameras, such as a wrist
+  camera; the rollout shows each one beside the main view, at the image it had
+  when the main view's image arrived.
 
 Video examples and the live camera use `SurfaceFrameSession.step`; the demo
 editor's `DemoRunTracker` uses the same session. Each result records the image

@@ -6,8 +6,8 @@
     <title>LeRobot GUI</title>
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=173">
-    <link rel="stylesheet" href="/static/flash_experiments.css?v=37">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=15">
+    <link rel="stylesheet" href="/static/flash_experiments.css?v=38">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=16">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -689,11 +689,15 @@
                         <label id="flash-live-trajectory-tools" hidden title="Dispatched targets; waypoint times are relative to playback"><input id="flash-live-trajectory" type="checkbox" checked onchange="drawFlashLiveTrajectory()">Actions</label>
                     </div>
                     <p id="flash-live-status" role="status"></p><p id="flash-live-objects"></p>
+                    <div class="flash-live-stage">
                     <div class="flash-live-viewer flash-viewer-canvas">
                         <canvas id="flash-live-image" onclick="clickFlashLive(event)" onmousemove="inspectFlashLiveDepth(event)" onmouseleave="if(flashLive.view==='depth')liveElement('depth-info').textContent=flashLive.depthSummary" aria-label="Camera image or depth map; use Pick object to select an object in 2D"></canvas>
                         <canvas id="flash-live-scene" hidden aria-label="Live 3D scene; drag to orbit"></canvas>
                         <span id="flash-live-depth-info" class="flash-live-depth-info" hidden></span>
                         <span id="flash-live-resolution-overlay" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span>
+                    </div>
+                    <div id="flash-live-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div>
+                    <div id="flash-live-cameras" aria-label="Other cameras in this rollout" hidden></div>
                     </div>
                     <div class="flash-live-history flash-viewer-transport" id="flash-live-playback" hidden>
                         <button type="button" id="flash-live-return-camera" onclick="followFlashLive()" hidden>Return to camera</button>
@@ -1065,8 +1069,8 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_experiments.js?v=55"></script>
     <script src="/static/flash_pipeline_settings.js?v=2"></script>
     <script src="/static/flash_trajectory.js?v=5"></script>
-    <script src="/static/flash_live.js?v=55"></script>
-    <script src="/static/flash_editor.js?v=28"></script>
+    <script src="/static/flash_live.js?v=56"></script>
+    <script src="/static/flash_editor.js?v=29"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>

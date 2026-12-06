@@ -96,6 +96,7 @@ function hideFlashEditor() {
 }
 function detachFlashEditorPreview(){
     if(!flashEditor.previewHome)return;
+    clearFlashRolloutCameras();
     liveElement('resolution-overlay').hidden=true;
     setFlashLiveTrajectory(null);
     flashLive.visible=false;flashLive.generation++;clearTimeout(flashLive.timer);
@@ -107,6 +108,7 @@ async function stopFlashEditorPreview(){
     await editorRequest('/api/run/flash/editor/preview/stop',{});detachFlashEditorPreview();
 }
 function mountFlashEditorPreview(){
+    clearFlashRolloutCameras();
     liveElement('resolution-overlay').hidden=true;
     if(!flashEditor.previewHome){
         flashEditor.previewHome=document.createComment('shared FLASH live panel');
@@ -478,6 +480,7 @@ function editorButton(text,callback){const b=document.createElement('button');b.
 function renderFlashEditor(){
     const doc=flashEditor.document, busy=flashEditor.busy;
     const live=flashEditor.mode==='live', rollout=flashEditor.mode==='rollout';
+    if(!rollout&&flashLive.onShownImage)clearFlashRolloutCameras();
     editorElement('execution').hidden=!live||(!flashEditor.execution?.running&&flashEditor.execution?.returncode===undefined);
     editorElement('workspace').classList.toggle('flash-editor-rollout',rollout);
     editorElement('live-actions').hidden=!live;editorElement('demo-actions').hidden=live||rollout;
@@ -806,17 +809,61 @@ async function openFlashRollout(entry){
         flashEditor.mode='rollout';flashEditor.entry=entry;
         mountFlashEditorPreview();renderFlashEditor();
         flashLive.streamMode='processed';setFlashLiveView('2d');syncFlashLiveControls();
+        const cameras=showFlashRolloutCameras(entry);
         await selectFlashHistory(entry.id);
         editorStatus(`${entry.state==='complete'?'Path complete — check placement':entry.state} · ${new Date(entry.created_at*1000).toLocaleString()}${entry.reason?' · '+entry.reason:''}`);
         const results=await Promise.allSettled([
             editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/trajectory`),
-            refreshFlashEditorOutput()]);
+            refreshFlashEditorOutput(),cameras]);
         if(!flashEditor.visible||!flashEditor.previewHome||flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
         if(results[0].status==='fulfilled')setFlashLiveTrajectory(results[0].value);
         else {liveElement('trajectory-tools').hidden=false;liveElement('trajectory').disabled=true;
             liveElement('trajectory-tools').title=results[0].reason.message;}
     }catch(error){editorStatus(error.message);}
     finally{flashEditor.busy=false;renderFlashEditor();}
+}
+
+// A run also records the robot profile's other cameras (a wrist camera). Each tile shows the newest image its
+// camera had when the main view's image arrived; the rollout keeps both times on one clock.
+function flashRolloutImageAt(images,time){
+    let low=0,high=images.length;  // first image recorded after `time`
+    while(low<high){const mid=(low+high)>>1;if(images[mid][1]<=time)low=mid+1;else high=mid;}
+    return low?images[low-1]:null;
+}
+function clearFlashRolloutCameras(){
+    flashLive.onShownImage=null;
+    liveElement('cameras').replaceChildren();
+    liveElement('cameras').hidden=liveElement('cameras-divider').hidden=true;
+}
+async function showFlashRolloutCameras(entry){
+    const {cameras}=await editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/other-cameras`);
+    if(flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
+    clearFlashRolloutCameras();
+    const tiles=cameras.filter(camera=>camera.images.length).map(camera=>{
+        const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
+        const image=document.createElement('img');image.alt=`${camera.name} camera`;
+        image.addEventListener('load',()=>{tile.style.aspectRatio=`${image.naturalWidth} / ${image.naturalHeight}`;},{once:true});
+        const caption=document.createElement('figcaption');caption.textContent=camera.name;
+        tile.append(image,caption);liveElement('cameras').append(tile);
+        return {camera,image,caption,shown:undefined};
+    });
+    liveElement('cameras').hidden=liveElement('cameras-divider').hidden=!tiles.length;
+    if(!tiles.length)return;
+    flashEditor.fitRolloutCameras?.();
+    flashLive.onShownImage=row=>{
+        for(const tile of tiles){
+            const image=flashRolloutImageAt(tile.camera.images,row.time_s);
+            // The other cameras stop after the tracked one, so passing a camera's last image means it had stopped.
+            const last=tile.camera.images.at(-1);
+            tile.caption.textContent=image===last?`${tile.camera.name} · stopped ${(row.time_s-last[1]).toFixed(1)} s earlier`:tile.camera.name;
+            if(image?.[0]===tile.shown)continue;
+            tile.shown=image?.[0];
+            if(image)tile.image.src=`/api/run/flash/editor/rollouts/${entry.id}/other-cameras/${encodeURIComponent(tile.camera.name)}/${image[0]}`;
+            else tile.image.removeAttribute('src');
+        }
+    };
+    const shown=flashLive.historyFrames?.[Number(liveElement('history-position').value)];
+    if(shown&&flashLive.frame)flashLive.onShownImage(shown);
 }
 
 function initFlashOutputDivider(){
@@ -861,10 +908,10 @@ function initFlashOutputDivider(){
 }
 
 // The main view and the column of other cameras share the stage; the divider moves the boundary.
-function initFlashCamerasDivider(){
-    const handle=editorElement('cameras-divider'),cameras=editorElement('cameras'),stage=handle.parentElement;
+// The demo view and the rollout view each have one; they remember a single width. Returns the fit function.
+function initFlashCamerasDivider(handle,cameras,onResize=()=>{}){
+    const stage=handle.parentElement;
     const storage='flash-editor-cameras-width',least=120,step=20;
-    let preferred=Number(localStorage.getItem(storage))||0;
     const resize=(width,persist=true)=>{
         if(cameras.hidden||!stage.clientWidth)return;
         // The main view keeps at least half of the stage: objects are picked on it.
@@ -873,11 +920,11 @@ function initFlashCamerasDivider(){
         handle.setAttribute('aria-valuemin',String(least));
         handle.setAttribute('aria-valuemax',String(Math.round(maximum)));
         handle.setAttribute('aria-valuenow',String(Math.round(value)));
-        if(persist){preferred=value;localStorage.setItem(storage,String(value));}
-        drawFlashDemoMarks();
+        if(persist)localStorage.setItem(storage,String(value));
+        onResize();
     };
     // Until someone drags it the column keeps its stylesheet width.
-    flashEditor.fitCameras=()=>{if(preferred)resize(preferred,false);};
+    const fit=()=>{const preferred=Number(localStorage.getItem(storage))||0;if(preferred)resize(preferred,false);};
     handle.addEventListener('pointerdown',event=>{
         event.preventDefault();handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');
         const x=event.clientX,width=cameras.getBoundingClientRect().width;
@@ -896,12 +943,14 @@ function initFlashCamerasDivider(){
             resize(event.key==='Home'?least:event.key==='End'?Infinity:width+(event.key==='ArrowLeft'?step:-step));
         }
     });
-    new ResizeObserver(()=>flashEditor.fitCameras()).observe(stage);
+    new ResizeObserver(fit).observe(stage);
+    return fit;
 }
 
 document.addEventListener('DOMContentLoaded',()=>{
     initFlashOutputDivider();
-    initFlashCamerasDivider();
+    flashEditor.fitCameras=initFlashCamerasDivider(editorElement('cameras-divider'),editorElement('cameras'),drawFlashDemoMarks);
+    flashEditor.fitRolloutCameras=initFlashCamerasDivider(liveElement('cameras-divider'),liveElement('cameras'));
     const handle=editorElement('library-divider'),section=editorElement('demo-section'),sidebar=editorElement('sidebar');
     const resize=height=>{
         const maximum=Math.max(100,sidebar.clientHeight-220),value=Math.max(100,Math.min(height,maximum));
