@@ -389,7 +389,8 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
         lambda r: r.fulfill(body=packet, content_type="application/octet-stream"),
     )
     state["estimate"] = {"status": "tracking", "frame_id": 43}
-    page.wait_for_function("flashLive.processed === 43")
+    # `processed` is set when the scene arrives, before its image is decoded; wait for the image on screen.
+    page.wait_for_function("flashLive.processed === 43 && flashLive.frame?.frame_id === 43")
     assert page.evaluate("flashLive.frame.frame_id") == 43
     assert page.evaluate("flashLive.packet.frame") == 43
     assert page.locator("#flash-live-group-count").inner_text() == "2 groups · 1 shown"
