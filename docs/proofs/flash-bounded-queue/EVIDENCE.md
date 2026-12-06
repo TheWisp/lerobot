@@ -1,6 +1,6 @@
 # Bounded FLASH action queue
 
-Measured on 2026-12-06 against `d64c6728375f1e9abd0edb83da58a28eb6351c7f`.
+Measured on 2026-12-06 against `706b2570918eee1b6f41af40487d3dde40df7a85`.
 The saved input is `rollout-4661a220558140ac9b58f194ecb8f25b`
 (“demo with wrist new clean”); its gamepad is `object_1` and its ring is
 `object_2`. Input hashes and individual measurements are in [planning.json](planning.json).
@@ -40,38 +40,41 @@ new live rollout or a claim about the frequency of replanning.
 
 | Recorded object | Original full-range job, median | Fresh six-command job, median | Fresh job p95 | Largest fresh job observed |
 | --------------- | ------------------------------: | ----------------------------: | ------------: | -------------------------: |
-| Gamepad         |                        16.68 ms |                       4.58 ms |       4.90 ms |                    5.28 ms |
-| Ring            |                       336.66 ms |                      24.14 ms |      31.97 ms |                   32.40 ms |
+| Gamepad         |                        16.64 ms |                       1.45 ms |       1.71 ms |                    1.84 ms |
+| Ring            |                       342.55 ms |                      15.71 ms |      21.67 ms |                   22.07 ms |
 
 The ring's approach-only update is cheaper than this full allowance. The table
 below retains the original request mix for comparison; its initial/update median
 must not be used as a worst-case figure.
 
 The bound applies to the number of IK calls, not elapsed time. Solver difficulty
-and scheduling still affect duration; range setup still scans the remaining
-keyframes. The maximum above is observed on these inputs, not a universal bound.
-No pose deadband, update suppression, solver change or caching was added.
+and scheduling still affect duration. Fixed demo transforms and range boundaries
+are prepared once; path metadata still sums the remaining precomputed distances. The maximum above is observed on these inputs, not a universal bound.
+No pose deadband or update suppression was added. Solver weights, convergence
+threshold and iteration budget are unchanged.
 
 ## Measured planning work
 
 The benchmark replays all 32 original requests, using the saved robot geometry,
 joint units, measured starting joints and object observations. It loads the
-original full planner directly from the base commit. Each variant is timed three
+original full planner and IK loop directly from the base commit. Live planning
+uses the same prepared geometry path as the worker; preparation took 11.82 ms
+once at run startup and is excluded from per-job timings. Each variant is timed three
 times after warm-up, rotating their order. The initial/update job size follows
 the recorded approach progress. Refills are measured separately by finishing each fixed plan
 in chunks of three commands.
 
 | Recorded object | Requests | Original full-range job, median | Bounded initial/update job, median | Refill containing IK, median / p95 |
 | --------------- | -------: | ------------------------------: | ---------------------------------: | ---------------------------------: |
-| Gamepad         |       20 |                        16.68 ms |                            3.73 ms |                     0.51 / 0.58 ms |
-| Ring            |       11 |                       336.66 ms |                            9.62 ms |                    8.08 / 11.78 ms |
+| Gamepad         |       20 |                        16.64 ms |                            0.81 ms |                     0.45 / 0.51 ms |
+| Ring            |       11 |                       342.55 ms |                            4.41 ms |                     6.28 / 9.15 ms |
 
-The remaining request is the initial world-referenced range: 1.03 ms becomes
-0.58 ms, with a later 0.35 ms refill. The ring jobs remain more expensive because
+The remaining request is the initial world-referenced range: 1.04 ms becomes
+0.41 ms, with a later 0.27 ms refill. The ring jobs remain more expensive because
 the unchanged solver needs many more iterations for those recorded targets.
 
-These numbers describe **smaller planning jobs**, not faster full-range IK or
-end-to-end frame rate. A completed fixed trajectory still requires the same IK
+These numbers describe smaller planning jobs and removal of redundant setup
+within each job, not end-to-end frame rate. A completed fixed trajectory still requires the same IK
 calls; the change defers that work and avoids doing it for distant commands
 before a plan is replaced. Initial/update jobs across these recorded inputs use
 101 IK calls instead of 2,646; that total deliberately excludes the new refills
@@ -81,6 +84,74 @@ different times because planning now finishes sooner.
 Environment: AMD Ryzen 9 9950X, Python 3.12.13, NumPy 2.2.6, Pink 4.2.0,
 Pinocchio 4.0.0, proxsuite 0.7.3 and qpsolvers 4.12.0. Tests were finished before
 timing; this was a desktop measurement without CPU affinity or frequency locking.
+
+## Removing repeated computation within a job
+
+The queue-only revision was `6bed48432cd60df335101f1e2cf9dc8d0e7bb0b6`.
+It still copied Pinocchio data and computed kinematics twice after each IK
+correction, and converted and validated every remaining stored tool pose on
+each observation. The current code updates the same configuration once after
+clamping, prepares the fixed demo geometry once, and places only requested
+command targets at the new observed pose. The final target is also placed for
+status reporting. Live observations are still validated on every replan.
+
+The separate paired experiment in [ik-efficiency.json](ik-efficiency.json) uses
+five rotating repetitions of each fresh six-command job:
+
+| Recorded section           | Queue only | Reuse IK configuration | Also prepare fixed geometry |
+| -------------------------- | ---------: | ---------------------: | --------------------------: |
+| Gamepad, median            |    4.53 ms |                4.26 ms |                     1.45 ms |
+| Ring, median               |   24.38 ms |               19.50 ms |                    15.62 ms |
+| Ring, largest observed job |   32.93 ms |               27.30 ms |                    22.89 ms |
+
+Preparation took 10.35 ms once at startup in this experiment. Every complete
+action and planning metadata field matched the queue-only baseline. The primary
+table above is a separate comparison against the actual main-branch planner and
+IK implementation, including completion across queue refills.
+
+Plans missing `demo_tool` retain their reference-based path-length calculation;
+mixed old/new entries are supported. This fallback still places the remaining
+poses for path metadata. The normal stored-demo path only sums precomputed
+distances. There is no cache of changing observations. Preparation owns a copy
+of the plan and rejects malformed future geometry before execution starts.
+
+## Smaller iteration budgets and damping: experiment only
+
+`benchmarks/flash_ik_damping.py` tries budgets of five and ten steps with Pink
+FrameTask LM damping of 0, 0.001, 0.01, 0.1 and 1. It uses the saved requests and
+307 independently known-reachable targets: FK of recorded joint states within
+their limits, with adjacent recorded seeds and larger 5/30/90-degree seed
+perturbations. A failed solver is not used as proof of unreachability.
+[The summary and worst reachable regressions](ik-damping-summary.json) include
+the source hashes, target, witness joints and both solutions. The reproducible
+script writes the full per-case results, which are omitted here to avoid a
+multi-megabyte generated file.
+
+| Solver variant                 | Ring fresh job, median | Largest adjacent joint change within these batches | Largest extra position miss on known-reachable targets |
+| ------------------------------ | ---------------------: | -------------------------------------------------: | -----------------------------------------------------: |
+| Original, 50 steps             |               23.97 ms |                                              49.9° |                                               baseline |
+| Configuration reuse, 50 steps  |               19.18 ms |                                              49.9° |                                                   0 mm |
+| Reuse, 10 steps, no LM damping |                8.63 ms |                                              63.5° |                                                0.49 mm |
+| Reuse, 10 steps, LM 0.1        |                7.78 ms |                                               4.8° |                                               143.8 mm |
+
+These timings deliberately retain the old geometry preparation, isolating the
+solver experiment. Joint differences describe computed batches, not measured
+physical motion or a safety bound. Lower budgets can stop at different points
+in an oscillation; damping that smooths these difficult targets can substantially
+worsen acquisition of a reachable target from a distant starting posture.
+Consequently production retains its existing budget, weights and damping.
+
+An additional synthetic stress case (target translated by one metre, seed near
+a joint limit) also showed that even repeated runs of the original 50-step loop
+can produce joint answers differing by over 200 degrees. A trace first differed
+at about 1e-14 in a QP correction, then diverged over later iterations. Exact
+final-output assertions are therefore not meaningful for that unstable case.
+The committed test instead records its real solver corrections and verifies
+identical joints, tool transforms and Jacobians at every update when replaying
+those same corrections through the new integration path. Convergent real-QP
+cases and the saved rollout still compare final outputs exactly. This change
+does not fix the existing solver stability/acceptance problem described in
+[#299](https://github.com/TheWisp/lerobot/issues/299).
 
 ## Correctness and failure cases
 
@@ -137,12 +208,26 @@ the approach to the queued portion, accepting a reference after a gripper change
 and sharing mutable FK data with IK. The original code was restored after each
 experiment and the tests were rerun on the restored implementation.
 
+[efficiency-mutations.json](efficiency-mutations.json) additionally records the
+tests rejecting per-iteration configuration reconstruction, double kinematics
+updates, and repeated preparation on noisy live observations. The restored
+implementation passes these tests. Prepared-plan tests compare old path-length
+and range-boundary rules, cover missing/mixed stored tool poses, and verify that
+later edits to the caller's plan cannot change the prepared input.
+
+The shared Pink, SO-101/SO-107 trajectory, calibrated kinematics, Cartesian IK
+and execution checks pass. The optional OpenArm MuJoCo/Mink installation check
+is skipped because its dependency is unavailable; the Pink OpenArm tests run.
+This is targeted validation, not the full repository suite or a hardware run.
+
 ## Reproduction and limits
 
 From the checkout, using an interpreter with the FLASH dependencies:
 
 ```bash
 PYTHONPATH=src python benchmarks/flash_bounded_queue.py /path/to/rollout-4661a220558140ac9b58f194ecb8f25b --output planning.json
+PYTHONPATH=src python benchmarks/flash_ik_efficiency.py /path/to/rollout-4661a220558140ac9b58f194ecb8f25b --output ik-efficiency.json
+PYTHONPATH=src python benchmarks/flash_ik_damping.py /path/to/rollout-4661a220558140ac9b58f194ecb8f25b --output ik-damping.json
 PYTHONPATH=src:. python -m pytest tests/policies/flash/test_bounded_demo_queue.py tests/policies/flash/test_demo_execution.py tests/policies/flash/test_flash_core.py tests/policies/flash/test_rollout_recording.py tests/policies/flash/test_rollout_trajectory.py tests/gui/test_flash_editor_execution.py -q
 ```
 

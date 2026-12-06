@@ -43,6 +43,10 @@ fills it when half or fewer remain, continuing the same IK sequence and approach
 The remaining trajectory is solved as needed. If planning falls behind, the motor
 loop keeps reading state and leaves the last commanded goal in place; it resumes
 the sequence without skipping demo or gripper commands when the next chunk arrives.
+Fixed demo geometry is validated once before execution. Replanning transforms
+only the needed targets using the new object pose. Pink reuses its configuration
+within each IK solve, with one kinematics update per correction; its task weights,
+joint limits, convergence threshold and iteration budget are unchanged.
 
 Known limits:
 

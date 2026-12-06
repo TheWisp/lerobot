@@ -15,7 +15,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from lerobot.policies.flash.demo_execution import plan_demo_range
+from lerobot.policies.flash.demo_execution import PreparedDemoPlan, plan_demo_range
 from lerobot.policies.flash.demo_live_worker import ExecutionLoop
 from lerobot.policies.flash.execution import MotorLoop
 from tests.policies.flash.test_demo_execution import evidence, plan_for, robot  # noqa: F401
@@ -120,6 +120,80 @@ def test_chunk_boundaries_preserve_every_action_and_ik_seed(robot, count, use_de
     assert actions == list(full.actions)
     # Exactly one entry solve plus one per demo frame, regardless of chunks.
     assert model.inverse.call_count == 1 + len(plan["keyframes"])
+
+
+@pytest.mark.parametrize("stored_tools", ["all", "none", "mixed"])
+def test_prepared_geometry_preserves_path_lengths_and_range_boundaries(robot, stored_tools):  # noqa: F811
+    from lerobot.policies.flash.geometry import transform
+
+    plan = range_plan(robot, size=9, approach=0.002)
+    for i, key in enumerate(plan["keyframes"]):
+        key["reference_frame"] = i // 3
+        if stored_tools == "all" or (stored_tools == "mixed" and i % 2):
+            key["demo_tool"] = deepcopy(key["reference_from_tool"])
+            key["demo_tool"][1][3] += 0.0003 * i
+    prepared = PreparedDemoPlan(plan)
+    reference = np.eye(4)
+    reference[:3, 3] = [0.02, -0.03, 0.04]
+    for start in range(len(plan["keyframes"])):
+        end = start + 1
+        while (
+            end < len(plan["keyframes"])
+            and plan["keyframes"][end]["reference_frame"] == plan["keyframes"][start]["reference_frame"]
+        ):
+            end += 1
+        positions = np.asarray(
+            [
+                transform(key.get("demo_tool", reference @ transform(key["reference_from_tool"])))[:3, 3]
+                for key in plan["keyframes"][start:end]
+            ]
+        )
+        expected = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
+        assert prepared.range_ends[start] == end
+        assert prepared.path_length(start, end, reference) == expected
+
+
+def test_prepared_geometry_owns_input_and_rejects_invalid_future_pose(robot):  # noqa: F811
+    plan = range_plan(robot, size=9)
+    prepared = PreparedDemoPlan(plan)
+    original = deepcopy(plan["keyframes"])
+    plan["keyframes"][-1]["reference_from_tool"][0][3] += 0.1
+    assert prepared.data["keyframes"] == original
+    np.testing.assert_array_equal(prepared.reference_tools[-1], original[-1]["reference_from_tool"])
+    plan["keyframes"][-1]["reference_from_tool"][0][0] = 2.0
+    with pytest.raises(ValueError, match="SO\\(3\\)"):
+        PreparedDemoPlan(plan)
+
+
+@pytest.mark.parametrize("size", [1, 3])
+def test_legacy_path_metadata_still_rejects_invalid_composed_pose(robot, size):  # noqa: F811
+    prepared = PreparedDemoPlan(range_plan(robot, size=size))
+    invalid_reference = np.eye(4)
+    invalid_reference[0, 0] = 2.0
+    with pytest.raises(ValueError, match="SO\\(3\\)"):
+        prepared.path_length(0, size, invalid_reference)
+
+
+def test_live_replanning_only_validates_new_observations(robot, tmp_path, monkeypatch):  # noqa: F811
+    from lerobot.policies.flash import demo_execution
+
+    plan = range_plan(robot, size=90, reference="object_1")
+    for key in plan["keyframes"]:
+        key["demo_tool"] = (np.asarray(plan["base_from_camera"]) @ key["reference_from_tool"]).tolist()
+        key["gripper"] = 10
+    driver = Driver(plan, robot, tmp_path)
+    validate = Mock(wraps=demo_execution.transform)
+    monkeypatch.setattr(demo_execution, "transform", validate)
+    for i in range(8):
+        pose = np.eye(4)
+        pose[0, 3] = i * 0.000001
+        driver.loop.observations = evidence(pose)
+        driver.step()
+    assert validate.call_count > 1  # The test must actually exercise replanning.
+    assert validate.call_count <= 8  # Only the fresh observed pose, not 90 fixed poses per job.
+    for args, _ in validate.call_args_list:
+        np.testing.assert_array_equal(np.asarray(args[0])[:3, :3], np.eye(3))
+        assert abs(np.asarray(args[0])[0, 3]) < 0.00001
 
 
 @pytest.mark.parametrize("capacity", [2, 6, 9])

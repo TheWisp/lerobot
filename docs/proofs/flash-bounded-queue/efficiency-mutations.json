@@ -1,0 +1,59 @@
+[
+  {
+    "mutation": "rebuild_configuration",
+    "test": "tests/model/test_pink_kinematics.py::test_ik_copies_once_and_updates_configuration_once_per_step",
+    "exit_code": 1,
+    "failure_tail": [
+      "        constructor = Mock(wraps=pink.Configuration)",
+      "        monkeypatch.setattr(pink, \"Configuration\", constructor)",
+      "        result = kinematics.inverse_kinematics(seed, target)",
+      "        assert 1 < kinematics.last_n_iters < kinematics.max_iters",
+      ">       assert constructor.call_count == 1",
+      "E       AssertionError: assert 3 == 1",
+      "E        +  where 3 = <Mock id='137951731587296'>.call_count",
+      "",
+      "tests/model/test_pink_kinematics.py:235: AssertionError",
+      "=========================== short test summary info ============================",
+      "FAILED tests/model/test_pink_kinematics.py::test_ik_copies_once_and_updates_configuration_once_per_step",
+      "1 failed, 3 warnings in 1.20s"
+    ]
+  },
+  {
+    "mutation": "repeat_kinematics_update",
+    "test": "tests/model/test_pink_kinematics.py::test_ik_copies_once_and_updates_configuration_once_per_step",
+    "exit_code": 1,
+    "failure_tail": [
+      "        result = kinematics.inverse_kinematics(seed, target)",
+      "        assert 1 < kinematics.last_n_iters < kinematics.max_iters",
+      "        assert constructor.call_count == 1",
+      ">       assert len(updates) == kinematics.last_n_iters",
+      "E       assert 5 == 3",
+      "E        +  where 5 = len([<pink.configuration.Configuration object at 0x723c200f5820>, <pink.configuration.Configuration object at 0x723c200f58...ink.configuration.Configuration object at 0x723c200f5820>, <pink.configuration.Configuration object at 0x723c200f5820>])",
+      "E        +  and   3 = <lerobot.model.pink_kinematics.PinkKinematics object at 0x723c2335de80>.last_n_iters",
+      "",
+      "tests/model/test_pink_kinematics.py:236: AssertionError",
+      "=========================== short test summary info ============================",
+      "FAILED tests/model/test_pink_kinematics.py::test_ik_copies_once_and_updates_configuration_once_per_step",
+      "1 failed, 3 warnings in 1.18s"
+    ]
+  },
+  {
+    "mutation": "prepare_on_every_observation",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_live_replanning_only_validates_new_observations",
+    "exit_code": 1,
+    "failure_tail": [
+      "            driver.loop.observations = evidence(pose)",
+      "            driver.step()",
+      "        assert validate.call_count > 1  # The test must actually exercise replanning.",
+      ">       assert validate.call_count <= 8  # Only the fresh observed pose, not 90 fixed poses per job.",
+      "        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "E       AssertionError: assert 1448 <= 8",
+      "E        +  where 1448 = <Mock id='128312322198320'>.call_count",
+      "",
+      "tests/policies/flash/test_bounded_demo_queue.py:184: AssertionError",
+      "=========================== short test summary info ============================",
+      "FAILED tests/policies/flash/test_bounded_demo_queue.py::test_live_replanning_only_validates_new_observations",
+      "1 failed, 2 warnings in 2.41s"
+    ]
+  }
+]

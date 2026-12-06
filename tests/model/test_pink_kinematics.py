@@ -124,3 +124,114 @@ def test_posture_regularization_resists_unnecessary_drift(kinematics):
     assert max_joint_drift < 0.5, (
         f"max drift {max_joint_drift:.3f}° too large; posture regularization not working"
     )
+
+
+def _rebuilding_ik(kin, seed, target):
+    """Frozen integration rule before configuration reuse, with real Pink QPs."""
+    import pink
+    import pinocchio as pin
+    from pink.tasks import FrameTask, PostureTask
+
+    n = len(kin.joint_names)
+    q = kin._clamp_q(np.deg2rad(seed[:n]))
+    config = pink.Configuration(kin.robot.model, kin.robot.data, q)
+    frame = FrameTask(kin.target_frame_name, position_cost=1.0, orientation_cost=1.0)
+    frame.set_target(pin.SE3(target[:3, :3], target[:3, 3]))
+    posture = PostureTask(cost=kin.posture_cost)
+    posture.set_target(q)
+    for _step in range(kin.max_iters):
+        velocity = kin._solve_ik(config, [frame, posture], kin.dt, solver=kin.solver)
+        if np.linalg.norm(velocity) * kin.dt < kin.converge_threshold:
+            break
+        config.integrate_inplace(velocity, kin.dt)
+        config = pink.Configuration(kin.robot.model, kin.robot.data, kin._clamp_q(config.q))
+    result = seed.copy()
+    result[:n] = np.rad2deg(config.q)
+    return result, _step + 1
+
+
+@pytest.mark.parametrize("limit_seed", [False, True])
+def test_configuration_reuse_matches_rebuilding(kinematics, limit_seed):
+    kinematics.max_iters = 50
+    seed = np.r_[_typical_joints(), 42.0]
+    target = kinematics.forward_kinematics(seed)
+    target[0, 3] += 0.01
+    if limit_seed:
+        seed[0] = 180.0 + 1e-7
+    expected, iterations = _rebuilding_ik(kinematics, seed, target)
+    actual = kinematics.inverse_kinematics(seed, target)
+    np.testing.assert_array_equal(actual, expected)
+    assert kinematics.last_n_iters == iterations
+
+
+@pytest.mark.parametrize("limit_seed", [False, True])
+def test_configuration_reuse_preserves_each_update_at_iteration_limit(kinematics, monkeypatch, limit_seed):
+    """Compare all kinematics inputs using steps from the real old solver.
+
+    A target displaced by a metre makes the undamped solver oscillate: even
+    repeated calls to the old loop can diverge after tiny QP roundoff changes.
+    Replay its velocities to isolate the integration rule being refactored;
+    ordinary convergent solves above still compare real QP outputs directly.
+    """
+    kin = kinematics
+    kin.max_iters = 50
+    seed = np.r_[_typical_joints(), 42.0]
+    target = kin.forward_kinematics(seed)
+    target[0, 3] += 1.0
+    if limit_seed:
+        seed[0] = 180.0 + 1e-7
+    solve = kin._solve_ik
+    recorded = []
+
+    def snapshot(config):
+        return (
+            config.q.copy(),
+            config.get_frame_jacobian(kin.target_frame_name).copy(),
+            config.get_transform_frame_to_world(kin.target_frame_name).homogeneous.copy(),
+        )
+
+    def capture(config, *args, **kwargs):
+        velocity = solve(config, *args, **kwargs)
+        recorded.append((snapshot(config), velocity.copy()))
+        return velocity
+
+    monkeypatch.setattr(kin, "_solve_ik", capture)
+    expected, iterations = _rebuilding_ik(kin, seed, target)
+    assert iterations == kin.max_iters
+    steps = iter(recorded)
+
+    def replay(config, *args, **kwargs):
+        inputs, velocity = next(steps)
+        for actual, before in zip(snapshot(config), inputs, strict=True):
+            np.testing.assert_array_equal(actual, before)
+        return velocity
+
+    monkeypatch.setattr(kin, "_solve_ik", replay)
+    np.testing.assert_array_equal(kin.inverse_kinematics(seed, target), expected)
+    assert kin.last_n_iters == iterations
+    assert next(steps, None) is None
+
+
+def test_ik_copies_once_and_updates_configuration_once_per_step(kinematics, monkeypatch):
+    from unittest.mock import Mock
+
+    import pink
+
+    seed = _typical_joints()
+    target = kinematics.forward_kinematics(seed)
+    target[0, 3] += 0.01
+    update = pink.Configuration.update
+    updates = []
+
+    def counted_update(config, *args, **kwargs):
+        updates.append(config)
+        return update(config, *args, **kwargs)
+
+    monkeypatch.setattr(pink.Configuration, "update", counted_update)
+    constructor = Mock(wraps=pink.Configuration)
+    monkeypatch.setattr(pink, "Configuration", constructor)
+    result = kinematics.inverse_kinematics(seed, target)
+    assert 1 < kinematics.last_n_iters < kinematics.max_iters
+    assert constructor.call_count == 1
+    assert len(updates) == kinematics.last_n_iters
+    assert np.linalg.norm(kinematics.forward_kinematics(result)[:3, 3] - target[:3, 3]) < 0.001

@@ -13,30 +13,26 @@ import argparse
 import hashlib
 import json
 import platform
-import subprocess
-import sys
 import time
-import types
 from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
+import pink
+import pinocchio as pin
+from flash_ik_efficiency import load_module, pink_model
 
-from lerobot.policies.flash.demo_execution import plan_demo_range
+from lerobot.policies.flash.demo_execution import PreparedDemoPlan, plan_demo_range
 from lerobot.robots.cartesian_model import CartesianModel
 
-BASE = "d64c6728375f1e9abd0edb83da58a28eb6351c7f"
+BASE = "706b2570918eee1b6f41af40487d3dde40df7a85"
 
 
 def baseline(ref):
-    source = subprocess.check_output(
-        ["git", "show", f"{ref}:src/lerobot/policies/flash/demo_execution.py"], text=True
-    )
-    module = types.ModuleType("lerobot.policies.flash._bounded_queue_oracle")
-    sys.modules[module.__name__] = module
-    exec(compile(source, f"{ref}:demo_execution.py", "exec"), module.__dict__)
-    return module.plan_demo_range
+    return load_module(
+        ref, "src/lerobot/policies/flash/demo_execution.py", "lerobot.policies.flash._bounded_queue_oracle"
+    ).plan_demo_range
 
 
 def requests_with_entry_progress(events):
@@ -85,19 +81,29 @@ def main():
     events = [json.loads(line) for line in events_path.read_text().splitlines()]
     requests = list(requests_with_entry_progress(events))
     old = baseline(args.base)
+    old_ik = load_module(args.base, "src/lerobot/model/pink_kinematics.py", "_bounded_queue_old_pink")
+    old_ik.pin, old_ik.pink = pin, pink
+    old_model = CartesianModel.from_description(plan["robot_cartesian"], plan["robot_geometry"])
+    inner = pink_model(old_model)
+    inner.inverse_kinematics = old_ik.PinkKinematics.inverse_kinematics.__get__(inner)
     model = CartesianModel.from_description(plan["robot_cartesian"], plan["robot_geometry"])
-    inverse = model.inverse
+    prepared, preparation_ms = measure(PreparedDemoPlan, plan)
     calls = 0
 
-    def counted_inverse(*a, **kw):
-        nonlocal calls
-        calls += 1
-        return inverse(*a, **kw)
+    def counted(inverse):
+        def counted_inverse(*a, **kw):
+            nonlocal calls
+            calls += 1
+            return inverse(*a, **kw)
 
-    model.inverse = counted_inverse
+        return counted_inverse
+
+    model.inverse = counted(model.inverse)
+    old_model.inverse = counted(old_model.inverse)
     # Warm native imports and the QP solver before paired timing.
     for req, _, _ in requests[:3]:
-        old(plan, model, req["keyframe"], req["state"], req["observations"], req["time_s"])
+        old(plan, old_model, req["keyframe"], req["state"], req["observations"], req["time_s"])
+        plan_demo_range(prepared, model, req["keyframe"], req["state"], req["observations"], req["time_s"])
     rows = []
     matched_actions = 0
     for req, previous_index, entry_left in requests:
@@ -107,8 +113,9 @@ def main():
             previous_index is not None
             and plan["keyframes"][previous_index]["reference_frame"] == key["reference_frame"]
         )
-        inputs = (plan, model, index, req["state"], req["observations"], req["time_s"])
-        expected = old(*inputs)
+        inputs = (prepared, model, index, req["state"], req["observations"], req["time_s"])
+        old_inputs = (plan, old_model, *inputs[2:])
+        expected = old(*old_inputs)
         chunk = plan_demo_range(*inputs, max_actions=args.capacity)
         actual = list(chunk.actions)
         refill_times = []
@@ -132,7 +139,7 @@ def main():
             for variant in variants:
                 calls = 0
                 if variant == "before":
-                    full, elapsed = measure(old, *inputs)
+                    full, elapsed = measure(old, *old_inputs)
                     before_calls = calls
                     before_ms.append(elapsed)
                 elif variant == "after":
@@ -183,6 +190,7 @@ def main():
         "python": platform.python_version(),
         "capacity": args.capacity,
         "repeats": args.repeats,
+        "preparation_ms": preparation_ms,
         "rollout": args.rollout.name,
         "source_sha256": {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (plan_path, events_path)

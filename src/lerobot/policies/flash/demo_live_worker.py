@@ -17,7 +17,7 @@ from lerobot.gui.flash_live_scene import object_evidence
 
 from .appearance import Sam3MaskSource
 from .demo_document import atomic_json
-from .demo_execution import POSE_AVAILABLE, DemoRunTracker, load_reference, plan_demo_range
+from .demo_execution import POSE_AVAILABLE, DemoRunTracker, PreparedDemoPlan, load_reference, plan_demo_range
 from .demo_rest import move_to_rest_position
 from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
@@ -63,7 +63,8 @@ class ExecutionLoop:
             or self.model.description() != plan["robot_cartesian"]
         ):
             raise ValueError("Robot geometry or joint units changed since preparation")
-        self.plan = plan
+        self._planning_plan = PreparedDemoPlan(plan)
+        self.plan = self._planning_plan.data
         self.state = dict(plan["keyframes"][0]["state"])
         self.observations = {}
         self.lock = Lock()
@@ -220,7 +221,7 @@ class ExecutionLoop:
         self._future_append = False
         self._future = self._planner.submit(
             plan_demo_range,
-            self.plan,
+            self._planning_plan,
             self.model,
             self.index,
             dict(self.state),
