@@ -266,6 +266,82 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
     assert (await flash_editor.execution())["state"] == "stopped"
 
 
+@pytest.mark.asyncio
+async def test_a_run_records_the_profiles_wrist_camera_before_the_robot_moves(
+    prepared,
+    motor_robot,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+):
+    from unittest.mock import patch
+
+    from lerobot.cameras.opencv import OpenCVCamera
+    from lerobot.policies.flash import demo_live_worker as worker
+    from lerobot.policies.flash.rollout_cameras import FOLDER, read_index
+    from tests.cameras.test_opencv import DEFAULT_PNG_FILE_PATH
+    from tests.policies.flash.test_rollout_cameras import NumberedCapture
+
+    profile_path = robot_api.ROBOT_PROFILES_DIR / "test.json"
+    profile = json.loads(profile_path.read_text())
+    profile["rest_position"] = ready_state(motor_robot.cartesian_model())
+    profile["cameras"]["wrist"] = {
+        "type": "opencv",
+        "index_or_path": str(DEFAULT_PNG_FILE_PATH),
+        "warmup_s": 0,
+    }
+    atomic_json(profile_path, profile)
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    directory = tmp_path / "worker"
+
+    async def launch(request, **kwargs):
+        atomic_json(directory / "config.json", {**request.model_dump(), **kwargs["extra"]})
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+        monkeypatch.setattr(flash_tracking, "_directory", directory)
+
+    monkeypatch.setattr(flash_tracking, "start_worker", launch)
+    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"], simulate=False))
+    stop = Event()
+    monkeypatch.setattr(stop, "wait", lambda _: stop.is_set())
+    monkeypatch.setattr(worker, "Event", lambda: stop)
+    monkeypatch.setattr(worker.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(worker.sys, "argv", ["demo_live_worker", str(directory)])
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", lambda _: motor_robot)
+
+    def camera_run(_directory, _config, **kwargs):
+        assert motor_robot.sent == []  # the wrist camera opened before anything moved the robot
+        kwargs["on_camera_ready"]()
+        deadline = perf_counter() + 5
+        while perf_counter() < deadline and (
+            not motor_robot.sent or len(read_index(directory / FOLDER / "wrist")) < 5
+        ):
+            sleep(0.01)
+
+    monkeypatch.setattr(worker, "run", camera_run)
+    with patch(f"{OpenCVCamera.__module__}.cv2.VideoCapture", new=NumberedCapture):
+        worker.main()
+    assert motor_robot.sent
+    rows = read_index(directory / FOLDER / "wrist")
+    assert len(rows) >= 5
+    assert all((directory / FOLDER / "wrist" / f"{number:08d}.jpg").is_file() for number, _ in rows)
+    assert sorted(path.name for path in (directory / FOLDER).iterdir()) == [
+        "wrist"
+    ]  # never the tracked camera
+    events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
+    kinds = [e["kind"] for e in events]
+    # The tracked camera is the run's own; it is neither recorded nor reported as left out.
+    assert "camera.recording_skipped" not in kinds
+    assert kinds.index("camera.recording_started") < kinds.index("robot.command_requested")
+    finished = events[kinds.index("camera.recording_finished")]
+    assert (finished["camera"], finished["images"], finished["reason"]) == ("wrist", len(rows), None)
+    # The camera stops after the motors and before the run is closed.
+    assert kinds.index("camera.recording_finished") > max(
+        i for i, kind in enumerate(kinds) if kind.startswith("robot.")
+    )
+    assert kinds[-1] == "run.finished"
+    # Every wrist image was taken while the run's journal was open, on its clock.
+    assert events[0]["time_s"] < rows[0][1] and rows[-1][1] < events[-1]["time_s"]
+
+
 @pytest.mark.parametrize("entry_point", ["live", "demo"])
 def test_apply_starts_robot_directly_and_shows_execution(
     gui_page, prepared, monkeypatch, tmp_path, entry_point
@@ -341,6 +417,83 @@ def test_apply_starts_robot_directly_and_shows_execution(
     page.evaluate("window._copyTextToClipboard = async text => {window.copiedRobotLog=text; return true;}")
     page.get_by_role("button", name="Copy robot log").click()
     assert "wrist_roll (id=6)" in page.evaluate("window.copiedRobotLog")
+    assert not errors
+
+
+def test_rollout_shows_each_other_camera_as_it_was_when_the_main_image_arrived(gui_page, prepared, tmp_path):
+    import re
+
+    import cv2
+    import numpy as np
+
+    from lerobot.policies.flash.rollout_cameras import FOLDER
+    from tests.policies.flash.test_tracking_history import new_history, submit
+
+    identity = "rollout-" + "f" * 32
+    directory = flash_editor.EDITOR_DIR / "rollouts" / identity
+    history = new_history(directory / "camera")
+    submit(history, 0, 1, 2, 3)  # tracked images captured at 0, 1, 2 and 3 s
+    history.close()
+    atomic_json(
+        directory / "run.json", {"id": identity, "name": "Wrist run", "state": "complete", "created_at": 1}
+    )
+    # The wrist records throughout; the side camera stops after 1.1 s.
+    recorded = {"wrist": {10: 0.4, 11: 1.2, 12: 1.9, 13: 2.5, 14: 3.1}, "side": {20: 0.5, 21: 1.1}}
+    for name, images in recorded.items():
+        folder = directory / FOLDER / name
+        folder.mkdir(parents=True)
+        for number in images:
+            image = np.full((48, 64, 3), (number * 9 % 256, 80, 160), np.uint8)
+            cv2.imwrite(str(folder / f"{number:08d}.jpg"), image)
+        (folder / "images.jsonl").write_text(
+            "".join(json.dumps({"image": n, "time_s": t}) + "\n" for n, t in images.items())
+        )
+    page = gui_page
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-rollouts button").click()
+    wrist, side = page.get_by_role("img", name="wrist camera"), page.get_by_role("img", name="side camera")
+    # These history frames are camera captures without tracking results, so they play as the raw stream.
+    page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    expect(page.locator("#flash-live-history-position")).to_have_attribute("max", "3")
+    expect(page.locator("#flash-live-cameras")).to_be_visible()
+    expect(page.locator("#flash-live-cameras-divider")).to_be_visible()
+    shown = {
+        0: (None, None, "side"),  # neither camera had an image yet
+        1: ("10", "20", "side"),
+        2: ("12", "21", "side · stopped 0.9 s earlier"),
+        3: ("13", "21", "side · stopped 1.9 s earlier"),
+    }
+    for index, (wrist_image, side_image, side_caption) in shown.items():
+        page.locator("#flash-live-history-position").evaluate(
+            "(slider, index) => {slider.value = index; slider.dispatchEvent(new Event('input'));}", index
+        )
+        expect(page.locator("#flash-live-play-time")).to_have_text(f"{index:.2f} s")
+        for view, number, name in ((wrist, wrist_image, "wrist"), (side, side_image, "side")):
+            if number is None:
+                expect(view).not_to_have_attribute("src", re.compile("."))
+            else:
+                expect(view).to_have_attribute("src", re.compile(f"/other-cameras/{name}/{number}$"))
+        expect(page.locator("#flash-live-cameras figcaption").first).to_have_text(side_caption)
+    # The image itself arrived: the tile shows the recorded picture, at its recorded size.
+    page.wait_for_function(
+        "document.querySelector('#flash-live-cameras img[alt=\"wrist camera\"]').naturalWidth === 64"
+    )
+    page.locator("#flash-editor-workspace").screenshot(path=str(tmp_path / "rollout-other-cameras.png"))
+    # Leaving for Live hides them even when the camera preview cannot start and the panel stays in place.
+    page.route(
+        "**/api/run/flash/editor/preview",
+        lambda route: route.fulfill(
+            status=409, content_type="application/json", body='{"detail": "Camera busy"}'
+        ),
+    )
+    page.locator("#flash-editor-live").click()
+    expect(page.locator("#flash-editor-status")).to_have_text("Camera busy")
+    expect(page.locator("#flash-live-cameras")).to_be_hidden()
+    expect(page.locator("#flash-live-cameras-divider")).to_be_hidden()
+    assert page.locator("#flash-live-cameras figure").count() == 0
     assert not errors
 
 

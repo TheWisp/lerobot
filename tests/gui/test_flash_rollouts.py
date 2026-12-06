@@ -148,3 +148,31 @@ async def test_output_write_failure_does_not_stop_draining_worker(tmp_path, monk
     await asyncio.wait_for(run._read_stream(process.stdout, output_log=tmp_path), timeout=10)
     assert await asyncio.wait_for(process.wait(), timeout=10) == 0
     assert "worker line 2999" in run._output_lines
+
+
+@pytest.mark.asyncio
+async def test_rollout_serves_the_other_camera_images_it_lists_and_nothing_else(tmp_path):
+    from fastapi import HTTPException
+
+    from lerobot.policies.flash.rollout_cameras import FOLDER
+
+    identity = "rollout-" + "e" * 32
+    destination = flash_editor.EDITOR_DIR / "rollouts" / identity
+    atomic_json(destination / "run.json", {"id": identity, "state": "complete", "created_at": 1})
+    assert await flash_editor.rollout_other_cameras(identity) == {"cameras": []}  # a run from before this
+    wrist = destination / FOLDER / "wrist"
+    wrist.mkdir(parents=True)
+    (wrist / "00000004.jpg").write_bytes(b"\xff\xd8 image four")
+    # The recorder is still writing image 5's line, and has written no file for it yet.
+    (wrist / "images.jsonl").write_text('{"image": 4, "time_s": 1.5}\n{"image": 5, "ti')
+    # What a request naming ".." as its camera would reach.
+    (destination / "00000004.jpg").write_bytes(b"not a camera image")
+    assert await flash_editor.rollout_other_cameras(identity) == {
+        "cameras": [{"name": "wrist", "images": [(4, 1.5)]}]
+    }
+    image = await flash_editor.rollout_other_camera_image(identity, "wrist", 4)
+    assert (image.body, image.media_type) == (b"\xff\xd8 image four", "image/jpeg")
+    for name, number in (("wrist", 5), ("wrist", -1), ("..", 4), ("other", 4), (".", 4)):
+        with pytest.raises(HTTPException) as refused:
+            await flash_editor.rollout_other_camera_image(identity, name, number)
+        assert refused.value.status_code == 404

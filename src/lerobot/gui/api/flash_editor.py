@@ -982,6 +982,49 @@ async def rollout_trajectory(identity: str):
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
 
+def _rollout_camera_directories(identity):
+    from lerobot.policies.flash.rollout_cameras import FOLDER
+
+    root = _rollout_directory(identity) / FOLDER
+    return {path.name: path for path in sorted(root.iterdir()) if path.is_dir()} if root.is_dir() else {}
+
+
+@router.get("/rollouts/{identity}/other-cameras")
+async def rollout_other_cameras(identity: str):
+    """Each other camera's recorded images as ``[number, time_s]``, oldest first.
+
+    The times share the clock of the tracked camera's frame times in this rollout.
+    """
+
+    def read():
+        from lerobot.policies.flash.rollout_cameras import read_index
+
+        return {
+            "cameras": [
+                {"name": name, "images": read_index(directory)}
+                for name, directory in _rollout_camera_directories(identity).items()
+            ]
+        }
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/rollouts/{identity}/other-cameras/{name}/{image}")
+async def rollout_other_camera_image(identity: str, name: str, image: int):
+    def read():
+        directory = _rollout_camera_directories(identity).get(name)
+        path = directory / f"{image:08d}.jpg" if directory is not None and image >= 0 else None
+        if path is None or not path.is_file():
+            raise HTTPException(404, "This camera image was not recorded")
+        return path.read_bytes()
+
+    data = await asyncio.get_running_loop().run_in_executor(_io, read)
+    # A recorded image never changes once listed.
+    return Response(
+        data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400, immutable"}
+    )
+
+
 @router.get("/rollouts/{identity}/log")
 async def rollout_log(identity: str):
     def read():
@@ -1131,6 +1174,8 @@ async def apply_demo(request: ApplyDemo):
                 "demo_execution": {
                     "plan_directory": str(folder),
                     "robot": profile,
+                    # The profile's name of the tracked camera; the run records the profile's other cameras.
+                    "camera": setup.camera,
                     "simulate": request.simulate,
                 },
                 "initial_selection": {"id": "editor-demo", "action": "select", "prompt": "demo objects"},
