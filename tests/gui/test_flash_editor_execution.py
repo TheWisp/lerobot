@@ -94,6 +94,7 @@ async def test_prepare_apply_pins_real_episode_and_uses_shared_camera_worker(pre
     assert request.pipeline_settings == flash_editor.EditorSettings().pipeline_settings
     assert kwargs["module"] == "lerobot.policies.flash.demo_live_worker"
     assert kwargs["extra"]["demo_execution"]["simulate"] is True
+    assert kwargs["extra"]["demo_execution"]["queue_actions"] == 6
     assert kwargs["extra"]["initial_selection"]["action"] == "select"
     assert flash_editor._preview_process is process
     assert (await flash_editor.execution())["running"] is True
@@ -209,11 +210,13 @@ async def test_robot_apply_requires_saved_rest_before_launch(prepared, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("queue_actions", [None, 2, 9])
 async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_objects(
     prepared,
     motor_robot,  # noqa: F811
     monkeypatch,
     tmp_path,
+    queue_actions,
 ):
     from lerobot.policies.flash import demo_live_worker as worker
 
@@ -222,6 +225,13 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
     profile = json.loads(profile_path.read_text())
     profile["rest_position"] = rest
     atomic_json(profile_path, profile)
+    setup_path = flash_editor.EDITOR_DIR / "settings.json"
+    setup = json.loads(setup_path.read_text())
+    if queue_actions is None:
+        setup.pop("queue_actions")  # Settings saved before this option existed.
+    else:
+        setup["queue_actions"] = queue_actions
+    atomic_json(setup_path, setup)
     result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
     directory = tmp_path / "worker"
 
@@ -241,6 +251,7 @@ async def test_apply_profile_reaches_worker_and_resets_before_waiting_for_object
     monkeypatch.setattr(robot_api, "_make_robot_from_profile", lambda _: motor_robot)
 
     def camera_run(_directory, _config, **_kwargs):
+        assert _kwargs["on_camera_ready"].__self__.queue_actions == (queue_actions or 6)
         _kwargs["on_camera_ready"]()
         deadline = perf_counter() + 3
         while perf_counter() < deadline:
@@ -342,6 +353,33 @@ async def test_a_run_records_the_profiles_wrist_camera_before_the_robot_moves(
     assert events[0]["time_s"] < rows[0][1] and rows[-1][1] < events[-1]["time_s"]
 
 
+def test_queue_setting_persists_and_rejects_invalid_values(gui_page, prepared):
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-settings").click()
+    queue = page.get_by_label("Action queue size (commands)")
+    expect(queue).to_have_value("6")
+    queue.fill("9")
+    page.locator("#flash-editor-settings-save").click()
+    expect(page.locator("#flash-editor-settings-dialog")).not_to_be_visible()
+    page.reload()
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-settings").click()
+    expect(queue).to_have_value("9")
+    url = page.url.split("#")[0].rstrip("/") + "/api/run/flash/editor/settings"
+    saved = page.request.get(url).json()
+    for invalid in [0, 1, -1, 2.5, True, "6", None]:
+        response = page.request.put(url, data={**saved, "queue_actions": invalid})
+        assert response.status == 422
+        assert page.request.get(url).json()["queue_actions"] == 9
+    queue.fill("1")
+    page.locator("#flash-editor-settings-save").click()
+    expect(page.locator("#flash-editor-settings-dialog")).to_be_visible()
+    assert page.request.get(url).json()["queue_actions"] == 9
+
+
 @pytest.mark.parametrize("entry_point", ["live", "demo"])
 def test_apply_starts_robot_directly_and_shows_execution(
     gui_page, prepared, monkeypatch, tmp_path, entry_point
@@ -387,6 +425,9 @@ def test_apply_starts_robot_directly_and_shows_execution(
     expect(page.locator("#flash-editor-run-log")).to_be_visible()
     expect(page.locator("#flash-editor-terminal")).to_contain_text("Connecting to robot")
     expect(page.locator("#flash-editor-rest")).to_be_disabled()
+    page.locator("#flash-editor-settings").click()
+    expect(page.get_by_label("Action queue size (commands)")).to_be_disabled()
+    page.get_by_role("button", name="Close demo settings").click()
     atomic_json(
         tmp_path / "execution.json",
         {"mode": "robot", "state": "waiting: object_1 needs a pose", "keyframe": 0, "total": 3},

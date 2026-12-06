@@ -15,6 +15,8 @@ from math import floor
 from threading import Lock
 from typing import Protocol
 
+DEFAULT_QUEUE_ACTIONS = 6  # 200 ms at the demo's 30 Hz dispatch rate.
+
 
 class RobotIO(Protocol):
     def get_state_observation(self) -> dict: ...

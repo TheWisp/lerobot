@@ -47,6 +47,8 @@ async function loadFlashEditorSettings(){
         editorElement(id).value=setup[id]||'';
     }
     editorElement('depth-source').value=setup.depth_source;
+    editorElement('queue-actions').value=setup.queue_actions;
+    editorElement('queue-actions').disabled=!!flashEditor.runActive;
     editorElement('matcher').replaceChildren(...Object.entries(flashEditor.defaults.matchers).map(([value,label])=>new Option(label,value)));
     editorElement('matcher').value=setup.pipeline_settings.config.shape.registration.backend;
     editorElement('matching').value=setup.pipeline_settings.shared_matching?.backend||'lk';
@@ -61,8 +63,10 @@ async function openFlashEditorSettings(){
 }
 async function saveFlashEditorSettings(){
     try{
+        if(!editorElement('queue-actions').reportValidity())return;
         const setup={robot:editorElement('robot').value,teleop:editorElement('teleop').value,
             camera:editorElement('setup-camera').value,
+            queue_actions:Number(editorElement('queue-actions').value),
             depth_source:editorElement('depth-source').value,pipeline_settings:flashEditor.settingsForm.read()};
         flashEditor.setup=await editorRequest('/api/run/flash/editor/settings',setup,'PUT');
         editorElement('settings-dialog').close();
@@ -744,7 +748,7 @@ async function pollFlashDemo(){
         editorElement('execution').textContent=execution.reason||`${rest?'Reset robot':execution.mode==='robot'?'Robot':execution.mode==='simulation'?'Test run · no motion':'Run'} · ${executionState||'idle'}${execution.total?` · ${Math.min((execution.keyframe||0)+1,execution.total)} / ${execution.total}`:''}${execution.running&&execution.state==='complete'&&!rest?' · Choose End run to finish':''}`;
         if(wasExecuting&&!execution.running&&flashEditor.mode==='live')editorStatus(execution.reason||(rest?'Robot reset ended.': 'Rollout saved. Check placement in the recorded frames.'));
         await refreshFlashEditorOutput();
-        for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','settings-save'])editorElement(id).disabled=!!status.running;
+        for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','queue-actions','settings-save'])editorElement(id).disabled=!!status.running;
         flashEditor.settingsForm?.update();
         if(own?.running){flashEditor.mode='live';await showFlashDemoViewer();}
         else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashEditor.previewHome)mountFlashEditorPreview();
