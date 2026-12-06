@@ -347,6 +347,7 @@ def test_worker_terminal_records_agree_after_cleanup(motor_robot, tmp_path, monk
             "demo_execution": {
                 "plan_directory": str(tmp_path),
                 "robot": {"rest_position": rest},
+                "camera": "overhead",
                 "simulate": False,
             }
         },

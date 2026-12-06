@@ -35,6 +35,8 @@ function editor() {
         console, URLSearchParams, setTimeout:()=>0, clearTimeout() {},
         window:{addEventListener() {}}, Option:Element,
         document:{getElementById:element, createElement:()=>new Element(), addEventListener() {}},
+        // The page loads the live view's script first; the editor shares its state and elements.
+        flashLive:{}, liveElement:id=>element('flash-live-'+id),
         ChunkPlayer:{create(options) {
             const player = {options, closed:false, open() {}, close() {this.closed=true;},
                 setRange(start,end) {this.range=[start,end];}, seek(frame) {this.seekFrame=frame;}, pause() {}};

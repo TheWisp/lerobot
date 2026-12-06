@@ -922,6 +922,8 @@ async function loadFlashHistory(index,asOf=null) {
             }else if(!prior){flashLive.overlay=null;liveElement('objects').textContent='';}
         }
         await displayFlashLivePacket(buffer,generation,token,true,asOf);
+        // A rollout's other cameras follow the image now on screen.
+        if(token===flashLive.historyRequest && flashLive.historyActive)flashLive.onShownImage?.(row);
     } catch(error) {liveElement('history-info').textContent=error.message;}
 }
 async function selectFlashHistory(recording) {
