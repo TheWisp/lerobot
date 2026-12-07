@@ -1,0 +1,32 @@
+[
+  {
+    "mutation": "remove queue bound",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_live_queue_bounds_entry_and_demo_without_repeating_ik",
+    "caught": true,
+    "failure": "E       AssertionError: assert 73 <= 6\nE        +  where 73 = len((TimedAction(tick=0, action={'shoulder_pan.pos': np.float64(0.0), 'shoulder_lift.pos': np.float64(-30.0), 'elbow_flex....lete=False, event_id=None, requires_milestone=None, may_skip_if_late=False, plan_evidence=None, tool_target=None), ...))\nE        +    where (TimedAction(tick=0, action={'shoulder_pan.pos': np.float64(0.0), 'shoulder_lift.pos': np.float64(-30.0), 'elbow_flex....lete=False, event_id=None, requires_milestone=None, may_skip_if_late=False, plan_evidence=None, tool_target=None), ...) = ActionQueueSnapshot(revision=0, last_tick=-1, last_issued=None, pending=(TimedAction(tick=0, action={'shoulder_pan.pos..., 0.5571970930680469, -7.605703739721967e-05, 0.18614336884228252), (0.0, 0.0, 0.0, 1.0)))), issued_events=frozenset()).pending\nE        +      where ActionQueueSnapshot(revision=0, last_tick=-1, last_issued=None, pending=(TimedAction(tick=0, action={'shoulder_pan.pos..., 0.5571970930680469, -7.605703739721967e-05, 0.18614336884228252), (0.0, 0.0, 0.0, 1.0)))), issued_events=frozenset()) = snapshot()\nE        +        where snapshot = <lerobot.policies.flash.execution.ActionQueue object at 0x77d2b53980b0>.snapshot\nE        +          where <lerobot.policies.flash.execution.ActionQueue object at 0x77d2b53980b0> = <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x77d2b53cfb00>._queue\nE        +            where <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x77d2b53cfb00> = <test_bounded_demo_queue.Driver object at 0x77d2d7c2f980>.loop\nE        +  and   6 = <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x77d2b53cfb00>.queue_actions\nE        +    where <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x77d2b53cfb00> = <test_bounded_demo_queue.Driver object at 0x77d2d7c2f980>.loop\nFAILED tests/policies/flash/test_bounded_demo_queue.py::test_live_queue_bounds_entry_and_demo_without_repeating_ik\n1 failed, 2 warnings in 2.93s"
+  },
+  {
+    "mutation": "overwrite retained commands on refill",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_live_queue_bounds_entry_and_demo_without_repeating_ik",
+    "caught": true,
+    "failure": "E               AssertionError: assert 4 == 1\nE                +  where 4 = <Mock id='133609733093280'>.call_count\nE                +    where <Mock id='133609733093280'> = CartesianModel(kinematics=<lerobot.robots.kinematics.SelectedJointKinematics object at 0x798470adf830>, joint_names=('....0, -180.0, -180.0, -180.0), upper_deg=(180.0, 180.0, 180.0, 180.0, 180.0, 180.0), model_id='so107:left:measured-tool').inverse\nE                +      where CartesianModel(kinematics=<lerobot.robots.kinematics.SelectedJointKinematics object at 0x798470adf830>, joint_names=('....0, -180.0, -180.0, -180.0), upper_deg=(180.0, 180.0, 180.0, 180.0, 180.0, 180.0), model_id='so107:left:measured-tool') = <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x798470adf7d0>.model\nE                +        where <lerobot.policies.flash.demo_live_worker.ExecutionLoop object at 0x798470adf7d0> = <test_bounded_demo_queue.Driver object at 0x7984ed478e90>.loop\nFAILED tests/policies/flash/test_bounded_demo_queue.py::test_live_queue_bounds_entry_and_demo_without_repeating_ik\n1 failed, 2 warnings in 2.92s"
+  },
+  {
+    "mutation": "truncate approach to queued portion",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_late_target_update_preserves_remaining_approach_and_demo_order",
+    "caught": true,
+    "failure": "E       assert 18 == 21\nE        +  where 18 = sum(<generator object test_late_target_update_preserves_remaining_approach_and_demo_order.<locals>.<genexpr> at 0x72113c9be670>)\nFAILED tests/policies/flash/test_bounded_demo_queue.py::test_late_target_update_preserves_remaining_approach_and_demo_order[8]\n1 failed, 1 passed, 2 warnings in 4.19s"
+  },
+  {
+    "mutation": "apply late reference after gripper change",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_gripper_change_during_pending_target_update_keeps_committed_reference",
+    "caught": true,
+    "failure": "E       assert [[0.0, -1.0, ....0, 0.0, 1.0]] == [[0.0, -1.0, ....0, 0.0, 1.0]]\nE         \nE         At index 0 diff: [0.0, -1.0, 0.0, 0.097] != [0.0, -1.0, 0.0, 0.1]\nE         Use -v to get more diff\nFAILED tests/policies/flash/test_bounded_demo_queue.py::test_gripper_change_during_pending_target_update_keeps_committed_reference\n1 failed, 2 warnings in 2.97s"
+  },
+  {
+    "mutation": "share mutable FK data with IK",
+    "test": "tests/policies/flash/test_bounded_demo_queue.py::test_status_fk_uses_separate_model_from_pending_ik",
+    "caught": true,
+    "failure": "E               AssertionError: status touched IK data\nFAILED tests/policies/flash/test_bounded_demo_queue.py::test_status_fk_uses_separate_model_from_pending_ik\n1 failed, 2 warnings in 2.43s"
+  }
+]

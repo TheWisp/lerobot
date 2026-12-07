@@ -156,10 +156,10 @@ def test_every_robot_run_resets_before_planning_from_readback(motor_robot, tmp_p
     planning_states = []
     reset_states = []
 
-    def plan_from_readback(*args):
+    def plan_from_readback(*args, **kwargs):
         planning_states.append(dict(args[3]))
         reset_states.append(list(motor_robot.sent))
-        return original_plan(*args)
+        return original_plan(*args, **kwargs)
 
     monkeypatch.setattr(worker, "plan_demo_range", plan_from_readback)
     for attempt in range(2):
@@ -262,9 +262,9 @@ def test_saved_rest_is_simulated_without_physical_access(robot, tmp_path, monkey
     planned_from = []
     original_plan = worker.plan_demo_range
 
-    def plan_after_reset(*args):
+    def plan_after_reset(*args, **kwargs):
         planned_from.append(dict(args[3]))
-        return original_plan(*args)
+        return original_plan(*args, **kwargs)
 
     monkeypatch.setattr(worker, "plan_demo_range", plan_after_reset)
     loop = ExecutionLoop(plan, robot, tmp_path, stop, simulate=True, rest_position=rest)
@@ -504,6 +504,7 @@ def test_target_update_rewrites_only_unissued_motor_commands(robot, tmp_path):
         issued, _ = loop._queue.take(tick)
         loop._queue.note_issued(issued.action)
         loop.state.update(issued.action)
+        loop._record_receipt(SimpleNamespace(requested=issued, dispatched_s=1 + tick / 30))
         if issued.interval == "demo:0":
             break
     issued_tick = loop._queue.snapshot().last_tick
@@ -533,26 +534,33 @@ def test_camera_updates_do_not_restart_a_partly_sent_approach(robot, tmp_path):
     loop._motor = Mock()
     loop._motor.metrics.ticks = 0
     now = perf_counter()
-    first = plan_demo_range(plan, loop.model, 0, loop.state, evidence(source=now), now)
+    first = plan_demo_range(
+        plan, loop.model, 0, loop.state, evidence(source=now), now, max_actions=loop.queue_actions
+    )
     future = Future()
     future.set_result(first)
     loop._future = future
     loop._publish_ready()
-    old_entries = sum(a.interval.startswith("entry:") for a in loop._queue.snapshot().pending)
+    old_entries = loop._entry_remaining
     assert old_entries > 2
     issued, _ = loop._queue.take(0)
     loop._queue.note_issued(issued.action)
     loop.state.update(issued.action)
+    loop._record_receipt(SimpleNamespace(requested=issued, dispatched_s=1))
     moved = np.eye(4)
     moved[1, 3] = 0.005
-    updated = plan_demo_range(plan, loop.model, 0, loop.state, evidence(moved), now + 1)
+    updated = plan_demo_range(
+        plan, loop.model, 0, loop.state, evidence(moved), now + 1, max_actions=1, include_entry=False
+    )
     future = Future()
     future.set_result(updated)
     loop._future = future
     loop._motor.metrics.ticks = 1
     loop._publish_ready()
-    new_entries = sum(a.interval.startswith("entry:") for a in loop._queue.snapshot().pending)
-    assert new_entries == old_entries - 1
+    assert loop._entry_remaining == old_entries - 1
+    assert len(loop._queue.snapshot().pending) <= loop.queue_actions
+    continuation = (*loop._queue.snapshot().pending, *loop._planned.remaining_actions)
+    assert sum(a.interval.startswith("entry:") for a in continuation) == old_entries - 1
     loop._planner.shutdown(wait=True)
 
 

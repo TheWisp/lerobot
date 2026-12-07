@@ -1,0 +1,2946 @@
+{
+  "base": "6bed48432cd60df335101f1e2cf9dc8d0e7bb0b6",
+  "rollout": "rollout-4661a220558140ac9b58f194ecb8f25b",
+  "source_sha256": {
+    "plan.json": "bffe4d19cc931d65c96d97c5e9713d93563355b42aea837204a9531af047d780",
+    "events.jsonl": "160c889e37b91531b3068ef5007f46a845016bebfabbfe2b84560cc6bbce2a4c"
+  },
+  "preparation_ms": 10.35192422568798,
+  "exact_full_action_matches": 4463,
+  "summary": {
+    "object_1": {
+      "before": {
+        "median_ms": 4.531096434220672,
+        "p95_ms": 4.84821938443929,
+        "max_ms": 4.911472089588642
+      },
+      "reuse_configuration": {
+        "median_ms": 4.257764434441924,
+        "p95_ms": 4.514536634087563,
+        "max_ms": 4.778713919222355
+      },
+      "prepare_geometry_and_reuse": {
+        "median_ms": 1.4522804412990808,
+        "p95_ms": 1.7018714919686317,
+        "max_ms": 1.7187241464853287
+      }
+    },
+    "object_2": {
+      "before": {
+        "median_ms": 24.38391698524356,
+        "p95_ms": 32.59132355451584,
+        "max_ms": 32.92909311130643
+      },
+      "reuse_configuration": {
+        "median_ms": 19.49743228033185,
+        "p95_ms": 25.077301543205976,
+        "max_ms": 27.30461722239852
+      },
+      "prepare_geometry_and_reuse": {
+        "median_ms": 15.62062418088317,
+        "p95_ms": 21.238093124702573,
+        "max_ms": 22.885364945977926
+      }
+    },
+    "world": {
+      "before": {
+        "median_ms": 0.857573002576828,
+        "p95_ms": 0.9148790501058102,
+        "max_ms": 0.92672323808074
+      },
+      "reuse_configuration": {
+        "median_ms": 0.6931261159479618,
+        "p95_ms": 0.7228677161037922,
+        "max_ms": 0.7263082079589367
+      },
+      "prepare_geometry_and_reuse": {
+        "median_ms": 0.6257598288357258,
+        "p95_ms": 0.6277737207710743,
+        "max_ms": 0.6280341185629368
+      }
+    }
+  },
+  "rows": [
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "before",
+      "ms": 0.92672323808074
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "reuse_configuration",
+      "ms": 0.7263082079589367
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 0.6280341185629368
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "reuse_configuration",
+      "ms": 0.7091057486832142
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 0.6250180304050446
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "before",
+      "ms": 0.857573002576828
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 0.6236261688172817
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "before",
+      "ms": 0.8493070490658283
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "reuse_configuration",
+      "ms": 0.6931261159479618
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "before",
+      "ms": 0.8378769271075726
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "reuse_configuration",
+      "ms": 0.6864131428301334
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 0.6257598288357258
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "reuse_configuration",
+      "ms": 0.6928448565304279
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 0.6267321296036243
+    },
+    {
+      "sequence": 525,
+      "reference": "world",
+      "variant": "before",
+      "ms": 0.8675022982060909
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.911472089588642
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.515992943197489
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7065596766769886
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.4898237101733685
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7034448683261871
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.8226057551801205
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6927747055888176
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.80993278324604
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.524408373981714
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.848213866353035
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.487829748541117
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.697103027254343
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.479625262320042
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7187241464853287
+    },
+    {
+      "sequence": 810,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.85636992380023
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.9051400274038315
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.50046407058835
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6914717853069305
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.487470258027315
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6819336451590061
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.843545146286488
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7177211120724678
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.81088412925601
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.483161959797144
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.8271953128278255
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.514459986239672
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6746008768677711
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.464086145162582
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6748211346566677
+    },
+    {
+      "sequence": 845,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.818818997591734
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.903837107121944
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.52401814982295
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7001992091536522
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.476227797567844
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6839290037751198
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.848324228078127
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6949181444942951
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.8227268271148205
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.536872263997793
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.8439460806548595
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.510452970862389
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7026429995894432
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.490284714847803
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.7018308863043785
+    },
+    {
+      "sequence": 882,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.8301201313734055
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.838867112994194
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.470286890864372
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.619718037545681
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.417569376528263
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6185659915208817
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.832134116441011
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6333437524735928
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.733117762953043
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.449809901416302
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.73317876458168
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.437536001205444
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6342047601938248
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.413300659507513
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.6179545782506466
+    },
+    {
+      "sequence": 929,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.723520949482918
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.745542071759701
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.394947085529566
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5872679650783539
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.3952069245278835
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5599369071424007
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.693074151873589
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5635532326996326
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.7038341872394085
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.489292856305838
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.683546721935272
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.386631306260824
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.574452966451645
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.415485076606274
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.565807033330202
+    },
+    {
+      "sequence": 963,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.710557404905558
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.7611817717552185
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.374088253825903
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5552081167697906
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.399545025080442
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5747039578855038
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.661284852772951
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5587443485856056
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.670602269470692
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.380519967526197
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.663919098675251
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.401498939841986
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5687528066337109
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.778713919222355
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5873168595135212
+    },
+    {
+      "sequence": 1003,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.671161994338036
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.721056204289198
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.351324867457151
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5465207397937775
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.294558893889189
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.520342193543911
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.600740969181061
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.540409866720438
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.577809013426304
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.316740203648806
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.5948210172355175
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.311659839004278
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.528667751699686
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.30696178227663
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5346091240644455
+    },
+    {
+      "sequence": 1037,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.600942134857178
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.697001073509455
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.374749027192593
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5565198846161366
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.352416843175888
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5454390086233616
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.625087138265371
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5563899651169777
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.632570780813694
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.36430936679244
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.672384820878506
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.356013610959053
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.54794380068779
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.364931024610996
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5656468458473682
+    },
+    {
+      "sequence": 1077,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.640745930373669
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.621730651706457
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.2844801209867
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5040007419884205
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.276564810425043
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4837337657809258
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.54573892056942
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.501868013292551
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.553953651338816
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.312042146921158
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.5719570480287075
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.322681110352278
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5091621316969395
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.310048185288906
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.495806034654379
+    },
+    {
+      "sequence": 1109,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.592566285282373
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.633503034710884
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.324255045503378
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5082699246704578
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.303866997361183
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5037208795547485
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.56194905564189
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.498752273619175
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.566858056932688
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.284149035811424
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.581786226481199
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.297874867916107
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.5071271918714046
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.283357877284288
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4982009306550026
+    },
+    {
+      "sequence": 1149,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.566967952996492
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.500925075262785
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.238964058458805
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4077415689826012
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.208777565509081
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4012102037668228
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.446082282811403
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3969619758427143
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.4217160902917385
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.195252899080515
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.448547028005123
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.214599262923002
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3990746811032295
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.218576941639185
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4129909686744213
+    },
+    {
+      "sequence": 1196,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.422408062964678
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.5164539478719234
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.218936897814274
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.420827116817236
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.2082383297383785
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4175302349030972
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.433248657733202
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4177300035953522
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.444228019565344
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.20204596593976
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.416968207806349
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.1939313523471355
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.4187023043632507
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.200873896479607
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3974020257592201
+    },
+    {
+      "sequence": 1228,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.419703036546707
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.359549842774868
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.0837847627699375
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3366993516683578
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.0638078935444355
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.286656130105257
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.26057493314147
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2920652516186237
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.24909358844161
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.06246492639184
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.247720818966627
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.142704885452986
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3215499930083752
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 4.0701599791646
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3112006708979607
+    },
+    {
+      "sequence": 1275,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 4.269462078809738
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.9941370487213135
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.784084226936102
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1958060786128044
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.7621031515300274
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1965269222855568
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.9189159870147705
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2165848165750504
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.8943402469158173
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.835671115666628
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.9504561573266983
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.7427078932523727
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2085000053048134
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.737587947398424
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.191257033497095
+    },
+    {
+      "sequence": 1315,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.886816091835499
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.815744072198868
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.639393951743841
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2239478528499603
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.6070127971470356
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2023779563605785
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.7374570965766907
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2090210802853107
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.7512527778744698
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.5895113833248615
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.763095010071993
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.586594946682453
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.211916096508503
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.5852231085300446
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.200204249471426
+    },
+    {
+      "sequence": 1347,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.742667380720377
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.6114216782152653
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3993450924754143
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2111952528357506
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.365141339600086
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.209271140396595
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.511694725602865
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.205533742904663
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.504972904920578
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3864318393170834
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.5327747464179993
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3777551725506783
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.202649436891079
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3508650958538055
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.198240090161562
+    },
+    {
+      "sequence": 1389,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.542462829500437
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.7337499670684338
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.4112082794308662
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3650422915816307
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3497330732643604
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3553136959671974
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.600801806896925
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.350685954093933
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.5780100151896477
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.3559747971594334
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.574281930923462
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.356805071234703
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3745198957622051
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 3.334584180265665
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.3514971360564232
+    },
+    {
+      "sequence": 1421,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.564293961971998
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.239837009459734
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.995150163769722
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2217042967677116
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.99999862909317
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2020273134112358
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.1497678719460964
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1998238041996956
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.1318562105298042
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.9829363338649273
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.155138809233904
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.9879258945584297
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2010852806270123
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.990841865539551
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2203110381960869
+    },
+    {
+      "sequence": 1463,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.142516128718853
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 3.0169705860316753
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.8153439052402973
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.202448271214962
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.7780341915786266
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1860481463372707
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.9245982877910137
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1903047561645508
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.9376819729804993
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.8034010902047157
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.9437639750540257
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.7770819142460823
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1966768652200699
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.7833939529955387
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.1963755823671818
+    },
+    {
+      "sequence": 1503,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.931671217083931
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.7834540233016014
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.584341913461685
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2186788953840733
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.5759758427739143
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.202498096972704
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.7353139594197273
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.2112539261579514
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.7130828239023685
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.6126038283109665
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.737217117100954
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.5684810243546963
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.203449908643961
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "reuse_configuration",
+      "ms": 2.5797532871365547
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 1.208137720823288
+    },
+    {
+      "sequence": 1542,
+      "reference": "object_1",
+      "variant": "before",
+      "ms": 2.734773326665163
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 31.85098711401224
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 25.054861791431904
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 21.202999632805586
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 24.960363749414682
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 21.294471342116594
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 32.92909311130643
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 22.885364945977926
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 32.88576193153858
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 27.30461722239852
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 32.92507538571954
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 25.202427059412003
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 21.213931031525135
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 25.129660964012146
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 21.316583268344402
+    },
+    {
+      "sequence": 1798,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 32.052733935415745
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 28.25550502166152
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.35248016566038
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.732571810483932
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.65674790740013
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.962321173399687
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 28.548231814056635
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 18.55925703421235
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 28.92382489517331
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 23.142195772379637
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.686572168022394
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 22.03589817509055
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.74854212999344
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.946721244603395
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.796070780605078
+    },
+    {
+      "sequence": 1836,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.174092829227448
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.462242171168327
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.6712960973382
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 18.912367057055235
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 22.035175934433937
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.67761865630746
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.652757707983255
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 18.645489122718573
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 28.573870193213224
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.55438670888543
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.002713177353144
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.61075221374631
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.690143082290888
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.661025937646627
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.791002057492733
+    },
+    {
+      "sequence": 1889,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.110284194350243
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 32.46513567864895
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 23.18671904504299
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 19.863867200911045
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 23.133740294724703
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 19.24735400825739
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 29.927289579063654
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 19.801178947091103
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 29.63182795792818
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 23.393074981868267
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 29.708301182836294
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 24.25700891762972
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 19.268624018877745
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 23.096479941159487
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 19.236624240875244
+    },
+    {
+      "sequence": 1933,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 29.6427090652287
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 26.852561626583338
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.254876628518105
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 18.059063237160444
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.16920566186309
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.796912230551243
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 26.63438394665718
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.181350849568844
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 26.65548399090767
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.55900513753295
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 26.83486044406891
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.717903204262257
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 17.461835872381926
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 21.137217059731483
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 18.42775195837021
+    },
+    {
+      "sequence": 1974,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 27.01376425102353
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 21.85170305892825
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 17.64193270355463
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 13.76908179372549
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 17.756957095116377
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 13.659266754984856
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 21.918016951531172
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 14.010583981871605
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 21.75436122342944
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 17.821738962084055
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 21.700399927794933
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 17.40512903779745
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 13.627407141029835
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 17.417622730135918
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 13.885219115763903
+    },
+    {
+      "sequence": 2017,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 22.2050528973341
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 24.47503712028265
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 19.353712908923626
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 15.627867076545954
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 19.53921001404524
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 15.65083023160696
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 24.38391698524356
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 15.473909210413694
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 24.13672488182783
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 19.280134700238705
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 24.29183479398489
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 19.49743228033185
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 15.457397792488337
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 19.511578138917685
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 15.62062418088317
+    },
+    {
+      "sequence": 2065,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 24.49811017140746
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.00131395086646
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.349938068538904
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.383851990103722
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.221606940031052
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.385506018996239
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.634046893566847
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.308611836284399
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.737090285867453
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.346550848335028
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.743651919066906
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.468238852918148
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.48114399984479
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.227147843688726
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.27178268507123
+    },
+    {
+      "sequence": 2110,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.744403962045908
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.421329256147146
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.512672252953053
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.766328010708094
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.537737868726254
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.659938376396894
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.97520525380969
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.619824450463057
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.08480003476143
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.639099292457104
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.162405282258987
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.53669711574912
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.61615690216422
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.445456374436617
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.628160253167152
+    },
+    {
+      "sequence": 2147,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 18.9632517285645
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.386183004826307
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.499798115342855
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.55529310926795
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.49286488443613
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.560492683202028
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.042461179196835
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.628169100731611
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.032583106309175
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.71545097976923
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.053611904382706
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.386465936899185
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.83265121653676
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.430948697030544
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.55936112627387
+    },
+    {
+      "sequence": 2202,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.033865071833134
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.705479964613914
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.834092628210783
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.986137833446264
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.834382735192776
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 12.054205872118473
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.43443389609456
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.832361109554768
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.443480297923088
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.927757602185011
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.412183202803135
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.923199243843555
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.86590502038598
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "reuse_configuration",
+      "ms": 15.678041148930788
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "prepare_geometry_and_reuse",
+      "ms": 11.868348345160484
+    },
+    {
+      "sequence": 2250,
+      "reference": "object_2",
+      "variant": "before",
+      "ms": 19.43805068731308
+    }
+  ],
+  "limits": "Offline fresh six-command jobs; no hardware, SAM or end-to-end FPS measurement."
+}

@@ -167,10 +167,9 @@ class PinkKinematics:
             n_iters_used = it + 1
             if float(np.linalg.norm(v)) * self.dt < self.converge_threshold:
                 break
-            config.integrate_inplace(v, self.dt)
-            # integrate may overshoot URDF limits by float error; next solve_ik
-            # would raise NotWithinConfigurationLimits. Re-clamp by rebuilding.
-            config = pink.Configuration(self.robot.model, self.robot.data, self._clamp_q(config.q))
+            # Clamp before updating FK. Rebuilding Configuration here would
+            # copy Pinocchio data and repeat the same kinematics computation.
+            config.update(self._clamp_q(config.integrate(v, self.dt)))
         self.last_n_iters = n_iters_used
 
         result_deg = seed_deg.copy()

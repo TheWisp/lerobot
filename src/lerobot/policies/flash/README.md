@@ -36,9 +36,22 @@ keyframe range, the tool poses are taken relative to the range's object, placed
 at that object's live pose, and converted to joint actions through the robot's
 `CartesianModel`. `ActionQueue` and `MotorLoop` send them at 30 Hz; when the
 object's pose changes, a new plan replaces only the commands not yet sent.
+Demo editor **Settings → Execution → Action queue size** sets the maximum
+number of queued commands (`queue_actions` in the saved editor settings).
+It defaults to six commands (200 ms), with a minimum of two. The planning thread
+fills it when half or fewer remain, continuing the same IK sequence and approach move.
+The remaining trajectory is solved as needed. If planning falls behind, the motor
+loop keeps reading state and leaves the last commanded goal in place; it resumes
+the sequence without skipping demo or gripper commands when the next chunk arrives.
+Fixed demo geometry is validated once before execution. Replanning transforms
+only the needed targets using the new object pose. Pink reuses its configuration
+within each IK solve, with one kinematics update per correction; its task weights,
+joint limits, convergence threshold and iteration budget are unchanged.
 
 Known limits:
 
+- IK for later commands runs when the queue needs them. A later solver error
+  fails the run after earlier commands may already have executed.
 - `CartesianModel.inverse` can return an approximate, joint-clipped solution
   without checking that the tool reaches the requested pose.
 - A new plan starts where the arm should be for the object's new pose, not where

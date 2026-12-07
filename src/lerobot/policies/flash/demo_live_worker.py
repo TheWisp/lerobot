@@ -7,6 +7,7 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from itertools import chain, islice
 from pathlib import Path
 from threading import Event, Lock, Thread
 
@@ -16,9 +17,9 @@ from lerobot.gui.flash_live_scene import object_evidence
 
 from .appearance import Sam3MaskSource
 from .demo_document import atomic_json
-from .demo_execution import POSE_AVAILABLE, DemoRunTracker, load_reference, plan_demo_range
+from .demo_execution import POSE_AVAILABLE, DemoRunTracker, PreparedDemoPlan, load_reference, plan_demo_range
 from .demo_rest import move_to_rest_position
-from .execution import ActionQueue, MotorLoop, TimedAction
+from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
 from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
@@ -29,22 +30,41 @@ from .rollout_recording import RecordedRobot, RunJournal, finish_run
 class ExecutionLoop:
     """One worker owns the initial rest move and subsequent MotorLoop dispatch.
 
-    A changed object target rebuilds and replaces the unissued queue. Motor
-    dispatch never waits for IK, camera processing, or a new target.
+    A changed object target replaces the unissued queue. Refills advance the
+    same lazy plan. Motor dispatch never waits for IK or camera processing.
     """
 
-    def __init__(self, plan, robot, directory, stop, *, simulate, rest_position=None, journal=None):
+    def __init__(
+        self,
+        plan,
+        robot,
+        directory,
+        stop,
+        *,
+        simulate,
+        rest_position=None,
+        journal=None,
+        queue_actions=DEFAULT_QUEUE_ACTIONS,
+    ):
+        # Six commands cover 200 ms at 30 Hz; start a refill with half left.
+        if not isinstance(queue_actions, int) or queue_actions < 2:
+            raise ValueError("The action queue must hold at least two commands")
+        self.queue_actions = queue_actions
         self.robot, self.directory, self.stop_event = robot, directory, stop
         self.journal = journal
         self.simulate = simulate
         self.rest_position = dict(rest_position or {})
         self.model = robot.cartesian_model()
+        # FK and IK mutate Pinocchio data. Status must not touch the planner's
+        # model while a continuation is being solved in the other thread.
+        self._status_model = robot.cartesian_model()
         if (
             robot.geometry.to_dict() != plan["robot_geometry"]
             or self.model.description() != plan["robot_cartesian"]
         ):
             raise ValueError("Robot geometry or joint units changed since preparation")
-        self.plan = plan
+        self._planning_plan = PreparedDemoPlan(plan)
+        self.plan = self._planning_plan.data
         self.state = dict(plan["keyframes"][0]["state"])
         self.observations = {}
         self.lock = Lock()
@@ -58,6 +78,8 @@ class ExecutionLoop:
         self._planned = None
         self._range_start_index = None
         self._future = None
+        self._future_append = False
+        self._entry_remaining = 0
         self._planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-editor-ik")
         self._queue = ActionQueue()
         self._revision = 0
@@ -118,12 +140,26 @@ class ExecutionLoop:
         self._motor = MotorLoop(
             io,
             self._queue,
-            lambda receipt: None,
+            self._record_receipt,
             on_tick=self._record_motor_tick,
             clock=time.perf_counter,
         )
         self.thread = Thread(target=self._run, name="flash-editor-motors", daemon=True)
         self.thread.start()
+
+    def _record_receipt(self, receipt):
+        self.commands_sent += 1
+        self._range_first_command_s = self._range_first_command_s or receipt.dispatched_s
+        interval = receipt.requested.interval
+        if interval.startswith("entry:"):
+            self._entry_remaining -= 1
+        elif interval.startswith("demo:"):
+            self._demo_first_command_s = self._demo_first_command_s or receipt.dispatched_s
+            self._demo_last_command_s = receipt.dispatched_s
+            self.index = self._frame_to_index[int(interval.removeprefix("demo:"))] + 1
+            if receipt.requested.interval_complete:
+                self._awaiting_final_read = True
+                self.status = "reading final state"
 
     def _record_motor_tick(self, tick):
         if self.journal:
@@ -144,20 +180,24 @@ class ExecutionLoop:
         with self.lock:
             return dict(self.observations)
 
-    def _target_changed(self, observations):
-        if self._planned is None or self._future is not None or self.index >= self._planned.next_index:
-            return False
+    def _reference_locked(self):
         first = self.plan["keyframes"][self.index]
         if first["reference"] == "world":
-            return False
+            return True
         # Once a demo changes its gripper command, the range may carry a
         # grasped object. Keep the range-entry object frame through that motion.
         range_first = self.plan["keyframes"][self._range_start_index]
-        if any(
+        return any(
             key["gripper"] != range_first["gripper"]
             for key in self.plan["keyframes"][self._range_start_index : self.index]
-        ):
+        )
+
+    def _target_changed(self, observations):
+        if self._planned is None or self._future is not None or self.index >= self._planned.next_index:
             return False
+        if self._reference_locked():
+            return False
+        first = self.plan["keyframes"][self.index]
         observed = observations.get(first["reference"])
         if not observed or observed.get("pose") is None or observed["status"] not in POSE_AVAILABLE:
             return False
@@ -178,14 +218,19 @@ class ExecutionLoop:
                 if self._planned is None:
                     self.status = f"waiting: {first['reference']} needs a pose"
                 return
+        self._future_append = False
         self._future = self._planner.submit(
             plan_demo_range,
-            self.plan,
+            self._planning_plan,
             self.model,
             self.index,
             dict(self.state),
             observations,
             time.perf_counter(),
+            # During a long approach only its new endpoint is needed. The
+            # first demo solution also seeds the rest of this new plan.
+            max_actions=1 if self._entry_remaining >= self.queue_actions else self.queue_actions,
+            include_entry=self._planned is None,
         )
         if self.journal:
             self.journal.emit(
@@ -194,15 +239,46 @@ class ExecutionLoop:
         if self._planned is None:
             self.status = "planning"
 
+    def _plan_next(self):
+        if self.stop_event.is_set():
+            return
+        if self._future is not None:
+            self._publish_ready()
+        if self._future is not None or self.status == "complete" or self._awaiting_final_read:
+            return
+        if self._planned is None or self._target_changed(self._current_observations()):
+            self._submit()
+        elif not self._planned.actions[-1].interval_complete:
+            pending = self._queue.snapshot().pending
+            if len(pending) <= self.queue_actions // 2:
+                count = self.queue_actions - len(pending)
+                self._future_append = True
+                self._future = self._planner.submit(self._planned.take, count)
+                if self.journal:
+                    self.journal.emit("plan.refill_requested", keyframe=self.index, actions=count)
+
     def _publish_ready(self):
         if self._future is None or not self._future.done():
             return
         future, self._future = self._future, None
         planned = future.result()
+        if self.stop_event.is_set():
+            return
         if self.index >= planned.next_index:
             return  # The motor finished this range during planning.
+        append = self._future_append
+        if (
+            not append
+            and self._planned is not None
+            and self._reference_locked()
+            and not np.array_equal(planned.reference_pose, self._planned.reference_pose)
+        ):
+            return  # A gripper change committed the old reference while IK ran.
         actions = planned.actions
-        if self._planned is not None:
+        pending = self._queue.snapshot().pending
+        if self._planned is None:
+            self._entry_remaining = planned.entry_ticks
+        elif not append:
             # The old queue kept moving while IK ran. Drop every keyframe it
             # already sent. Preserve its remaining entry time; otherwise a
             # new camera result on every frame would restart the approach.
@@ -215,13 +291,12 @@ class ExecutionLoop:
             ]
             if not remaining:
                 return
-            pending = self._queue.snapshot().pending
-            entry_ticks = sum(action.interval.startswith("entry:") for action in pending)
-            bridge = []
+            entry_ticks = self._entry_remaining
+            bridge = iter(())
             if entry_ticks:
                 start = {name: float(self.state[name]) for name in remaining[0].action}
                 goal = remaining[0].action
-                bridge = [
+                bridge = (
                     TimedAction(
                         tick=0,
                         action={
@@ -231,9 +306,13 @@ class ExecutionLoop:
                         interval=f"entry:{next_frame}",
                     )
                     for step in range(1, entry_ticks + 1)
-                ]
-            actions = (*bridge, *remaining)
-        first_tick = self._motor.metrics.ticks
+                )
+            continuation = chain(bridge, remaining, planned.remaining_actions)
+            # Only interpolation and already solved actions run here. The next
+            # IK remains in the planning thread, even if the old queue drained.
+            actions = tuple(islice(continuation, min(self.queue_actions, entry_ticks + len(remaining))))
+            planned = replace(planned, actions=actions, remaining_actions=continuation)
+        first_tick = pending[-1].tick + 1 if append and pending else self._motor.metrics.ticks
         published = [replace(action, tick=first_tick + offset) for offset, action in enumerate(actions)]
         self._queue.publish(self._revision, published)
         if self.journal:
@@ -245,7 +324,8 @@ class ExecutionLoop:
                 evidence=planned.evidence,
                 target=planned.target,
                 actions=published,
-                replaces_revision=self._revision - 1,
+                replaces_revision=None if append else self._revision - 1,
+                append=append,
             )
         self._revision += 1
         if self._range_start_index is None:
@@ -266,7 +346,7 @@ class ExecutionLoop:
             )
 
     def _record_status(self, now):
-        tool = self.model.forward(self.state)
+        tool = self._status_model.forward(self.state)
         self._measurements.append((now, tool[:3, 3].copy()))
         speed = None
         if len(self._measurements) > 1:
@@ -317,6 +397,7 @@ class ExecutionLoop:
             self.journal.emit("execution.range_finished", **self._completed_ranges[-1], observed=self.state)
         self._planned = None
         self._range_start_index = None
+        self._entry_remaining = 0
         self._awaiting_final_read = False
         self._range_first_command_s = None
         self._demo_first_command_s = None
@@ -348,28 +429,12 @@ class ExecutionLoop:
             self._motor.start()
             last_status_write = 0.0
             while not self.stop_event.is_set():
-                if self._future is not None:
-                    self._publish_ready()
-                elif (
-                    self.status != "complete"
-                    and not self._awaiting_final_read
-                    and (self._planned is None or self._target_changed(self._current_observations()))
-                ):
-                    self._submit()
+                self._plan_next()
+                if self.stop_event.is_set():
+                    break
                 receipt = self._motor.tick()
                 if self._motor.last_observed is not None:
                     self.state = self._motor.last_observed
-                if receipt is not None:
-                    self.commands_sent += 1
-                    self._range_first_command_s = self._range_first_command_s or receipt.dispatched_s
-                    interval = receipt.requested.interval
-                    if interval.startswith("demo:"):
-                        self._demo_first_command_s = self._demo_first_command_s or receipt.dispatched_s
-                        self._demo_last_command_s = receipt.dispatched_s
-                        self.index = self._frame_to_index[int(interval.removeprefix("demo:"))] + 1
-                        if receipt.requested.interval_complete:
-                            self._awaiting_final_read = True
-                            self.status = "reading final state"
                 if self._awaiting_final_read and receipt is None:
                     self._finish_range()
                 if time.perf_counter() - last_status_write >= 0.2:
@@ -470,6 +535,7 @@ def main():
             simulate=setup["simulate"],
             rest_position=setup["robot"].get("rest_position"),
             journal=journal,
+            queue_actions=setup.get("queue_actions", DEFAULT_QUEUE_ACTIONS),
         )
         run(
             directory,

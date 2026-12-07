@@ -9,7 +9,10 @@ matcher, confidence estimator, attachment inference or recovery search here.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from collections.abc import Iterator
+from copy import deepcopy
+from dataclasses import dataclass, replace
+from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -260,7 +263,11 @@ class DemoRunTracker:
 
 @dataclass(frozen=True)
 class PlannedDemoRange:
-    """A demonstrated range expressed as robot API actions at 30 Hz."""
+    """A chunk of a range and its single-consumer continuation.
+
+    Only the planning thread advances ``remaining_actions``. Keeping the same
+    iterator across refills preserves the IK seed and the approach progress.
+    """
 
     actions: tuple[TimedAction, ...]
     next_index: int
@@ -272,6 +279,12 @@ class PlannedDemoRange:
     demo_duration_s: float
     reference_pose: np.ndarray
     start_index: int
+    entry_ticks: int
+    remaining_actions: Iterator[TimedAction]
+
+    def take(self, count):
+        """Compute the next chunk, without restarting IK or the entry move."""
+        return replace(self, actions=tuple(islice(self.remaining_actions, count)))
 
 
 def _robot_action(model, joints_deg, gripper):
@@ -312,68 +325,110 @@ def _reference_for_range(plan, first, observations):
     return reference, evidence
 
 
-def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FPS):
-    """Convert a demo range to a queue; new targets rebuild the unissued suffix.
+class PreparedDemoPlan:
+    """Own a fixed demo's validated geometry for repeated live planning.
+
+    Object observations remain live inputs. Stored tool poses and path lengths
+    do not change during a run, so validate and convert them only at preparation.
+    A private copy keeps later edits to the input document out of queued work.
+    """
+
+    def __init__(self, plan):
+        self.data = deepcopy(plan)
+        keys = self.data["keyframes"]
+        self.reference_tools = tuple(transform(key["reference_from_tool"]) for key in keys)
+        self.demo_positions = np.asarray(
+            [transform(key["demo_tool"])[:3, 3] if "demo_tool" in key else [np.nan] * 3 for key in keys]
+        )
+        self.path_steps = np.linalg.norm(np.diff(self.demo_positions, axis=0), axis=1)
+        self.range_ends = [len(keys)] * len(keys)
+        for i in range(len(keys) - 2, -1, -1):
+            self.range_ends[i] = (
+                self.range_ends[i + 1]
+                if keys[i]["reference_frame"] == keys[i + 1]["reference_frame"]
+                else i + 1
+            )
+
+    def path_length(self, start, end, reference):
+        length = float(self.path_steps[start : end - 1].sum())
+        if np.isnan(length) or np.isnan(self.demo_positions[start]).any():
+            # Older/minimal plans omit demo_tool: preserve their path measured
+            # from the current reference, including plans with mixed entries.
+            positions = np.asarray(
+                [
+                    transform(reference @ self.reference_tools[i])[:3, 3]
+                    if np.isnan(self.demo_positions[i]).any()
+                    else self.demo_positions[i]
+                    for i in range(start, end)
+                ]
+            )
+            length = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
+        return length
+
+
+def plan_demo_range(
+    plan, model, index, state, observations, now, *, fps=DEMO_FPS, max_actions=None, include_entry=True
+):
+    """Solve only the requested prefix; keep the rest as a lazy continuation.
 
     The robot owns IK and joint units. The editor supplies only the recorded
     tool path, the latest reference pose, and the recorded gripper actions.
-    No separate Cartesian gate, search, or per-tick IK sits in this path.
+    Omitting ``max_actions`` materializes the complete range for offline callers.
+    Live execution prepares a PreparedDemoPlan once and advances the continuation
+    in its planning thread. Plain dictionaries remain supported for offline use.
     """
+    prepared = plan if isinstance(plan, PreparedDemoPlan) else PreparedDemoPlan(plan)
+    plan = prepared.data
     keys = plan["keyframes"]
     first = keys[index]
-    end = index + 1
-    while end < len(keys) and keys[end]["reference_frame"] == first["reference_frame"]:
-        end += 1
+    end = prepared.range_ends[index]
     range_keys = keys[index:end]
     reference, evidence = _reference_for_range(plan, first, observations)
     if evidence is not None:
         evidence["planned_at_s"] = now
-    targets = [reference @ transform(key["reference_from_tool"]) for key in range_keys]
+    first_target = reference @ prepared.reference_tools[index]
     seed = model.degrees(state)
-    joints = seed.copy()
     period = 1.0 / fps
-    demo_positions = np.asarray(
-        [
-            transform(key.get("demo_tool", target))[:3, 3]
-            for key, target in zip(range_keys, targets, strict=True)
-        ]
-    )
-    path_m = float(np.linalg.norm(np.diff(demo_positions, axis=0), axis=1).sum())
+    path_m = prepared.path_length(index, end, reference)
     duration_s = (range_keys[-1]["frame"] - first["frame"]) * period
     speed = first.get("entry_demo_speed_m_s") or (path_m / duration_s if duration_s and path_m else 0.04)
-    actions = []
     # Join a newly acquired range at the demo's measured approach speed.
     start_tool = model.forward(state)
-    entry_distance = float(np.linalg.norm(targets[0][:3, 3] - start_tool[:3, 3]))
+    entry_distance = float(np.linalg.norm(first_target[:3, 3] - start_tool[:3, 3]))
     entry_ticks = max(1, int(np.ceil(entry_distance / speed * fps)))
-    first_joints = _solve_robot_ik(model, joints, targets[0], float(first["gripper"]))
-    first_gripper = float(state[model.gripper])
-    actions.append(TimedAction(0, _robot_action(model, seed, first_gripper), f"entry:{first['frame']}"))
-    for step in range(1, entry_ticks + 1):
-        ratio = step / entry_ticks
-        action = _robot_action(
-            model,
-            seed + ratio * (first_joints - seed),
-            first_gripper + ratio * (float(first["gripper"]) - first_gripper),
-        )
-        actions.append(TimedAction(len(actions), action, f"entry:{first['frame']}"))
-    joints = first_joints
-    for key, target in zip(range_keys, targets, strict=True):
-        joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
-        action = _robot_action(model, joints, float(key["gripper"]))
-        actions.append(
-            TimedAction(
-                len(actions),
-                action,
+
+    def actions():
+        joints = _solve_robot_ik(model, seed.copy(), first_target, float(first["gripper"]))
+        tick = 0
+        if include_entry:
+            first_gripper = float(state[model.gripper])
+            yield TimedAction(tick, _robot_action(model, seed, first_gripper), f"entry:{first['frame']}")
+            tick += 1
+            for step in range(1, entry_ticks + 1):
+                ratio = step / entry_ticks
+                action = _robot_action(
+                    model,
+                    seed + ratio * (joints - seed),
+                    first_gripper + ratio * (float(first["gripper"]) - first_gripper),
+                )
+                yield TimedAction(tick, action, f"entry:{first['frame']}")
+                tick += 1
+        for i, key in enumerate(range_keys, start=index):
+            target = reference @ prepared.reference_tools[i]
+            joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
+            yield TimedAction(
+                tick,
+                _robot_action(model, joints, float(key["gripper"])),
                 f"demo:{key['frame']}",
                 interval_complete=key is range_keys[-1],
                 tool_target=tuple(tuple(float(value) for value in row) for row in target),
             )
-        )
+            tick += 1
+
     return PlannedDemoRange(
-        tuple(actions),
+        (),
         end,
-        targets[-1],
+        reference @ prepared.reference_tools[end - 1],
         evidence,
         speed,
         seed,
@@ -381,4 +436,6 @@ def plan_demo_range(plan, model, index, state, observations, now, *, fps=DEMO_FP
         duration_s,
         reference,
         index,
-    )
+        entry_ticks + 1 if include_entry else 0,
+        actions(),
+    ).take(max_actions)

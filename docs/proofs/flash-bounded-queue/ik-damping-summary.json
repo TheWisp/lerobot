@@ -1,0 +1,1586 @@
+{
+  "base": "6bed48432cd60df335101f1e2cf9dc8d0e7bb0b6",
+  "rollout": "rollout-4661a220558140ac9b58f194ecb8f25b",
+  "source_sha256": {
+    "plan.json": "bffe4d19cc931d65c96d97c5e9713d93563355b42aea837204a9531af047d780",
+    "events.jsonl": "160c889e37b91531b3068ef5007f46a845016bebfabbfe2b84560cc6bbce2a4c"
+  },
+  "summary": {
+    "current": {
+      "object_1": {
+        "ms": 4.5910971239209175,
+        "mm_median": 0.4763635346195697,
+        "mm_max": 11.89222699064424,
+        "deg_max": 0.04481416568443322,
+        "joint_step_max_deg": 5.070620406608782
+      },
+      "object_2": {
+        "ms": 23.971188813447952,
+        "mm_median": 136.42447437766356,
+        "mm_max": 174.44953341673678,
+        "deg_max": 3.926791160433115,
+        "joint_step_max_deg": 49.911073114552174
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26360081841892,
+        "mm_max": 16.856240704923522,
+        "deg_max": 0.11396775153072568,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.380863107881377,
+        "mm_max": 2.515218278646058,
+        "deg_max": 0.01961144368341736,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.95406095921751,
+        "mm_max": 258.36866438487596,
+        "deg_max": 1.5995057109669297,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.01396765407407583,
+        "mm_max": 0.661084643780247,
+        "deg_max": 0.0017095819279999136,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      }
+    },
+    "reuse_only": {
+      "object_1": {
+        "ms": 4.283596063032746,
+        "mm_median": 0.4763635346195697,
+        "mm_max": 11.89222699064424,
+        "deg_max": 0.04481416568443322,
+        "joint_step_max_deg": 5.070620406608782
+      },
+      "object_2": {
+        "ms": 19.177948124706745,
+        "mm_median": 136.42447437766356,
+        "mm_max": 174.44953341673678,
+        "deg_max": 3.926791160433115,
+        "joint_step_max_deg": 49.911073114552174
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26360081841892,
+        "mm_max": 16.856240704923522,
+        "deg_max": 0.11396775153072568,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.380863107881377,
+        "mm_max": 2.515218278646058,
+        "deg_max": 0.01961144368341736,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.95406095921751,
+        "mm_max": 258.36866438487596,
+        "deg_max": 1.5995057109669297,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.01396765407407583,
+        "mm_max": 0.661084643780247,
+        "deg_max": 0.0017095819279999136,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      }
+    },
+    "lm0_n5": {
+      "object_1": {
+        "ms": 4.2484954465180635,
+        "mm_median": 0.4764473973049872,
+        "mm_max": 11.89760660921315,
+        "deg_max": 0.04487194389667041,
+        "joint_step_max_deg": 5.073600228386994
+      },
+      "object_2": {
+        "ms": 6.585804279893637,
+        "mm_median": 137.17007563613248,
+        "mm_max": 180.49398846729838,
+        "deg_max": 3.421594694006331,
+        "joint_step_max_deg": 49.41699308931025
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26360081841892,
+        "mm_max": 16.856240704923522,
+        "deg_max": 0.11396775153072568,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.380863107881377,
+        "mm_max": 2.515218278646058,
+        "deg_max": 0.01961144368341736,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.912148573823863,
+        "mm_max": 277.46075765956226,
+        "deg_max": 10.0003562572278,
+        "worse_by_1mm": 3,
+        "worse_by_1deg": 2,
+        "max_extra_mm": 19.27723226162658
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.01396765407407583,
+        "mm_max": 0.661084643780247,
+        "deg_max": 0.0017095819279999136,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      }
+    },
+    "lm0_n10": {
+      "object_1": {
+        "ms": 4.283956717699766,
+        "mm_median": 0.4763635346195697,
+        "mm_max": 11.89222699064424,
+        "deg_max": 0.04481416568443322,
+        "joint_step_max_deg": 5.070620406608782
+      },
+      "object_2": {
+        "ms": 8.63321591168642,
+        "mm_median": 137.6775707290968,
+        "mm_max": 174.1410636071514,
+        "deg_max": 3.571571570227823,
+        "joint_step_max_deg": 63.51319274580162
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26360081841892,
+        "mm_max": 16.856240704923522,
+        "deg_max": 0.11396775153072568,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.380863107881377,
+        "mm_max": 2.515218278646058,
+        "deg_max": 0.01961144368341736,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.95406095921751,
+        "mm_max": 258.67103447880544,
+        "deg_max": 1.5998420116057837,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.4875090808697564
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.01396765407407583,
+        "mm_max": 0.661084643780247,
+        "deg_max": 0.0017095819279999136,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0
+      }
+    },
+    "lm0.001_n5": {
+      "object_1": {
+        "ms": 4.240034380927682,
+        "mm_median": 0.4764930693207546,
+        "mm_max": 11.900787485063125,
+        "deg_max": 0.04490631496547514,
+        "joint_step_max_deg": 5.0753661566470925
+      },
+      "object_2": {
+        "ms": 6.580424960702658,
+        "mm_median": 136.89579747854754,
+        "mm_max": 179.83090901524872,
+        "deg_max": 3.6063669104548137,
+        "joint_step_max_deg": 49.424845506766246
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.263451043425652,
+        "mm_max": 16.856216668345322,
+        "deg_max": 0.11396879553809354,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.001289507330941575
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3808603028774509,
+        "mm_max": 2.5152183018909815,
+        "deg_max": 0.019606195240501625,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 7.828368023110599e-05
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.93010559304644,
+        "mm_max": 278.9430650161333,
+        "deg_max": 23.588292790528197,
+        "worse_by_1mm": 3,
+        "worse_by_1deg": 3,
+        "max_extra_mm": 20.759539618197607
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013967667046389414,
+        "mm_max": 0.6610865718430883,
+        "deg_max": 0.001709584368974063,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.00010097976734374514
+      }
+    },
+    "lm0.001_n10": {
+      "object_1": {
+        "ms": 4.277304280549288,
+        "mm_median": 0.4763944380454461,
+        "mm_max": 11.892395832605105,
+        "deg_max": 0.04481595320368428,
+        "joint_step_max_deg": 5.070716528258828
+      },
+      "object_2": {
+        "ms": 8.64615011960268,
+        "mm_median": 137.39566525193965,
+        "mm_max": 174.39050709354834,
+        "deg_max": 3.5927734424869087,
+        "joint_step_max_deg": 63.49344201369688
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.263451043425652,
+        "mm_max": 16.856216668345322,
+        "deg_max": 0.11396879553809354,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.001289507330941575
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3808603028774509,
+        "mm_max": 2.5152183018909815,
+        "deg_max": 0.019606195240501625,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 7.828368023110599e-05
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.95365992049457,
+        "mm_max": 258.6941973839243,
+        "deg_max": 1.5998248787609397,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.5106719859886084
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013967667046389414,
+        "mm_max": 0.6610865718430883,
+        "deg_max": 0.001709584368974063,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.00010097976734374514
+      }
+    },
+    "lm0.01_n5": {
+      "object_1": {
+        "ms": 4.253595136106014,
+        "mm_median": 0.47668429752420427,
+        "mm_max": 11.892469409199169,
+        "deg_max": 0.04481614620978587,
+        "joint_step_max_deg": 5.070775226026214
+      },
+      "object_2": {
+        "ms": 6.552372127771378,
+        "mm_median": 135.46412520433609,
+        "mm_max": 180.66541169298455,
+        "deg_max": 3.5089901548885982,
+        "joint_step_max_deg": 49.67384648259206
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26319396086784,
+        "mm_max": 16.85579804330707,
+        "deg_max": 0.1139612372487801,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.004016654879664294
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.38083528321975,
+        "mm_max": 2.515218584759102,
+        "deg_max": 0.0195591509707685,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0007584122785262437
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.908261715825056,
+        "mm_max": 266.49763047696143,
+        "deg_max": 47.86919283897809,
+        "worse_by_1mm": 2,
+        "worse_by_1deg": 1,
+        "max_extra_mm": 8.128966092085477
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013967783797165744,
+        "mm_max": 0.6611039239899744,
+        "deg_max": 0.0017096063359887618,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0010091440570548782
+      }
+    },
+    "lm0.01_n10": {
+      "object_1": {
+        "ms": 4.278436070308089,
+        "mm_median": 0.47665747251772334,
+        "mm_max": 11.892469409199169,
+        "deg_max": 0.04481614620978587,
+        "joint_step_max_deg": 5.070775226026214
+      },
+      "object_2": {
+        "ms": 8.632364682853222,
+        "mm_median": 135.38323862399403,
+        "mm_max": 177.75541542378744,
+        "deg_max": 3.2894634454537592,
+        "joint_step_max_deg": 63.68999847990565
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.26319396086784,
+        "mm_max": 16.85579804330707,
+        "deg_max": 0.1139612372487801,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.004016654879664294
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.38083528321975,
+        "mm_max": 2.515218584759102,
+        "deg_max": 0.0195591509707685,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0007584122785262437
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.955065603756623,
+        "mm_max": 259.8159414757599,
+        "deg_max": 1.6004452064367103,
+        "worse_by_1mm": 1,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 1.6324160778242458
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013967783797165744,
+        "mm_max": 0.6611039239899744,
+        "deg_max": 0.0017096063359887618,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0010091440570548782
+      }
+    },
+    "lm0.1_n5": {
+      "object_1": {
+        "ms": 4.245450021699071,
+        "mm_median": 0.47915789371299,
+        "mm_max": 11.866082776336327,
+        "deg_max": 0.044506298084111086,
+        "joint_step_max_deg": 5.0559281098294235
+      },
+      "object_2": {
+        "ms": 6.4651393331587315,
+        "mm_median": 127.63878424330701,
+        "mm_max": 143.67761467027952,
+        "deg_max": 2.654846944843353,
+        "joint_step_max_deg": 5.288972666850839
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.263837339521297,
+        "mm_max": 16.855419635615135,
+        "deg_max": 0.11398518064758295,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.01480755664816158
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3806062073936372,
+        "mm_max": 2.515227045444526,
+        "deg_max": 0.019314542078663798,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.002521270568276668
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 22.719979101088423,
+        "mm_max": 273.403119471179,
+        "deg_max": 90.3760836835357,
+        "worse_by_1mm": 8,
+        "worse_by_1deg": 2,
+        "max_extra_mm": 153.04401751446042
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013968951296431704,
+        "mm_max": 0.6612774039979522,
+        "deg_max": 0.0017098258393536893,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0099148581429791
+      }
+    },
+    "lm0.1_n10": {
+      "object_1": {
+        "ms": 4.301214823499322,
+        "mm_median": 0.4793518380841105,
+        "mm_max": 11.892719430046402,
+        "deg_max": 0.044814180782315846,
+        "joint_step_max_deg": 5.071103753652054
+      },
+      "object_2": {
+        "ms": 7.775762118399143,
+        "mm_median": 127.73520854493736,
+        "mm_max": 143.67426373316016,
+        "deg_max": 2.6544824163293583,
+        "joint_step_max_deg": 4.848037445825
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.263837339521297,
+        "mm_max": 16.855419635615135,
+        "deg_max": 0.11398518064758295,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.01480755664816158
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3806062073936372,
+        "mm_max": 2.515227045444526,
+        "deg_max": 0.019314542078663798,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.002521270568276668
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 21.95362484351306,
+        "mm_max": 258.7313972942133,
+        "deg_max": 85.50910404626453,
+        "worse_by_1mm": 1,
+        "worse_by_1deg": 2,
+        "max_extra_mm": 143.79369617909182
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013968951296431704,
+        "mm_max": 0.6612774039979522,
+        "deg_max": 0.0017098258393536893,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.0099148581429791
+      }
+    },
+    "lm1_n5": {
+      "object_1": {
+        "ms": 4.4586737640202045,
+        "mm_median": 0.48972417930970613,
+        "mm_max": 14.400394936336815,
+        "deg_max": 0.054654897238085545,
+        "joint_step_max_deg": 6.14043513248302
+      },
+      "object_2": {
+        "ms": 6.542634218931198,
+        "mm_median": 120.1911200966136,
+        "mm_max": 135.63368502055204,
+        "deg_max": 2.428961034799239,
+        "joint_step_max_deg": 5.5902660330518685
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.262510273342174,
+        "mm_max": 16.854042239388058,
+        "deg_max": 0.11415045571785253,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.06689420461980866
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3793810204014534,
+        "mm_max": 2.5154329154420956,
+        "deg_max": 0.019902993401843188,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.007413305674915716
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 79.7941082832726,
+        "mm_max": 382.8573461439514,
+        "deg_max": 94.29150872626718,
+        "worse_by_1mm": 37,
+        "worse_by_1deg": 18,
+        "max_extra_mm": 366.95716920329227
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013980625454840622,
+        "mm_max": 0.6630080694970288,
+        "deg_max": 0.0017120042450943743,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.00553289091372465
+      }
+    },
+    "lm1_n10": {
+      "object_1": {
+        "ms": 4.500366514548659,
+        "mm_median": 0.4775815474123837,
+        "mm_max": 11.891843814719484,
+        "deg_max": 0.04479076034987448,
+        "joint_step_max_deg": 5.072256531773249
+      },
+      "object_2": {
+        "ms": 8.635760750621557,
+        "mm_median": 120.19036812164285,
+        "mm_max": 133.70963227592313,
+        "deg_max": 2.440998650974408,
+        "joint_step_max_deg": 4.477262336858175
+      },
+      "reachable_seed_offset_30deg": {
+        "mm_median": 7.262510273342174,
+        "mm_max": 16.854042239388058,
+        "deg_max": 0.11396787284724932,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.005604639829187796
+      },
+      "reachable_seed_offset_5deg": {
+        "mm_median": 1.3793810204014534,
+        "mm_max": 2.5154329154420956,
+        "deg_max": 0.019902993401843188,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.007413305674915716
+      },
+      "reachable_seed_offset_90deg": {
+        "mm_median": 22.65747918878563,
+        "mm_max": 331.0436507197978,
+        "deg_max": 90.76404579803636,
+        "worse_by_1mm": 5,
+        "worse_by_1deg": 4,
+        "max_extra_mm": 315.1434737791387
+      },
+      "recorded_adjacent": {
+        "mm_median": 0.013980625454840622,
+        "mm_max": 0.6630080694970288,
+        "deg_max": 0.0017120042450943743,
+        "worse_by_1mm": 0,
+        "worse_by_1deg": 0,
+        "max_extra_mm": 0.00553289091372465
+      }
+    }
+  },
+  "known_reachable_cases": 307,
+  "full_report_sha256": "e49ab3df2c38e1ba65828058e3550aecaaf5529a38cf33f759f381a89937e25a",
+  "worst_reachable_position_regressions": {
+    "current": {
+      "case": {
+        "kind": "recorded_adjacent",
+        "seed": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767578,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264,
+          "gripper.pos": 68.86145782470703
+        },
+        "witness": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767578,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264,
+          "gripper.pos": 68.86145782470703
+        },
+        "target": [
+          [
+            0.30110096975378814,
+            0.10875162977749663,
+            -0.9473707241803849,
+            -0.006217437154523522
+          ],
+          [
+            -0.9249762220130503,
+            0.27486155921018673,
+            -0.26243115664686123,
+            -0.1455567252316535
+          ],
+          [
+            0.2318559784085647,
+            0.9553136690581182,
+            0.1833537536755762,
+            0.06878615903885239
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 0,
+        "kind": "recorded_adjacent",
+        "variant": "current",
+        "ms": 0.17440598458051682,
+        "iterations": 1,
+        "mm": 0.0,
+        "deg": 0.0,
+        "action": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767577,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264
+        }
+      },
+      "candidate": {
+        "case": 0,
+        "kind": "recorded_adjacent",
+        "variant": "current",
+        "ms": 0.17440598458051682,
+        "iterations": 1,
+        "mm": 0.0,
+        "deg": 0.0,
+        "action": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767577,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264
+        }
+      }
+    },
+    "reuse_only": {
+      "case": {
+        "kind": "recorded_adjacent",
+        "seed": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767578,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264,
+          "gripper.pos": 68.86145782470703
+        },
+        "witness": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767578,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264,
+          "gripper.pos": 68.86145782470703
+        },
+        "target": [
+          [
+            0.30110096975378814,
+            0.10875162977749663,
+            -0.9473707241803849,
+            -0.006217437154523522
+          ],
+          [
+            -0.9249762220130503,
+            0.27486155921018673,
+            -0.26243115664686123,
+            -0.1455567252316535
+          ],
+          [
+            0.2318559784085647,
+            0.9553136690581182,
+            0.1833537536755762,
+            0.06878615903885239
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 0,
+        "kind": "recorded_adjacent",
+        "variant": "current",
+        "ms": 0.17440598458051682,
+        "iterations": 1,
+        "mm": 0.0,
+        "deg": 0.0,
+        "action": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767577,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264
+        }
+      },
+      "candidate": {
+        "case": 0,
+        "kind": "recorded_adjacent",
+        "variant": "reuse_only",
+        "ms": 0.1284000463783741,
+        "iterations": 1,
+        "mm": 0.0,
+        "deg": 0.0,
+        "action": {
+          "shoulder_pan.pos": -9.626373291015625,
+          "shoulder_lift.pos": -48.70329666137695,
+          "elbow_flex.pos": 49.27472686767577,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -70.9011001586914,
+          "wrist_roll.pos": 5.670329570770264
+        }
+      }
+    },
+    "lm0_n5": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -60.815082494439295,
+          "shoulder_lift.pos": 82.31200345005459,
+          "elbow_flex.pos": 40.54330099356241,
+          "forearm_roll.pos": 71.98562175157596,
+          "wrist_flex.pos": -93.30868131868131,
+          "wrist_roll.pos": 10.62049834620369,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 36.659339904785156,
+          "elbow_flex.pos": -28.439559936523438,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.233353670348253,
+            0.13833944608257703,
+            -0.9625010452942712,
+            -0.08103988300475769
+          ],
+          [
+            -0.9695355187197267,
+            -0.10891433573831341,
+            0.2194049803708949,
+            -0.23180511520838737
+          ],
+          [
+            -0.07447779854338957,
+            0.9843779076798951,
+            0.15954056661514826,
+            0.013366555173836406
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.6772891394793987,
+        "iterations": 18,
+        "mm": 258.1835253979357,
+        "deg": 1.5204420977881978,
+        "action": {
+          "shoulder_pan.pos": -70.3734563561553,
+          "shoulder_lift.pos": 9.474029088179876,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 4.8833820630682165,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0_n5",
+        "ms": 0.4524160176515579,
+        "iterations": 5,
+        "mm": 277.46075765956226,
+        "deg": 3.6164547911875125,
+        "action": {
+          "shoulder_pan.pos": -86.16097908373126,
+          "shoulder_lift.pos": 6.935280313179277,
+          "elbow_flex.pos": 87.41034706818336,
+          "forearm_roll.pos": 94.14224279531739,
+          "wrist_flex.pos": 6.140659870316105,
+          "wrist_roll.pos": 166.80813303237943
+        }
+      }
+    },
+    "lm0_n10": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -60.815082494439295,
+          "shoulder_lift.pos": 82.31200345005459,
+          "elbow_flex.pos": 40.54330099356241,
+          "forearm_roll.pos": 71.98562175157596,
+          "wrist_flex.pos": -93.30868131868131,
+          "wrist_roll.pos": 10.62049834620369,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 36.659339904785156,
+          "elbow_flex.pos": -28.439559936523438,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.233353670348253,
+            0.13833944608257703,
+            -0.9625010452942712,
+            -0.08103988300475769
+          ],
+          [
+            -0.9695355187197267,
+            -0.10891433573831341,
+            0.2194049803708949,
+            -0.23180511520838737
+          ],
+          [
+            -0.07447779854338957,
+            0.9843779076798951,
+            0.15954056661514826,
+            0.013366555173836406
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.6772891394793987,
+        "iterations": 18,
+        "mm": 258.1835253979357,
+        "deg": 1.5204420977881978,
+        "action": {
+          "shoulder_pan.pos": -70.3734563561553,
+          "shoulder_lift.pos": 9.474029088179876,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 4.8833820630682165,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0_n10",
+        "ms": 0.772746279835701,
+        "iterations": 10,
+        "mm": 258.67103447880544,
+        "deg": 1.523238377760176,
+        "action": {
+          "shoulder_pan.pos": -70.80309349628878,
+          "shoulder_lift.pos": 9.49913668840891,
+          "elbow_flex.pos": 88.96096953471296,
+          "forearm_roll.pos": 94.83480224916977,
+          "wrist_flex.pos": 4.953215410889193,
+          "wrist_roll.pos": 179.58775394196113
+        }
+      }
+    },
+    "lm0.001_n5": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -60.815082494439295,
+          "shoulder_lift.pos": 82.31200345005459,
+          "elbow_flex.pos": 40.54330099356241,
+          "forearm_roll.pos": 71.98562175157596,
+          "wrist_flex.pos": -93.30868131868131,
+          "wrist_roll.pos": 10.62049834620369,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 36.659339904785156,
+          "elbow_flex.pos": -28.439559936523438,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.233353670348253,
+            0.13833944608257703,
+            -0.9625010452942712,
+            -0.08103988300475769
+          ],
+          [
+            -0.9695355187197267,
+            -0.10891433573831341,
+            0.2194049803708949,
+            -0.23180511520838737
+          ],
+          [
+            -0.07447779854338957,
+            0.9843779076798951,
+            0.15954056661514826,
+            0.013366555173836406
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.6772891394793987,
+        "iterations": 18,
+        "mm": 258.1835253979357,
+        "deg": 1.5204420977881978,
+        "action": {
+          "shoulder_pan.pos": -70.3734563561553,
+          "shoulder_lift.pos": 9.474029088179876,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 4.8833820630682165,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.001_n5",
+        "ms": 0.4457239992916584,
+        "iterations": 5,
+        "mm": 278.9430650161333,
+        "deg": 3.65908233418765,
+        "action": {
+          "shoulder_pan.pos": -86.2176648343186,
+          "shoulder_lift.pos": 8.333974930883471,
+          "elbow_flex.pos": 85.98375451893331,
+          "forearm_roll.pos": 94.141714248797,
+          "wrist_flex.pos": 6.1234970683805265,
+          "wrist_roll.pos": 166.7859988573298
+        }
+      }
+    },
+    "lm0.001_n10": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -60.815082494439295,
+          "shoulder_lift.pos": 82.31200345005459,
+          "elbow_flex.pos": 40.54330099356241,
+          "forearm_roll.pos": 71.98562175157596,
+          "wrist_flex.pos": -93.30868131868131,
+          "wrist_roll.pos": 10.62049834620369,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 36.659339904785156,
+          "elbow_flex.pos": -28.439559936523438,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.233353670348253,
+            0.13833944608257703,
+            -0.9625010452942712,
+            -0.08103988300475769
+          ],
+          [
+            -0.9695355187197267,
+            -0.10891433573831341,
+            0.2194049803708949,
+            -0.23180511520838737
+          ],
+          [
+            -0.07447779854338957,
+            0.9843779076798951,
+            0.15954056661514826,
+            0.013366555173836406
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.6772891394793987,
+        "iterations": 18,
+        "mm": 258.1835253979357,
+        "deg": 1.5204420977881978,
+        "action": {
+          "shoulder_pan.pos": -70.3734563561553,
+          "shoulder_lift.pos": 9.474029088179876,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 4.8833820630682165,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.001_n10",
+        "ms": 0.7775658741593361,
+        "iterations": 10,
+        "mm": 258.6941973839243,
+        "deg": 1.524122068972559,
+        "action": {
+          "shoulder_pan.pos": -70.80213277044935,
+          "shoulder_lift.pos": 9.54356593540119,
+          "elbow_flex.pos": 88.91638852645006,
+          "forearm_roll.pos": 94.83478580539985,
+          "wrist_flex.pos": 4.953341680528227,
+          "wrist_roll.pos": 179.58706232726774
+        }
+      }
+    },
+    "lm0.01_n5": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": 16.912134305796556,
+          "shoulder_lift.pos": 100.12186813186813,
+          "elbow_flex.pos": 61.33266908405085,
+          "forearm_roll.pos": 94.84714285714286,
+          "wrist_flex.pos": -62.45436454138898,
+          "wrist_roll.pos": 80.20184164891941,
+          "gripper.pos": 60.356651306152344
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 34.46154022216797,
+          "elbow_flex.pos": -28.263736724853516,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.6263736486434937,
+          "gripper.pos": 60.356651306152344
+        },
+        "target": [
+          [
+            -0.23527279385342972,
+            0.14604276746586195,
+            -0.9608944908486645,
+            -0.08177596993892378
+          ],
+          [
+            -0.9711464100932724,
+            -0.07499929344492896,
+            0.22638408986877095,
+            -0.23509637684356358
+          ],
+          [
+            -0.039004648894098874,
+            0.9864312525734747,
+            0.15947420265038,
+            0.02102861259829976
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 296,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.7660348676145077,
+        "iterations": 17,
+        "mm": 258.36866438487596,
+        "deg": 1.5995057109669297,
+        "action": {
+          "shoulder_pan.pos": -69.77408018459398,
+          "shoulder_lift.pos": 9.486857796560557,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 2.8699756831398835,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 296,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.01_n5",
+        "ms": 0.45561278238892555,
+        "iterations": 5,
+        "mm": 266.49763047696143,
+        "deg": 1.7967982595554297,
+        "action": {
+          "shoulder_pan.pos": -76.96931604502855,
+          "shoulder_lift.pos": 10.559107121848342,
+          "elbow_flex.pos": 87.95252581026985,
+          "forearm_roll.pos": 94.69692277561222,
+          "wrist_flex.pos": 3.9218580441458544,
+          "wrist_roll.pos": 173.0049935208766
+        }
+      }
+    },
+    "lm0.01_n10": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -60.815082494439295,
+          "shoulder_lift.pos": 82.31200345005459,
+          "elbow_flex.pos": 40.54330099356241,
+          "forearm_roll.pos": 71.98562175157596,
+          "wrist_flex.pos": -93.30868131868131,
+          "wrist_roll.pos": 10.62049834620369,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 36.659339904785156,
+          "elbow_flex.pos": -28.439559936523438,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.233353670348253,
+            0.13833944608257703,
+            -0.9625010452942712,
+            -0.08103988300475769
+          ],
+          [
+            -0.9695355187197267,
+            -0.10891433573831341,
+            0.2194049803708949,
+            -0.23180511520838737
+          ],
+          [
+            -0.07447779854338957,
+            0.9843779076798951,
+            0.15954056661514826,
+            0.013366555173836406
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 1.6772891394793987,
+        "iterations": 18,
+        "mm": 258.1835253979357,
+        "deg": 1.5204420977881978,
+        "action": {
+          "shoulder_pan.pos": -70.3734563561553,
+          "shoulder_lift.pos": 9.474029088179876,
+          "elbow_flex.pos": 89.0052594330377,
+          "forearm_roll.pos": 94.85141327919156,
+          "wrist_flex.pos": 4.8833820630682165,
+          "wrist_roll.pos": 179.9942704220487
+        }
+      },
+      "candidate": {
+        "case": 267,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.01_n10",
+        "ms": 0.8108369074761868,
+        "iterations": 10,
+        "mm": 259.8159414757599,
+        "deg": 1.5392755111028527,
+        "action": {
+          "shoulder_pan.pos": -71.69976672145103,
+          "shoulder_lift.pos": 9.75393046742245,
+          "elbow_flex.pos": 88.6580132645973,
+          "forearm_roll.pos": 94.83502788723209,
+          "wrist_flex.pos": 5.100024093347958,
+          "wrist_roll.pos": 178.68658974181875
+        }
+      }
+    },
+    "lm0.1_n5": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": 58.986221883448195,
+          "shoulder_lift.pos": 100.12186813186813,
+          "elbow_flex.pos": 49.37060660638028,
+          "forearm_roll.pos": -37.43549578244831,
+          "wrist_flex.pos": -12.667157292652348,
+          "wrist_roll.pos": 5.332380388739253,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 35.60439682006836,
+          "elbow_flex.pos": -27.91208839416504,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.23349617669722178,
+            0.14034737204446623,
+            -0.9621757379127746,
+            -0.08111712870115964
+          ],
+          [
+            -0.9701629248007645,
+            -0.1000741334043161,
+            0.2208371960639817,
+            -0.23214520124670984
+          ],
+          [
+            -0.06529498303703088,
+            0.9850318690192658,
+            0.15952674448695592,
+            0.016156400648354857
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 275,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 0.6945393979549408,
+        "iterations": 9,
+        "mm": 34.997274434438445,
+        "deg": 0.2463631846592288,
+        "action": {
+          "shoulder_pan.pos": 15.109454135370829,
+          "shoulder_lift.pos": 29.14612751513929,
+          "elbow_flex.pos": -4.569717099364141,
+          "forearm_roll.pos": 9.038608279767598,
+          "wrist_flex.pos": -65.11877902817862,
+          "wrist_roll.pos": -2.1045539878135457
+        }
+      },
+      "candidate": {
+        "case": 275,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.1_n5",
+        "ms": 0.32065995037555695,
+        "iterations": 5,
+        "mm": 188.04129194889887,
+        "deg": 4.943780523269146,
+        "action": {
+          "shoulder_pan.pos": 20.96352847164873,
+          "shoulder_lift.pos": 42.8880066253018,
+          "elbow_flex.pos": 54.65791678821658,
+          "forearm_roll.pos": -36.23750138892096,
+          "wrist_flex.pos": 11.041575887318578,
+          "wrist_roll.pos": 43.63235521568379
+        }
+      }
+    },
+    "lm0.1_n10": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": 58.986221883448195,
+          "shoulder_lift.pos": 100.12186813186813,
+          "elbow_flex.pos": 49.37060660638028,
+          "forearm_roll.pos": -37.43549578244831,
+          "wrist_flex.pos": -12.667157292652348,
+          "wrist_roll.pos": 5.332380388739253,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 12.79120922088623,
+          "shoulder_lift.pos": 35.60439682006836,
+          "elbow_flex.pos": -27.91208839416504,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.23349617669722178,
+            0.14034737204446623,
+            -0.9621757379127746,
+            -0.08111712870115964
+          ],
+          [
+            -0.9701629248007645,
+            -0.1000741334043161,
+            0.2208371960639817,
+            -0.23214520124670984
+          ],
+          [
+            -0.06529498303703088,
+            0.9850318690192658,
+            0.15952674448695592,
+            0.016156400648354857
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 275,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 0.6945393979549408,
+        "iterations": 9,
+        "mm": 34.997274434438445,
+        "deg": 0.2463631846592288,
+        "action": {
+          "shoulder_pan.pos": 15.109454135370829,
+          "shoulder_lift.pos": 29.14612751513929,
+          "elbow_flex.pos": -4.569717099364141,
+          "forearm_roll.pos": 9.038608279767598,
+          "wrist_flex.pos": -65.11877902817862,
+          "wrist_roll.pos": -2.1045539878135457
+        }
+      },
+      "candidate": {
+        "case": 275,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm0.1_n10",
+        "ms": 0.5534663796424866,
+        "iterations": 10,
+        "mm": 178.79097061353028,
+        "deg": 1.5332747355670338,
+        "action": {
+          "shoulder_pan.pos": 18.050429244516582,
+          "shoulder_lift.pos": 38.88666179295712,
+          "elbow_flex.pos": 55.78812658234379,
+          "forearm_roll.pos": -65.48517008631701,
+          "wrist_flex.pos": 12.624675832775345,
+          "wrist_roll.pos": 68.94879358107818
+        }
+      }
+    },
+    "lm1_n5": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -8.012171625709115,
+          "shoulder_lift.pos": -51.80668462677015,
+          "elbow_flex.pos": -89.000989010989,
+          "forearm_roll.pos": 58.05153308469238,
+          "wrist_flex.pos": -64.6942079230632,
+          "wrist_roll.pos": 56.790978426082575,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 11.912087440490723,
+          "shoulder_lift.pos": 35.516483306884766,
+          "elbow_flex.pos": -27.91208839416504,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.2186039602611404,
+            0.14217841810141188,
+            -0.9654002309841894,
+            -0.0776778618393354
+          ],
+          [
+            -0.9737281294918599,
+            -0.09643009705895463,
+            0.2062880661053486,
+            -0.23351723773550387
+          ],
+          [
+            -0.06376392706248465,
+            0.9851327493324852,
+            0.159523126217453,
+            0.01647495410893604
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 294,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 0.6866450421512127,
+        "iterations": 8,
+        "mm": 15.900176940659177,
+        "deg": 0.17624300607347532,
+        "action": {
+          "shoulder_pan.pos": 13.433092477985342,
+          "shoulder_lift.pos": 34.49024280147618,
+          "elbow_flex.pos": -32.33433518218985,
+          "forearm_roll.pos": 8.504871055904424,
+          "wrist_flex.pos": -87.40717565246817,
+          "wrist_roll.pos": 0.9694660489793137
+        }
+      },
+      "candidate": {
+        "case": 294,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm1_n5",
+        "ms": 0.41351281106472015,
+        "iterations": 5,
+        "mm": 382.8573461439514,
+        "deg": 78.37732223222586,
+        "action": {
+          "shoulder_pan.pos": -14.566478860627155,
+          "shoulder_lift.pos": -23.508385980389036,
+          "elbow_flex.pos": -62.740208632700515,
+          "forearm_roll.pos": 89.26331527397932,
+          "wrist_flex.pos": -92.42444416175033,
+          "wrist_roll.pos": 61.51337564427338
+        }
+      }
+    },
+    "lm1_n10": {
+      "case": {
+        "kind": "reachable_seed_offset_90deg",
+        "seed": {
+          "shoulder_pan.pos": -8.012171625709115,
+          "shoulder_lift.pos": -51.80668462677015,
+          "elbow_flex.pos": -89.000989010989,
+          "forearm_roll.pos": 58.05153308469238,
+          "wrist_flex.pos": -64.6942079230632,
+          "wrist_roll.pos": 56.790978426082575,
+          "gripper.pos": 89.91769409179688
+        },
+        "witness": {
+          "shoulder_pan.pos": 11.912087440490723,
+          "shoulder_lift.pos": 35.516483306884766,
+          "elbow_flex.pos": -27.91208839416504,
+          "forearm_roll.pos": 8.351648330688477,
+          "wrist_flex.pos": -82.32967376708984,
+          "wrist_roll.pos": -1.5384615659713745,
+          "gripper.pos": 89.91769409179688
+        },
+        "target": [
+          [
+            -0.2186039602611404,
+            0.14217841810141188,
+            -0.9654002309841894,
+            -0.0776778618393354
+          ],
+          [
+            -0.9737281294918599,
+            -0.09643009705895463,
+            0.2062880661053486,
+            -0.23351723773550387
+          ],
+          [
+            -0.06376392706248465,
+            0.9851327493324852,
+            0.159523126217453,
+            0.01647495410893604
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        ]
+      },
+      "baseline": {
+        "case": 294,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "current",
+        "ms": 0.6866450421512127,
+        "iterations": 8,
+        "mm": 15.900176940659177,
+        "deg": 0.17624300607347532,
+        "action": {
+          "shoulder_pan.pos": 13.433092477985342,
+          "shoulder_lift.pos": 34.49024280147618,
+          "elbow_flex.pos": -32.33433518218985,
+          "forearm_roll.pos": 8.504871055904424,
+          "wrist_flex.pos": -87.40717565246817,
+          "wrist_roll.pos": 0.9694660489793137
+        }
+      },
+      "candidate": {
+        "case": 294,
+        "kind": "reachable_seed_offset_90deg",
+        "variant": "lm1_n10",
+        "ms": 0.7364987395703793,
+        "iterations": 10,
+        "mm": 331.0436507197978,
+        "deg": 69.14148459391008,
+        "action": {
+          "shoulder_pan.pos": 5.918735344867639,
+          "shoulder_lift.pos": -10.77194950154589,
+          "elbow_flex.pos": -52.81691691893697,
+          "forearm_roll.pos": 70.55498003250082,
+          "wrist_flex.pos": -93.29103105236277,
+          "wrist_roll.pos": 54.311834868228246
+        }
+      }
+    }
+  }
+}

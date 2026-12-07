@@ -28,6 +28,7 @@ from lerobot.policies.flash.demo_document import (
     save_document,
     tracking_stale_reason,
 )
+from lerobot.policies.flash.execution import DEFAULT_QUEUE_ACTIONS
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION, is_current
 
 from . import run
@@ -51,6 +52,7 @@ class EditorSettings(BaseModel):
     camera: str = ""
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
+    queue_actions: int = Field(default=DEFAULT_QUEUE_ACTIONS, strict=True, ge=2)
 
     @field_validator("robot", "teleop")
     @classmethod
@@ -1177,6 +1179,7 @@ async def apply_demo(request: ApplyDemo):
                     # The profile's name of the tracked camera; the run records the profile's other cameras.
                     "camera": setup.camera,
                     "simulate": request.simulate,
+                    "queue_actions": setup.queue_actions,
                 },
                 "initial_selection": {"id": "editor-demo", "action": "select", "prompt": "demo objects"},
             },

@@ -546,6 +546,13 @@
                     <label>Surface matcher<select id="flash-editor-matcher" onchange="flashEditor.settingsForm?.update()"></select></label>
                     <label>Live depth<select id="flash-editor-depth-source"><option value="sensor">RealSense depth</option><option value="foundation_stereo">Fast-FoundationStereo</option><option value="lingbot">LingBot-Depth-v0.5</option><option value="lite_any_stereo_v2_s">Lite Any Stereo V2-S</option><option value="lite_any_stereo_v2_m">Lite Any Stereo V2-M</option><option value="lite_any_stereo_v2_l">Lite Any Stereo V2-L</option><option value="lite_any_stereo_v2">Lite Any Stereo V2-H</option></select></label>
                 </div>
+                <section id="flash-editor-execution-settings" aria-label="Demo execution settings">
+                    <h3>Execution</h3>
+                    <div class="flash-editor-setup-grid">
+                        <label>Action queue size (commands)<input id="flash-editor-queue-actions" type="number" min="2" step="1" required aria-describedby="flash-editor-queue-help"></label>
+                    </div>
+                    <p id="flash-editor-queue-help">Default: 6 commands (200 ms at 30 Hz). Smaller queues plan less ahead; larger queues give the planner more time to refill. Refills start when half or fewer remain.</p>
+                </section>
                 <details><summary>Advanced tracking settings</summary><form id="flash-editor-settings-form" onsubmit="return false"></form></details>
                 <p id="flash-editor-settings-status" role="status"></p>
             </div>
@@ -1070,7 +1077,7 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_pipeline_settings.js?v=2"></script>
     <script src="/static/flash_trajectory.js?v=5"></script>
     <script src="/static/flash_live.js?v=56"></script>
-    <script src="/static/flash_editor.js?v=29"></script>
+    <script src="/static/flash_editor.js?v=30"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>
