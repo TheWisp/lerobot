@@ -63,6 +63,29 @@ def test_a_single_so107_arm_takes_its_travel_from_its_side(tmp_path, arm, ends):
     }
 
 
+def test_a_bimanual_openarm2_opens_its_left_gripper_at_45_and_its_right_at_minus_45(tmp_path):
+    pytest.importorskip("can")
+    # Recorded right-arm walnut demos: the right wrist camera shows no finger at -45 and both fingers shut on the
+    # walnut commanded 0, where it reads -4 to -13. The left gripper never closes in them; at 45 its camera, too,
+    # shows no finger.
+    robot_profile = profile(
+        "bi_openarm_follower",
+        tmp_path,
+        left_arm_config={"port": "can1", "side": "left"},
+        right_arm_config={"port": "can0", "side": "right"},
+    )
+    assert travel(robot_profile) == {LEFT: (45.0, 0.0), RIGHT: (-45.0, 0.0)}
+    assert {LEFT, RIGHT} <= set(_make_robot_from_profile(robot_profile).action_features)
+
+
+@pytest.mark.parametrize("side, ends", [("left", (45.0, 0.0)), ("right", (-45.0, 0.0)), (None, None)])
+def test_a_single_openarm2_arm_takes_its_travel_from_its_side(tmp_path, side, ends):
+    pytest.importorskip("can")
+    # Without a side the arm runs on small safety limits, which are not where its gripper opens and shuts.
+    expected = {"gripper.pos": ends} if ends else {}
+    assert travel(profile("openarm_follower", tmp_path, port="can0", side=side)) == expected
+
+
 def test_a_stale_field_or_camera_nested_in_an_arm_config_is_left_out_as_the_launch_leaves_it_out(tmp_path):
     pytest.importorskip("can")
     camera = {"wrist": {"type": "opencv", "index_or_path": 0, "width": 640, "height": 480, "fps": 30}}

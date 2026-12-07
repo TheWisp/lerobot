@@ -182,6 +182,13 @@ class BiOpenArmFollower(BimanualMixin, Robot):
             **{f"right_{k}": v for k, v in self.right_arm.action_features.items()},
         }
 
+    def gripper_travel(self) -> dict[str, tuple[float, float]]:
+        return {
+            f"{side}_{key}": ends
+            for side, arm in (("left", self.left_arm), ("right", self.right_arm))
+            for key, ends in arm.gripper_travel().items()
+        }
+
     def setup_motors(self) -> None:
         raise NotImplementedError(
             "Motor ID configuration is typically done via manufacturer tools for CAN motors."
