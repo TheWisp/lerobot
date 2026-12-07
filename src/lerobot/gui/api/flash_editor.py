@@ -838,8 +838,8 @@ class PrepareDemo(BaseModel):
 def _plan_inputs(profile: dict) -> dict:
     """The robot profile as a prepared demo depends on it.
 
-    The gripper measurement only judges the run's grippers and the run reads the profile as it is at Apply, so
-    measuring them, or a profile saved with an empty measurement, leaves a prepared demo valid.
+    The gripper measurement does not change what a demo does, so measuring the grippers, or a profile saved with an
+    empty measurement, leaves a prepared demo valid.
     """
     return {key: value for key, value in profile.items() if key != "gripper_calibration"}
 

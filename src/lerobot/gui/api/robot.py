@@ -254,7 +254,7 @@ class ProfileData(BaseModel):
     @field_validator("gripper_calibration")
     @classmethod
     def _readable_gripper_calibration(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Only measurements the Robot page, the Run tab panel and a demo run can read back are saved."""
+        """Only measurements the Robot page and the Run tab panel can read back are saved."""
         from lerobot.robots.gripper_calibration import GripperCalibration
 
         for key, entry in value.items():
@@ -1220,6 +1220,8 @@ def _disable_torque(device) -> None:
 # The Robot page's moves open the robot, so they take turns on one worker.
 _robot_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gui-robot-move")
 _robot_task: str | None = None  # The move running now, named for whoever is refused meanwhile.
+_RECORDING_REST = "Recording a rest position"
+_RECORDING_TRAJECTORY = "Recording a trajectory"
 
 
 def robot_page_task() -> str | None:
@@ -1227,9 +1229,9 @@ def robot_page_task() -> str | None:
     if _robot_task is not None:
         return _robot_task
     if _rest_recording_robot is not None:
-        return "Recording a rest position"
+        return _RECORDING_REST
     if _trajectory_recording_robot is not None:
-        return "Recording a trajectory"
+        return _RECORDING_TRAJECTORY
     return None
 
 
@@ -1243,12 +1245,14 @@ def _refuse_while_a_run_has_the_robot() -> None:
 async def _hold_robot(task: str, work, *args) -> dict:
     """Run ``work(*args)`` on the robot's worker as ``task``, refusing while a run or another task has the robot.
 
-    The checks and the claim run with no await between them, so two requests cannot both get through.
+    The checks and the claim run with no await between them, so two requests cannot both get through. Starting a
+    recording again replaces the one left open, once it has started: after a page reload that is the only way back
+    to its Done and Cancel buttons.
     """
     global _robot_task
     _refuse_while_a_run_has_the_robot()
     holder = robot_page_task()
-    if holder is not None:
+    if holder is not None and not (holder == task and _robot_task is None):
         raise HTTPException(409, f"{holder} holds the robot. Finish it first.")
     _robot_task = task
     try:
@@ -1354,9 +1358,7 @@ class RestPositionMoveRequest(BaseModel):
 @router.post("/start-rest-recording")
 async def start_rest_recording_endpoint(req: RestPositionRecordRequest) -> dict:
     """Connect to robot and disable torque so user can move it to rest pose."""
-    _refuse_while_a_run_has_the_robot()
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(None, _do_start_rest_recording, req.robot)
+    result = await _hold_robot(_RECORDING_REST, _do_start_rest_recording, req.robot)
     if result["status"] == "error":
         raise HTTPException(500, result["message"])
     return result
@@ -1674,10 +1676,8 @@ async def trajectory_meta_endpoint(name: str) -> dict:
 async def start_trajectory_recording_endpoint(req: TrajectoryRecordRequest) -> dict:
     if not req.rest_position:
         raise HTTPException(400, "rest_position is required — record a rest pose first")
-    _refuse_while_a_run_has_the_robot()
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        None, _do_start_trajectory_recording, req.robot, req.rest_position, req.fps
+    result = await _hold_robot(
+        _RECORDING_TRAJECTORY, _do_start_trajectory_recording, req.robot, req.rest_position, req.fps
     )
     if result["status"] == "error":
         raise HTTPException(500, result["message"])

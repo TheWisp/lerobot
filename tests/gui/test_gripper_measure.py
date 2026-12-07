@@ -255,6 +255,12 @@ MOVES = {
     ),
     "recover": lambda p: robot_api.recover_endpoint(robot_api.RecoverRequest(robot=p)),
     "measure": lambda p: measure_grippers_endpoint("arms", GripperMeasureRequest(robot=p)),
+    "record a rest position": lambda p: robot_api.start_rest_recording_endpoint(
+        robot_api.RestPositionRecordRequest(robot=p)
+    ),
+    "record a trajectory": lambda p: robot_api.start_trajectory_recording_endpoint(
+        robot_api.TrajectoryRecordRequest(robot=p, rest_position={LEFT: 1.0})
+    ),
 }
 
 
@@ -280,4 +286,56 @@ def test_the_robot_page_opens_no_robot_that_a_run_or_another_move_has(
 
     with pytest.raises(HTTPException) as refused:
         asyncio.run(attempt())
+    assert refused.value.status_code == 409 and built == []
+
+
+@pytest.mark.parametrize(
+    ("move", "holder"),
+    [
+        # The page leaves Record clickable while measuring.
+        ("record a rest position", "Measuring the grippers"),
+        ("measure", "Recording a rest position"),
+        ("record a trajectory", "Recording a rest position"),
+        ("record a rest position", "Recording a trajectory"),
+    ],
+)
+def test_no_robot_page_task_opens_the_robot_another_one_has(
+    tmp_path, monkeypatch, idle_robot_page, move, holder
+):
+    robot_profile = profile("virtual_bi_so107", tmp_path)
+    save(robot_profile)
+    built = []
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", built.append)
+    if holder == "Recording a rest position":
+        monkeypatch.setattr(robot_api, "_rest_recording_robot", SimpleNamespace(is_connected=False))
+    elif holder == "Recording a trajectory":
+        monkeypatch.setattr(robot_api, "_trajectory_recording_robot", SimpleNamespace(is_connected=False))
+    else:
+        monkeypatch.setattr(robot_api, "_robot_task", holder)
+    with pytest.raises(HTTPException, match=holder) as refused:
+        asyncio.run(MOVES[move](robot_profile))
+    assert refused.value.status_code == 409 and built == []
+
+
+def test_recording_a_rest_position_again_replaces_the_one_left_open(tmp_path, monkeypatch, idle_robot_page):
+    # After a page reload the Done and Cancel buttons are gone; Record again is the way back to them.
+    left_open = SimpleNamespace(
+        is_connected=True, disconnect=lambda: setattr(left_open, "is_connected", False)
+    )
+    monkeypatch.setattr(robot_api, "_rest_recording_robot", left_open)
+    fresh = SimpleNamespace(connect=lambda: None)
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", lambda _: fresh)
+    monkeypatch.setattr(robot_api, "_disable_torque", lambda _: None)
+    result = asyncio.run(MOVES["record a rest position"](profile("virtual_bi_so107", tmp_path)))
+    assert result["status"] == "ok"
+    assert robot_api._rest_recording_robot is fresh and not left_open.is_connected
+    assert robot_api.robot_page_task() == "Recording a rest position"
+
+
+def test_a_recording_still_starting_is_not_replaced(tmp_path, monkeypatch, idle_robot_page):
+    monkeypatch.setattr(robot_api, "_robot_task", "Recording a rest position")
+    built = []
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", built.append)
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(MOVES["record a rest position"](profile("virtual_bi_so107", tmp_path)))
     assert refused.value.status_code == 409 and built == []

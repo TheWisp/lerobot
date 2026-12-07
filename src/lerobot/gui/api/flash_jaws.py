@@ -3,8 +3,7 @@
 The robot process already publishes each frame's observation and the action it sent to the observation stream.
 A sampler thread reads both, feeds one ``JawContact`` per gripper measured on the Robot page (the profile's
 ``gripper_calibration``), and keeps the last seconds of calls for the Run tab's Gripper panel. The stream is
-best-effort telemetry, so a frame it skips is a frame the panel skips; a demo run computes its calls from its own
-motor loop instead.
+best-effort telemetry, so a frame it skips is a frame the panel skips.
 """
 
 from __future__ import annotations
