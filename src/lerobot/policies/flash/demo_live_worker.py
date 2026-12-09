@@ -55,12 +55,15 @@ class ExecutionLoop:
         self.queue_actions = queue_actions
         self.robot, self.directory, self.stop_event = robot, directory, stop
         self.journal = journal
-        # The profile's gripper measurement, by action key: each measured gripper is judged every motor tick.
-        self.gripper_calibration = dict(gripper_calibration or {})
-        self._jaws = {
-            key: JawContact(GripperCalibration.from_dict(value))
-            for key, value in self.gripper_calibration.items()
-        }
+        # The profile's gripper measurement, by action key: each measured gripper is judged every motor tick. One
+        # that cannot be read (saved by hand, or before profiles checked it) goes unjudged: a label never fails a run.
+        self.gripper_calibration, self._jaws = {}, {}
+        for key, value in (gripper_calibration or {}).items():
+            try:
+                self._jaws[key] = JawContact(GripperCalibration.from_dict(value))
+            except (KeyError, TypeError, ValueError):
+                continue
+            self.gripper_calibration[key] = value
         self.jaw_states = {}
         self.simulate = simulate
         self.rest_position = dict(rest_position or {})

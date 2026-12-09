@@ -210,6 +210,25 @@ def test_a_demo_run_journals_each_change_of_its_grippers_state_for_the_wrist_vie
     assert asyncio.run(flash_editor.rollout_jaws(identity, cursor=jaws["cursor"]))["changes"] == []
 
 
+def test_a_measurement_that_cannot_be_read_leaves_that_gripper_unjudged_and_the_run_starts(
+    motor_robot,  # noqa: F811
+):
+    from threading import Event
+
+    from lerobot.policies.flash.demo_live_worker import ExecutionLoop
+
+    loop = ExecutionLoop(
+        plan_for(motor_robot, reference="world"),
+        motor_robot,
+        rollout("rollout-" + "e" * 32),
+        Event(),
+        simulate=True,
+        gripper_calibration={**measured(), "other_gripper.pos": {"open": 0.0, "shut": 100.0}},
+    )
+    # Journaled as the run's measurement, so only the readable one is shown as judged.
+    assert list(loop.gripper_calibration) == [GRIPPER]
+
+
 def test_a_run_of_a_profile_never_measured_says_so_and_a_run_from_before_says_nothing():
     unmeasured, older = "rollout-" + "c" * 32, "rollout-" + "d" * 32
     journal = RunJournal(rollout(unmeasured))
