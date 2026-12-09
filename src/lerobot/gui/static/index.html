@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>LeRobot GUI</title>
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
-    <link rel="stylesheet" href="/static/style.css?v=173">
+    <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=38">
     <link rel="stylesheet" href="/static/flash_editor.css?v=16">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
@@ -321,6 +321,7 @@
                         <button class="run-bottom-tab active" data-tab="output" onclick="_switchBottomTab('output')">Output</button>
                         <button class="run-bottom-tab" data-tab="rl" onclick="_switchBottomTab('rl')" id="run-bottom-tab-rl" style="display:none">RL Training</button>
                         <button class="run-bottom-tab" data-tab="latency" onclick="_switchBottomTab('latency')" id="run-bottom-tab-latency" style="display:none">Latency</button>
+                        <button class="run-bottom-tab" data-tab="gripper" onclick="_switchBottomTab('gripper')" id="run-bottom-tab-gripper" style="display:none">Gripper</button>
                     </div>
                     <!-- Output tab -->
                     <div class="run-bottom-panel" id="run-bottom-panel-output">
@@ -420,6 +421,13 @@
                     <div class="run-bottom-panel" id="run-bottom-panel-latency" style="display:none">
                         <div class="latency-dashboard" id="latency-tracks">
                             <div class="latency-empty" id="latency-no-sources">No latency data yet — waiting for first snapshot…</div>
+                        </div>
+                    </div>
+                    <!-- Gripper tab: live jaw calls, built by flash_jaws.js. -->
+                    <div class="run-bottom-panel" id="run-bottom-panel-gripper" style="display:none">
+                        <div class="jaw-dashboard">
+                            <div class="jaw-help">Touching: the gripper came to rest with its command asking the jaws to close further than they reach, by more than the level; it lasts while the jaws keep pressing. Free gap: how far an empty gripper fell short of its command at rest, open and shut, measured on the Robot page. Level: the free gap's top plus its width again.</div>
+                            <div id="flash-jaws-rows"></div>
                         </div>
                     </div>
                 </div>
@@ -1071,12 +1079,13 @@ nebius iam auth-public-key generate \
     <script src="/static/feature_editing.js?v=89"></script>
     <script src="/static/add_feature_dialog.js?v=6"></script>
     <script src="/static/charts.js?v=5"></script>
-    <script src="/static/robot.js?v=31"></script>
-    <script src="/static/run.js?v=196"></script>
+    <script src="/static/robot.js?v=33"></script>
+    <script src="/static/run.js?v=198"></script>
     <script src="/static/flash_experiments.js?v=55"></script>
     <script src="/static/flash_pipeline_settings.js?v=2"></script>
     <script src="/static/flash_trajectory.js?v=5"></script>
     <script src="/static/flash_live.js?v=56"></script>
+    <script src="/static/flash_jaws.js?v=3"></script>
     <script src="/static/flash_editor.js?v=30"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>

@@ -27,6 +27,7 @@ lost results. Predictions supply no new object surface. See the
 - [Kalman pose update](#kalman-pose-update)
 - [Accepted observation / reference image](#accepted-observation--reference-image)
 - [Tracking loss and recovery](#tracking-loss-and-recovery)
+- [Touching / gripper measurement](#touching--gripper-measurement)
 
 ## RGB-D frame
 
@@ -376,3 +377,33 @@ Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794),
 [`_publish_prediction`](../experimental_surface_session.py#L1179), and
 [`_result`](../experimental_surface_session.py#L1235).
 Design: [initialization and frame sequence](tracking_pipeline.md#initialization-and-frame-sequence).
+
+## Touching / gripper measurement
+
+**The gripper's jaws are touching something from the first frame the gripper comes to rest with its command asking
+the jaws to close further than they reach, by more than an empty gripper ever falls short, and for as long as they
+keep falling short by that much.** It says something stops the jaws, not what, and not that it stays put: an object
+can slip or turn in pressing jaws. Jaws that close on an object without the command asking them past it are not
+called.
+
+- **Gap:** how much further shut the command is than the reading, in the gripper's action units.
+- **Still:** for the last 5 frames neither the command nor the reading stepped by more than the reading's noise at
+  rest. While the jaws move the reading trails the command, so a moving gap says nothing.
+- **Free gap:** the lowest and highest gap of the empty gripper resting fully open and resting fully shut on
+  nothing.
+- **Level:** the free gap's top plus its width again.
+- **Touching:** starts on a still frame with a gap above the level, at any opening, so a large object counts as
+  much as a small one; it lasts while the gap stays above the level. A small step in the reading, such as the
+  object giving a little, makes the jaws "not still" for 5 frames; it does not end touching. Commanding the gripper
+  open ends it.
+- **State:** what the GUI shows for a frame: _touching_; _free_ when still and not touching; otherwise _moving_. The
+  Run tab's Gripper panel shows it.
+
+The **gripper measurement** sets the travel, the free gap and the noise once per robot profile, with the jaws empty:
+the robot opens each gripper fully, then shuts it fully on nothing, and records what it read at rest. Which
+commands are fully open and fully shut comes from the robot class. Only past frames are used, so a call is the
+same live and on replay.
+
+Code: [`Robot.gripper_travel`](../../../robots/robot.py#L79),
+[`measure_grippers`](../../../robots/gripper_calibration.py#L99) and
+[`JawContact.update`](../jaw_contact.py#L67).

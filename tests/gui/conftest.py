@@ -14,6 +14,7 @@ at it so ``__recipe__=__fake__`` runs can spawn it.
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import threading
 import time
@@ -176,7 +177,13 @@ def gui_page():
     from playwright.sync_api import sync_playwright
 
     from lerobot.gui import server as gui_server_mod
+    from lerobot.gui.api import run as run_api
 
+    # Each test's server runs its own event loop, and an asyncio event belongs to the first loop that waits on it:
+    # the Run tab's output stream would fail on the event an earlier test's server waited on, and the page then
+    # takes the run for ended. A real GUI has one loop for its whole life.
+    run_events = run_api._output_event, run_api._debug_output_event
+    run_api._output_event, run_api._debug_output_event = asyncio.Event(), asyncio.Event()
     port = free_port()
     server = uvicorn.Server(
         uvicorn.Config(gui_server_mod.app, host="127.0.0.1", port=port, log_level="warning")
@@ -207,6 +214,7 @@ def gui_page():
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+        run_api._output_event, run_api._debug_output_event = run_events
 
 
 def _serves(thread: threading.Thread) -> bool:

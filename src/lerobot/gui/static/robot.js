@@ -210,6 +210,7 @@ function renderEditor() {
     // Rest position section (robot profiles only)
     if (currentProfile.kind === 'robot') {
         html += renderRestPositionSection();
+        html += renderGripperSection();
         html += renderSafeTrajectorySection();
     }
 
@@ -292,6 +293,7 @@ function changeProfileType(newType) {
     currentProfile.data.fields = {};
     currentProfile.data.cameras = {};
     currentProfile.data.rest_position = {};
+    currentProfile.data.gripper_calibration = {};
     _rerender();
     _updateDirtyState();
 }
@@ -307,6 +309,7 @@ function _serializeProfile(data) {
         fields: data.fields || {},
         cameras: data.cameras || {},
         rest_position: data.rest_position || {},
+        gripper_calibration: data.gripper_calibration || {},
     });
 }
 
@@ -1401,6 +1404,112 @@ async function clearRestPosition() {
     currentProfile.data.rest_position = {};
     _rerender();
     _updateDirtyState();
+}
+
+// ============================================================================
+// Gripper measurement (what a free gripper reads, for telling when something is in its jaws)
+// ============================================================================
+
+let _gripperMeasuring = false;
+let _gripperTravel = { key: null, travel: null };  // The page's robot, and where the server says its grippers open and shut.
+
+function _askGripperTravel() {
+    /* Ask once per robot type and fields; the section redraws when the answer comes. */
+    const data = currentProfile?.data;
+    const key = data ? JSON.stringify([data.type, data.fields]) : null;
+    if (!key || _gripperTravel.key === key) return;
+    _gripperTravel = { key, travel: null };
+    fetch('/api/robot/gripper-travel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ robot: data }),
+    })
+        .then(res => res.ok ? res.json() : { travel: {} })
+        .catch(() => ({ travel: {} }))
+        .then(answer => {
+            if (_gripperTravel.key !== key) return;
+            _gripperTravel.travel = answer.travel;
+            _redrawGripperSection();
+        });
+}
+
+function renderGripperSection() {
+    _askGripperTravel();
+    const travel = _gripperTravel.travel;
+    // A robot that does not say where its grippers open and shut cannot be measured: no row until it says.
+    if (!travel || !Object.keys(travel).length) return '<div id="gripper-section"></div>';
+    const measured = currentProfile?.data?.gripper_calibration || {};
+    const keys = Object.keys(measured);
+    const n = (v) => Number(v).toFixed(2);
+
+    let html = '<div class="rest-position-section" id="gripper-section"><h3>Gripper</h3>';
+    html += '<div class="rest-position-empty">The gripper opens fully, then shuts fully on nothing. '
+        + 'Only the gripper moves. Keep the jaws empty.</div>';
+    if (keys.length > 0) {
+        html += '<div class="rest-position-values">';
+        for (const key of keys) {
+            const m = measured[key];
+            const label = key.replace('.pos', '').replace(/_/g, ' ');
+            let value;
+            try {
+                value = `open ${n(m.open)} · shut ${n(m.shut)} · `
+                    + `free gap ${n(m.free_gap[0])} to ${n(m.free_gap[1])} · jitter ${n(m.jitter)}`;
+            } catch (e) {
+                value = 'cannot be read; measure again';  // A hand-edited profile: the page must still open.
+            }
+            html += `<span class="rest-pos-entry gripper-entry"><span class="rest-pos-label">${esc(label)}</span>`
+                + `<span class="rest-pos-value">${value}</span></span>`;
+        }
+        html += '</div>';
+    } else {
+        html += '<div class="rest-position-empty">Not measured.</div>';
+    }
+    const label = _gripperMeasuring ? 'Measuring...' : (keys.length > 0 ? 'Measure again' : 'Measure gripper');
+    html += '<div class="rest-position-actions">';
+    html += `<button class="btn-small" id="measure-gripper-btn" onclick="measureGrippers()" `
+        + `${_gripperMeasuring ? 'disabled' : ''}>${label}</button>`;
+    html += '</div><div id="gripper-status" class="rest-position-status"></div></div>';
+    return html;
+}
+
+function _redrawGripperSection(status) {
+    /* Redraw just this section: a full re-render would drop unsaved edits in the form. */
+    const section = document.getElementById('gripper-section');
+    if (section) section.outerHTML = renderGripperSection();
+    const statusEl = document.getElementById('gripper-status');
+    if (statusEl) statusEl.textContent = status || '';
+}
+
+async function measureGrippers() {
+    if (!currentProfile || _gripperMeasuring) return;
+    const name = currentProfile.name;
+    _gripperMeasuring = true;
+    _redrawGripperSection('Opening fully, then shutting on nothing...');
+    try {
+        const res = await fetch(`/api/robot/profiles/${encodeURIComponent(name)}/measure-grippers`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ robot: currentProfile.data }),
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({ detail: res.statusText }));
+            throw new Error(err.detail || 'Failed to measure the gripper');
+        }
+        const result = await res.json();
+        // The server saved it to the profile on disk, so it is saved here too, not an unsaved edit.
+        if (currentProfile?.name === name) {
+            currentProfile.data.gripper_calibration = result.gripper_calibration;
+            if (savedProfileData) savedProfileData.gripper_calibration = JSON.parse(JSON.stringify(result.gripper_calibration));
+        }
+        _gripperMeasuring = false;
+        _redrawGripperSection();
+        _updateDirtyState();
+        showToast('Measured', 'Gripper measurement saved to profile', 'success');
+    } catch (e) {
+        _gripperMeasuring = false;
+        _redrawGripperSection(`Not measured: ${e.message}`);
+        showToast('Error', e.message, 'error');
+    }
 }
 
 // ============================================================================

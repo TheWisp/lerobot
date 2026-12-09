@@ -1737,6 +1737,7 @@ async function launchRun() {
         // always emits latency_snapshot.json, and the endpoint returns an empty
         // stub when the file isn't there yet, so this is safe across workflows.
         _startLatencyPoll();
+        flashJaws.start();
         // Start live camera viewer (polls until obs stream is available)
         startObsStreamViewer();
     } catch (e) {
@@ -1840,6 +1841,7 @@ function connectOutputSSE() {
             disconnectOutputSSE();
             _stopRLTPoll();
             _stopLatencyPoll();
+            flashJaws.stop();
             // Sliders only make sense during an active run — disable
             // them. The diag button is sticky (preference persists in
             // localStorage), so just refresh its tooltip to reflect the
@@ -2147,6 +2149,7 @@ async function pollRunStatus() {
         if (status.running && !runEventSource) {
             connectOutputSSE();
             if (!['flash_surface_live', 'flash_demo_run'].includes(status.command)) startObsStreamViewer();
+            flashJaws.start();  // The server says whether this run has grippers to show.
         }
     } catch (e) {
         console.error('Status poll failed:', e);
@@ -2681,12 +2684,9 @@ function _switchBottomTab(tab) {
     document.querySelectorAll('.run-bottom-tab').forEach(b => {
         b.classList.toggle('active', b.dataset.tab === tab);
     });
-    const outputPanel = document.getElementById('run-bottom-panel-output');
-    const rlPanel = document.getElementById('run-bottom-panel-rl');
-    const latencyPanel = document.getElementById('run-bottom-panel-latency');
-    if (outputPanel) outputPanel.style.display = (tab === 'output') ? '' : 'none';
-    if (rlPanel) rlPanel.style.display = (tab === 'rl') ? '' : 'none';
-    if (latencyPanel) latencyPanel.style.display = (tab === 'latency') ? '' : 'none';
+    document.querySelectorAll('.run-bottom-panel').forEach(panel => {
+        panel.style.display = (panel.id === `run-bottom-panel-${tab}`) ? '' : 'none';
+    });
 }
 
 function _showRLTab(show) {

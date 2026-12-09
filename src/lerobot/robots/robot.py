@@ -76,6 +76,14 @@ class Robot(abc.ABC):
         """Return calibrated FK/IK without connecting, when this robot supports it."""
         raise NotImplementedError(f"{self.robot_type} does not expose calibrated Cartesian execution")
 
+    def gripper_travel(self) -> dict[str, tuple[float, float]]:
+        """Each gripper's action key mapped to its fully open and fully shut commands.
+
+        Empty when the robot does not say; nothing may then guess where its jaws open and shut, or which way
+        they close.
+        """
+        return {}
+
     def __enter__(self):
         """
         Context manager entry.

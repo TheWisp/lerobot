@@ -36,6 +36,7 @@ from lerobot.gui.api import (
     edits,
     flash_editor,
     flash_experiments,
+    flash_jaws,
     flash_tracking,
     live_video,
     models,
@@ -362,6 +363,7 @@ app.include_router(run.router)
 app.include_router(flash_tracking.router)
 app.include_router(flash_editor.router)
 app.include_router(flash_experiments.router)
+app.include_router(flash_jaws.router)
 app.include_router(live_video.router)
 app.include_router(models.router)
 app.include_router(overlays.router)

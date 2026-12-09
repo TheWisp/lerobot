@@ -137,6 +137,23 @@ def _get_known_fields(profile_type: str, prefix: str) -> set[str] | None:
     return leaf_paths(config_cls)
 
 
+def _profile_field_paths(values: dict, known_fields: set[str] | None, path_prefix: str = ""):
+    """``(dotted path, value)`` for each of a profile's fields, the way a launch reads them.
+
+    Recurses only where the config schema says a mapping is a nested dataclass: dict-valued leaf fields (joint
+    limits, motor config, etc.) stay one value.
+    """
+    for key, value in values.items():
+        path = f"{path_prefix}.{key}" if path_prefix else key
+        is_nested_config = known_fields is not None and any(
+            field.startswith(f"{path}.") for field in known_fields
+        )
+        if isinstance(value, dict) and is_nested_config:
+            yield from _profile_field_paths(value, known_fields, path)
+        else:
+            yield path, value
+
+
 def _profile_to_cli_args(profile_data: dict, prefix: str, *, include_cameras: bool = True) -> list[str]:
     """Convert a profile data dict to draccus CLI arguments.
 
@@ -152,21 +169,7 @@ def _profile_to_cli_args(profile_data: dict, prefix: str, *, include_cameras: bo
     args = [f"--{prefix}.type={profile_data['type']}"]
     known_fields = _get_known_fields(profile_data["type"], prefix)
 
-    def iter_values(values: dict, path_prefix: str = ""):
-        for key, value in values.items():
-            path = f"{path_prefix}.{key}" if path_prefix else key
-            # Only recurse when the config schema says this mapping is a
-            # nested dataclass. Dict-valued leaf fields (joint limits, motor
-            # config, etc.) must remain one JSON CLI value.
-            is_nested_config = known_fields is not None and any(
-                field.startswith(f"{path}.") for field in known_fields
-            )
-            if isinstance(value, dict) and is_nested_config:
-                yield from iter_values(value, path)
-            else:
-                yield path, value
-
-    for key, value in iter_values(profile_data.get("fields", {})):
+    for key, value in _profile_field_paths(profile_data.get("fields", {}), known_fields):
         if value is None:
             continue
         if known_fields is not None and key not in known_fields:
@@ -391,7 +394,12 @@ def _ensure_no_active_process() -> None:
         raise HTTPException(
             409, f"A '{_active_command}' process is already running (PID {_active_process.pid})"
         )
+    from lerobot.gui.api.robot import robot_page_task
     from lerobot.robots.obs_stream import cleanup_stale_streams
+
+    task = robot_page_task()
+    if task is not None:
+        raise HTTPException(409, f"{task} on the Robot page holds the robot. Wait for it to finish.")
 
     # respect_liveness: this fires mid-session (no GUI-tracked run), where a LIVE external writer (a
     # teleop/feeder started outside the GUI) may own the stream — sweeping it would freeze that reader.
@@ -405,6 +413,11 @@ def is_run_active() -> bool:
     """True while a run subprocess (teleop / record / replay / policy) is alive. It owns the
     obs stream, so the data-tab overlay publisher must yield — see gui/api/overlays.py."""
     return _active_process is not None and _active_process.returncode is None
+
+
+def run_owns_robot() -> bool:
+    """True while a run is alive or being launched: it has the robot open, or is about to open it."""
+    return is_run_active() or _launch_lock.locked()
 
 
 _output_log_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gui-output-log")

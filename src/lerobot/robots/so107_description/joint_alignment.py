@@ -87,6 +87,25 @@ LEFT_ARM_ALIGNMENT: dict[str, JointAlignment] = {
     "gripper": JointAlignment(sign=+1.0, offset_deg=-90.00),
 }
 
+
+def gripper_travel(alignment: dict[str, JointAlignment]) -> tuple[float, float]:
+    """This arm's fully open and fully shut gripper commands.
+
+    The gripper's action runs from 0 to 100 over its calibrated range, and the jaws close as S7 rises, so the
+    gripper's alignment sign says which end is shut: a left arm closes toward 100 and a right arm toward 0.
+    Recorded bimanual demos agree (right gripper about 44 open and 5 holding, left about 61 open and 85 holding).
+    """
+    return (0.0, 100.0) if alignment["gripper"].sign > 0 else (100.0, 0.0)
+
+
+def bimanual_gripper_travel() -> dict[str, tuple[float, float]]:
+    """Both grippers of a bimanual SO-107, by the action keys its followers publish."""
+    return {
+        "left_gripper.pos": gripper_travel(LEFT_ARM_ALIGNMENT),
+        "right_gripper.pos": gripper_travel(RIGHT_ARM_ALIGNMENT),
+    }
+
+
 # Canonical "ready" pose in URDF joint-space degrees (S1..S7). Shoulder down,
 # elbow at +60°, wrist at -40° — far from URDF joint limits (±π) so the IK
 # can manoeuvre freely without joint-limit struggle, and well-centered in

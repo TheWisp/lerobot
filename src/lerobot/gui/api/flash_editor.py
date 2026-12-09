@@ -835,6 +835,15 @@ class PrepareDemo(BaseModel):
     id: str
 
 
+def _plan_inputs(profile: dict) -> dict:
+    """The robot profile as a prepared demo depends on it.
+
+    The gripper measurement does not change what a demo does, so measuring the grippers, or a profile saved with an
+    empty measurement, leaves a prepared demo valid.
+    """
+    return {key: value for key, value in profile.items() if key != "gripper_calibration"}
+
+
 class ApplyDemo(BaseModel):
     plan: str = Field(pattern=r"^[0-9a-f]{32}$")
     simulate: bool = True
@@ -1149,7 +1158,9 @@ async def apply_demo(request: ApplyDemo):
         source = json.loads((folder / "source.json").read_text())
         setup = _read_settings()
         profile, _ = _profiles(setup, require_teleop=False)
-        if setup.model_dump(mode="json") != source["setup"] or profile != source["profile"]:
+        if setup.model_dump(mode="json") != source["setup"] or _plan_inputs(profile) != _plan_inputs(
+            source["profile"]
+        ):
             raise ValueError("Setup changed; prepare the demo again")
         if not request.simulate and not profile.get("rest_position"):
             raise ValueError("Save a rest position in the robot profile before running a demo")

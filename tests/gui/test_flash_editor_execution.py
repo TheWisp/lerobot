@@ -107,6 +107,31 @@ async def test_prepare_apply_pins_real_episode_and_uses_shared_camera_worker(pre
 
 
 @pytest.mark.asyncio
+async def test_measuring_the_grippers_leaves_a_prepared_demo_ready_and_its_run_reads_the_measurement(
+    prepared, monkeypatch, tmp_path
+):
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    path = robot_api.ROBOT_PROFILES_DIR / "test.json"
+    profile = json.loads(path.read_text())
+    # Anything else in the profile still asks for the demo to be prepared again.
+    atomic_json(path, {**profile, "rest_position": {"gripper.pos": 1.0}})
+    with pytest.raises(HTTPException, match="Setup changed"):
+        await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    measured = {"gripper.pos": {"open": 0.0, "shut": 100.0, "free_gap": [0.0, 0.1], "jitter": 0.0}}
+    atomic_json(path, {**profile, "gripper_calibration": measured})
+    calls = []
+
+    async def start(request, **kwargs):
+        calls.append(kwargs)
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+        monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+
+    monkeypatch.setattr(flash_tracking, "start_worker", start)
+    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    assert calls[0]["extra"]["demo_execution"]["robot"]["gripper_calibration"] == measured
+
+
+@pytest.mark.asyncio
 async def test_live_camera_and_other_tabs_cannot_stop_or_steer_a_robot_run(prepared, monkeypatch, tmp_path):
     """The live camera's Stop and object controls act only on the live camera, and the editor's
     preview stop never ends a demo, so Apply from another tab is refused rather than stopping it."""

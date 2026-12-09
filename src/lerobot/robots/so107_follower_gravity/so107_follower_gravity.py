@@ -49,8 +49,13 @@ class SO107FollowerGravity(SO107Follower):
         from ..so107_description.gravity import GravityFeedForward
         from ..so107_description.joint_alignment import LEFT_ARM_ALIGNMENT, RIGHT_ARM_ALIGNMENT
 
-        alignment = LEFT_ARM_ALIGNMENT if config.arm == "left" else RIGHT_ARM_ALIGNMENT
-        self.gravity = GravityFeedForward(config.gravity_ff_alpha, alignment)
+        self.alignment = LEFT_ARM_ALIGNMENT if config.arm == "left" else RIGHT_ARM_ALIGNMENT
+        self.gravity = GravityFeedForward(config.gravity_ff_alpha, self.alignment)
+
+    def gripper_travel(self) -> dict[str, tuple[float, float]]:
+        from ..so107_description.joint_alignment import gripper_travel
+
+        return {"gripper.pos": gripper_travel(self.alignment)}
 
     def configure(self) -> None:
         with self.bus.torque_disabled():

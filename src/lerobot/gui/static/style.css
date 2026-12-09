@@ -713,6 +713,18 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 .latency-meta { display: flex; gap: 16px; padding: 4px 8px; font-size: 10px; color: #555; font-family: monospace; }
 .latency-meta span { white-space: nowrap; }
 
+/* Gripper panel: live jaw calls (flash_jaws.js). The state slot keeps its width so the numbers never shift. */
+.jaw-dashboard { flex: 1; display: flex; flex-direction: column; overflow-y: auto; background: #0a0a1a; padding: 8px; gap: 8px; }
+.jaw-help { font-size: 10px; color: #666; padding: 0 4px; }
+#flash-jaws-rows { display: flex; flex-direction: column; gap: 8px; }
+.jaw-row { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; background: #08081a; border: 1px solid #14143a; border-radius: 6px; }
+.jaw-head { display: flex; align-items: baseline; gap: 12px; font-family: monospace; font-size: 11px; color: #888; }
+.jaw-name { color: #ccc; min-width: 110px; }
+.jaw-state { min-width: 80px; font-weight: 600; color: #888; }
+.jaw-state.touching { color: #e74c3c; }
+.jaw-state.free { color: #4fc3f7; }
+.jaw-strip { width: 100%; height: 64px; }
+
 /* Per-camera overlay drawn on top of each live camera tile in the obs
    stream viewer. Small, semi-transparent, top-right corner so it doesn't
    compete with the existing top-left camera-key label. */

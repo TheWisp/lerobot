@@ -170,6 +170,14 @@ class OpenArmFollower(Robot):
         """Commanded motor positions; velocity and torque are feedback-only."""
         return {f"{motor}.pos": float for motor in self.bus.motors}
 
+    def gripper_travel(self) -> dict[str, tuple[float, float]]:
+        # The motors are zeroed with the gripper closed, so it shuts at 0 and opens to the far end of its side's
+        # limit. Recorded right-arm demos agree: the wrist camera shows the jaws apart at -45 and shut on a walnut
+        # at 0. Without a side the limits are the small safety defaults, not the gripper's travel.
+        if self.config.side is None:
+            return {}
+        return {"gripper.pos": (max(self.config.joint_limits["gripper"], key=abs), 0.0)}
+
     @property
     def is_connected(self) -> bool:
         """Check if robot is connected."""
