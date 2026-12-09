@@ -181,6 +181,25 @@ def open_other_cameras(profile, tracked, directory, journal=None, *, log=print):
     return recordings
 
 
+def read_latest(directory):
+    """``(number, time_s)`` of a camera folder's newest complete index line, or None; reads only the index's end."""
+    path = Path(directory) / "images.jsonl"
+    if not path.exists():
+        return None
+    with path.open("rb") as stream:
+        start = max(0, stream.seek(0, 2) - 4096)
+        stream.seek(start)
+        lines = stream.read().split(b"\n")[
+            :-1
+        ]  # After the last newline: a line still being written, or nothing.
+    if start:
+        lines = lines[1:]  # The seek may have cut the first one.
+    if not lines:
+        return None
+    row = json.loads(lines[-1])
+    return row["image"], row["time_s"]
+
+
 def read_index(directory):
     """``[(number, time_s), ...]`` from a camera folder's complete index lines."""
     path = Path(directory) / "images.jsonl"

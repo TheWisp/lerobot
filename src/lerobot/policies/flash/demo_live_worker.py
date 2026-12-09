@@ -14,6 +14,7 @@ from threading import Event, Lock, Thread
 import numpy as np
 
 from lerobot.gui.flash_live_scene import object_evidence
+from lerobot.robots.gripper_calibration import GripperCalibration
 
 from .appearance import Sam3MaskSource
 from .demo_document import atomic_json
@@ -21,6 +22,7 @@ from .demo_execution import POSE_AVAILABLE, DemoRunTracker, PreparedDemoPlan, lo
 from .demo_rest import move_to_rest_position
 from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
+from .jaw_contact import JawContact
 from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
 from .rollout_cameras import open_other_cameras
@@ -45,6 +47,7 @@ class ExecutionLoop:
         rest_position=None,
         journal=None,
         queue_actions=DEFAULT_QUEUE_ACTIONS,
+        gripper_calibration=None,
     ):
         # Six commands cover 200 ms at 30 Hz; start a refill with half left.
         if not isinstance(queue_actions, int) or queue_actions < 2:
@@ -52,6 +55,16 @@ class ExecutionLoop:
         self.queue_actions = queue_actions
         self.robot, self.directory, self.stop_event = robot, directory, stop
         self.journal = journal
+        # The profile's gripper measurement, by action key: each measured gripper is judged every motor tick. One
+        # that cannot be read (saved by hand, or before profiles checked it) goes unjudged: a label never fails a run.
+        self.gripper_calibration, self._jaws = {}, {}
+        for key, value in (gripper_calibration or {}).items():
+            try:
+                self._jaws[key] = JawContact(GripperCalibration.from_dict(value))
+            except (KeyError, TypeError, ValueError):
+                continue
+            self.gripper_calibration[key] = value
+        self.jaw_states = {}
         self.simulate = simulate
         self.rest_position = dict(rest_position or {})
         self.model = robot.cartesian_model()
@@ -134,6 +147,10 @@ class ExecutionLoop:
             self.observations = values
 
     def start(self):
+        # A robot that does not say where its grippers open and shut cannot be measured: nothing to journal.
+        if self.journal and self.robot.gripper_travel():
+            # Which measurement the run's gripper states come from, empty when the profile has none.
+            self.journal.emit("gripper.calibration", grippers=self.gripper_calibration)
         io = self._SimulationRobot(self.state) if self.simulate else self.robot
         if self.journal:
             io = RecordedRobot(io, self.journal)
@@ -164,6 +181,7 @@ class ExecutionLoop:
     def _record_motor_tick(self, tick):
         if self.journal:
             self.journal.emit("control.tick", tick=tick)
+        self._judge_jaws(tick)
         self._motor_trace_total += 1
         self._motor_trace.append(
             {
@@ -175,6 +193,18 @@ class ExecutionLoop:
                 "accepted": dict(tick.receipt.accepted) if tick.receipt and tick.receipt.accepted else None,
             }
         )
+
+    def _judge_jaws(self, tick):
+        """Each measured gripper's state from the command in force and the reading; journaled when it changes."""
+        for key, detector in self._jaws.items():
+            try:
+                call = detector.update(float(tick.effective_action[key]), float(tick.observed[key]))
+            except (KeyError, ValueError):  # No finite command or reading this tick; the run goes on.
+                continue
+            if call.state != self.jaw_states.get(key):
+                self.jaw_states[key] = call.state
+                if self.journal:
+                    self.journal.emit("gripper.state", gripper=key, state=call.state, gap=call.gap)
 
     def _current_observations(self):
         with self.lock:
@@ -536,6 +566,7 @@ def main():
             rest_position=setup["robot"].get("rest_position"),
             journal=journal,
             queue_actions=setup.get("queue_actions", DEFAULT_QUEUE_ACTIONS),
+            gripper_calibration=setup["robot"].get("gripper_calibration"),
         )
         run(
             directory,

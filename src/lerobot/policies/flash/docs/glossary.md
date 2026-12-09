@@ -397,7 +397,8 @@ called.
   object giving a little, makes the jaws "not still" for 5 frames; it does not end touching. Commanding the gripper
   open ends it.
 - **State:** what the GUI shows for a frame: _touching_; _free_ when still and not touching; otherwise _moving_. The
-  Run tab's Gripper panel shows it.
+  Run tab's Gripper panel shows it, and so does FLASH's wrist camera view while a demo is recorded, on the demo's
+  replay, and during and after a run.
 
 The **gripper measurement** sets the travel, the free gap and the noise once per robot profile, with the jaws empty:
 the robot opens each gripper fully, then shuts it fully on nothing, and records what it read at rest. Which

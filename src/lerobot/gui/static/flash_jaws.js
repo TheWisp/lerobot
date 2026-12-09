@@ -1,5 +1,36 @@
 // Run tab's Gripper panel: live jaw calls for the running teleop or record session (/api/run/flash/jaws).
 // One row per gripper: its state, the numbers behind it, and the last seconds of its gap drawn against its level.
+// Also the label FLASH puts on its wrist camera view (showFlashJawLabel).
+function flashGripperName(key) {
+    return key.replace(/\.pos$/, '').replace(/_/g, ' ');
+}
+
+// A wrist camera tile's gripper label: each of `grippers` ([{key, state}]) with its state, or else `reason`.
+// Every gripper goes on every wrist tile, since nothing records which gripper a camera rides on. Rewritten only
+// when it changes, so a player may call it every frame.
+function showFlashJawLabel(tile, grippers, reason) {
+    let element = tile.querySelector(':scope > .flash-jaw-label');
+    const parts = grippers?.length ? grippers.map(g => [flashGripperName(g.key), g.state ?? '–']) : null;
+    const text = parts ? JSON.stringify(parts) : reason || '';
+    if (!text) { element?.remove(); return; }
+    if (element?.dataset.text === text) return;
+    if (!element) {
+        element = document.createElement('div');
+        element.className = 'flash-jaw-label';
+        tile.append(element);
+    }
+    element.dataset.text = text;
+    element.title = parts ? '' : reason;
+    element.classList.toggle('reason', !parts);
+    element.replaceChildren(...(parts ? parts.flatMap(([name, state], i) => {
+        const value = document.createElement('span');
+        value.className = 'flash-jaw-state';
+        value.dataset.state = state;
+        value.textContent = state;
+        return [...(i ? [' · '] : []), `${name}: `, value];
+    }) : [reason]));
+}
+
 const flashJaws = (() => {
     const POLL_MS = 100;
     const COLORS = { touching: '#e74c3c', free: '#4fc3f7', moving: '#666', level: '#f1c40f', band: 'rgba(79,195,247,0.12)', zero: '#222' };
@@ -42,9 +73,7 @@ const flashJaws = (() => {
         }
     }
 
-    function label(key) {
-        return key.replace(/\.pos$/, '').replace(/_/g, ' ');
-    }
+    const label = flashGripperName;
 
     function number(value) {
         return value == null ? '–' : value.toFixed(2);
