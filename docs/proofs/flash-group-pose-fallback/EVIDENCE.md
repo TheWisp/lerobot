@@ -58,6 +58,32 @@ on it. `main` held its last fitted pose, which passed the depth check. The table
 visible ring, so the change shows nothing. The overhead camera cannot show where the ring is. At 870 and 890, `main`'s
 circle sits on empty table.
 
+## How much one replay says
+
+Each row above is one replay. A live recording shows how far one replay can be from the typical result. A gamepad
+covers a ring for about 6 s and only a sliver of the ring stays visible. Both versions were replayed from the image
+where the ring was selected, with exactly the images the live tracker processed, and two small_gicp threads, so
+each run differs slightly. A run is right when at least 80% of the images in a stretch put the ring's centre within
+5 mm of where it lies.
+
+| early image dropped | runs right while covered: `main` | this change | runs right once uncovered: `main` | this change |
+| ------------------- | -------------------------------- | ----------- | --------------------------------- | ----------- |
+| none                | 19 of 31                         | 0 of 31     | 20 of 31                          | 13 of 31    |
+| 2147                | 12 of 12                         | 12 of 12    | 12 of 12                          | 12 of 12    |
+| 2299                | 1 of 12                          | 0 of 12     | 1 of 12                           | 12 of 12    |
+| 2348                | 1 of 12                          | 9 of 12     | 3 of 12                           | 8 of 12     |
+
+The first row alone reads as a regression. Dropping one image 6–13 s earlier, which has nothing to do with the
+fallback, swings either version between 1 and 12 of 12. While the ring is covered, both versions accept poses fitted
+to the visible sliver, and where those land depends on which earlier images the stored surface was built from. Any
+small difference before then changes that, including this change's different decisions while the ring was still
+visible. So a difference of a few images on one clip, like the drill and the clock, is not evidence either way. The
+differences that follow from the rule itself (the cracker box, the ring under the gamepad in 542a, the clock's group)
+are.
+
+This is also the one live run of this change. The ring was lost after the gamepad left it, because a wrong sliver
+pose became the reference that later fits were checked against. That path is the same in both versions.
+
 ## Reproducing
 
 The sweep runs `benchmarks.flash_runtime_benchmark --source-run <run> --settings <settings> --output <dir>` per
