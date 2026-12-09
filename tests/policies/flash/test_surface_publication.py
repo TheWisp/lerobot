@@ -10,6 +10,7 @@ import pytest
 from lerobot.policies.flash.experimental_surface_session import (
     GrowingSurfaceConfig,
     GrowingSurfaceSession,
+    ImageConditionedFit,
     PoseHint,
 )
 from lerobot.policies.flash.surface_grounding import ShapeConfig, WholeSurfaceFit
@@ -245,3 +246,23 @@ def test_insufficient_overlap_checks_fallback_and_rolls_back_filter(wrong_suppor
     assert (result["camera_from_reference"] is None) == wrong_support
     np.testing.assert_array_equal(session.store.points, original)
     assert session.accepted_frame == 0
+
+
+def test_without_a_fit_the_group_pose_is_checked_not_the_prediction(monkeypatch):
+    # Every pose covers too little of this frame's grown silhouette, so the group's
+    # pose is unconfirmed but not contradicted, while the filter's prediction is
+    # contradicted. The pose that would be shown decides how it is checked.
+    session = GrowingSurfaceSession(
+        ShapeConfig(), GrowingSurfaceConfig(min_overlap=0.99, growth_min_overlap=0.99)
+    )
+    session.update(frame(0), 0.0)
+    wrong = np.eye(4)
+    wrong[0, 3] = 0.05
+    session.pose = session.kalman.pose = wrong
+    no_fit = {"reason": "no_observation_compatible_candidate"}
+    monkeypatch.setattr(ImageConditionedFit, "correct_surface_first", lambda *_, **__: (None, no_fit))
+    monkeypatch.setattr(ImageConditionedFit, "correct", lambda *_, **__: (None, no_fit))
+    result = session.update(frame(1, extension=10), 0.1, hint=PoseHint(np.eye(4), "group", 0.1, 0.0, 0))
+    assert result["status"] == "predicted"
+    assert result["diagnostics"]["reason"] == "insufficient_surface_overlap"
+    np.testing.assert_array_equal(result["camera_from_reference"], np.eye(4))
