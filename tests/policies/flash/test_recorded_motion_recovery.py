@@ -107,7 +107,8 @@ def test_ring_fallback_keeps_matching_reference_and_surface_until_normal_correct
     assert recovered["status"] == "observed_candidate"
     assert recovered["details"]["pose_fallback"]["accepted"]
     assert not recovered["details"]["kalman"]["accepted"]
-    assert not recovered["details"]["prediction_geometry"]["accepted"]
+    # No group carries the ring here, so nothing outranks the checked fit.
+    assert recovered["details"]["prediction_geometry"] is None
     assert recovered["accepted_frame"] == before["accepted_frame"]
     assert recovered["map_version"] == before["map_version"]
     np.testing.assert_array_equal(recovered["surface"], before["surface"])

@@ -297,15 +297,17 @@ Code: [`GroupView`](../motion_groups.py#L76) and
 Kalman filter carries the previous pose through camera changes and any usable measured group motion.
 A group can also supply a separate pose hint through the stored object-to-group relation.
 
-With Kalman enabled, measured group motion advances the previous corrected object pose; it does
-not replace it with the group's absolute pose hint. Without usable measured motion, prediction
-keeps the previous world position, compensates for known camera motion, and increases uncertainty.
-Whether a prediction is published depends on the configured support policy and any current
-geometry checks. See [prediction and correction](tracking_pipeline.md#uncertainty-and-correction).
+With Kalman enabled, measured group motion advances the previous corrected object pose. Without
+usable measured motion, prediction keeps the previous world position, compensates for known camera
+motion, and increases uncertainty. The prediction is the filter's prior and a fit's fallback
+starting pose; it is never published. When no fit is published, the pose shown is the group's
+pose hint, if it passes the current geometry checks, and the filter predicts the next frame from
+it. An object bound to no group then has no pose. See
+[prediction and correction](tracking_pipeline.md#uncertainty-and-correction).
 
 A prediction and a fit's [starting pose](#local-surface-fitting) need not be the same: the starting
-pose can instead come from current image matches. Publishing a predicted pose does not mean the
-object was measured this frame.
+pose can instead come from current image matches. A `predicted` result is the group's pose; it
+does not mean the object was measured this frame.
 
 Code: [`PoseKalmanFilter.predict`](../surface_kalman.py#L113),
 [`ObjectGroupAssociation.query`](../object_group_association.py#L129), and
@@ -325,20 +327,20 @@ correction. The optional `reset_on_geometry_conflict` setting instead permits a 
 measured geometry contradicts the prior.
 
 The fused pose can differ from both input poses, so it must pass the geometry checks again.
-If it fails, the tracker restores the prior filter state. A prediction that passes the current
-checks takes precedence. When the prediction also fails, the already checked surface-fit pose
-becomes the published pose and the filter's starting pose for the next frame. This fitted-pose
-fallback keeps the prediction's covariance unchanged and retains the previous accepted image
-and its pose. It does not grow or refresh the stored surface. A subsequent ordinary accepted
+If it fails, the tracker restores the prior filter state. The group's pose hint takes precedence
+if it passes the current checks. When it fails too, or no group carries the object, the already
+checked surface-fit pose becomes the published pose and the filter's starting pose for the next
+frame. Both fallbacks keep the prediction's covariance unchanged. The fitted-pose fallback also
+retains the previous accepted image and its pose. It does not grow or refresh the stored surface. A subsequent ordinary accepted
 correction can update the image and surface again. The legacy comparison setting
 `allow_fitted_pose_fallback = false` suppresses this fallback.
 These checks test compatibility with measured geometry, not unique or correct 6D pose.
-When neither a fit nor a prediction passes the applicable checks, the result is lost.
+When neither a fit nor the group's pose passes the applicable checks, the result is lost.
 
 Code: [`PoseKalmanFilter.correct`](../surface_kalman.py#L168),
 [`_correct`](../surface_kalman.py#L181), and
 [`accept_checked_fit`](../surface_kalman.py#L93);
-[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L985) checks the fused pose.
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L984) checks the fused pose.
 
 ## Accepted observation / reference image
 
@@ -352,7 +354,7 @@ The last accepted image may be older than the previous processed image. Acceptin
 not redefine the fixed [object coordinates](#object-coordinates-and-pose). “Accepted” reports the
 estimator's decision; it is not independent ground-truth verification.
 
-Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1096)
+Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1099)
 stores `accepted_frame`, `accepted_pose`, and `accepted_observation`.
 
 ## Tracking loss and recovery
@@ -364,8 +366,8 @@ different failures.
 An **observed pose** (`observed_candidate`) has passed the current object-observation checks.
 An ordinary accepted correction advances the accepted image; the fitted-pose fallback described
 under [Kalman pose update](#kalman-pose-update) retains that image and the stored surface.
-A **predicted pose** (`predicted`) is available without a newly
-accepted object observation. Publishing a prediction is distinct from recovering an observed pose.
+A **predicted pose** (`predicted`) is the group's pose, published without a newly
+accepted object observation. Publishing it is distinct from recovering an observed pose.
 `lost` means no pose is published, even if an internal estimate is retained. These statuses
 describe estimator decisions, not independent pose accuracy.
 
@@ -374,8 +376,8 @@ a usable current surface observation after all old point tracks disappear. Conve
 segmentation mask alone does not establish an accepted 3D pose.
 
 Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794),
-[`_publish_prediction`](../experimental_surface_session.py#L1179), and
-[`_result`](../experimental_surface_session.py#L1235).
+[`_publish_prediction`](../experimental_surface_session.py#L1182), and
+[`_result`](../experimental_surface_session.py#L1241).
 Design: [initialization and frame sequence](tracking_pipeline.md#initialization-and-frame-sequence).
 
 ## Touching / gripper measurement

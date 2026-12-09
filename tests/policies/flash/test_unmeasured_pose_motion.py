@@ -264,6 +264,10 @@ def test_rendered_controls_with_missing_motion_noise(name):
         assert all(not r["available"] for r in bad)
         assert all(r["map_version"] == rows[WARMUP - 1]["map_version"] for r in bad)
         rows = rows[-3:]
+    if name == "hidden_stationary":
+        # No group carries the object, so nothing is shown while it is hidden.
+        assert not any(r["available"] for r in rows[WARMUP : WARMUP + HIDDEN])
+        rows = rows[:WARMUP] + rows[WARMUP + HIDDEN :]
     for r in rows:
         assert r["available"], (name, r["index"], r["reason"])
         assert r["error"]["median_point_error_mm"] < 5

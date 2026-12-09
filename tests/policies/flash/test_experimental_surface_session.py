@@ -210,10 +210,18 @@ def test_recent_view_budget_keeps_map_and_uses_latest_accepted_measurement(monke
     assert len(tracker._fit_views()) == 2
 
 
-@pytest.mark.parametrize("prior_x", [0.0, 0.1])
-def test_rejected_filter_update_keeps_its_reason_in_session_diagnostics(monkeypatch, prior_x):
+@pytest.mark.parametrize(
+    "prior_x,group_x",
+    [
+        # The prediction passes this frame's checks, but no group carries the object.
+        (0.0, None),
+        (0.1, 0.0),
+        (0.0, 0.1),
+    ],
+)
+def test_rejected_filter_update_keeps_its_reason_in_session_diagnostics(monkeypatch, prior_x, group_x):
     prepare, rgb, depth, mask, k = prepared_frames(monkeypatch)
-    tracker = GrowingSurfaceSession(prepare.shape_config, GrowingSurfaceConfig())
+    tracker = GrowingSurfaceSession(prepare.shape_config, GrowingSurfaceConfig(retain_unobserved_pose=True))
     tracker.update(prepare.prepare(rgb, depth, mask, k, 0), 0.0)
     # Isolate the filter/session boundary: a candidate can pass geometric
     # checks but provide no directional information for the Kalman update.
@@ -226,17 +234,22 @@ def test_rejected_filter_update_keeps_its_reason_in_session_diagnostics(monkeypa
         return correct(pose, np.zeros_like(information), pivot, **kwargs)
 
     monkeypatch.setattr(tracker.kalman, "correct", no_information)
-    result = tracker.update(prepare.prepare(rgb, depth, mask, k, 1), 0.1)
-    if prior_x:
-        assert result["camera_from_reference"] is None
-        assert result["status"] == "lost"
-    else:
+    hint = None if group_x is None else PoseHint(transform(x=group_x), "group", 0.1, 0.0, 0)
+    result = tracker.update(prepare.prepare(rgb, depth, mask, k, 1), 0.1, hint=hint)
+    if group_x == 0.0:
         assert result["status"] == "predicted"
         np.testing.assert_allclose(result["camera_from_reference"], np.eye(4))
-    assert result["diagnostics"]["prediction_geometry"]["accepted"] == (prior_x == 0)
+        assert result["diagnostics"]["prediction_geometry"]["accepted"]
+        np.testing.assert_array_equal(tracker.kalman.pose, np.eye(4))
+    else:
+        assert result["camera_from_reference"] is None
+        assert result["status"] == "lost"
+        assert "prediction_geometry" not in result["diagnostics"] or (
+            not result["diagnostics"]["prediction_geometry"]["accepted"]
+        )
+        np.testing.assert_array_equal(tracker.kalman.pose, transform(x=prior_x))
     assert result["diagnostics"]["kalman"]["observable_rank"] == 0
     assert result["diagnostics"]["reason"] == "no_observation_information"
-    np.testing.assert_array_equal(tracker.pose, transform(x=prior_x))
     np.testing.assert_array_equal(tracker.store.points, initial)
     np.testing.assert_array_equal(
         tracker.kalman.covariance, result["diagnostics"]["kalman"]["prior_covariance"]

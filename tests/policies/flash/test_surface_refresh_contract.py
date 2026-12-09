@@ -94,7 +94,11 @@ def test_rejection_cannot_refresh_map_or_reliability_in_shared_session(monkeypat
 
         monkeypatch.setattr(session.kalman, "correct", incorrect_fusion)
     result = session.update(builder.prepare(rgb, depth, mask, k, 1), 0.1)
-    assert result["status"] != "observed_candidate"
+    if failure == "fused_pose":
+        # No group carries the object, so the checked fit is published; it still refreshes nothing.
+        assert result["diagnostics"]["pose_fallback"]["source"] == "checked_surface_fit"
+    else:
+        assert result["status"] != "observed_candidate"
     np.testing.assert_array_equal(session.store.points, before)
     assert session.store.version == version
     assert session.accepted_frame == 0

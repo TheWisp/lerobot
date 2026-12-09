@@ -84,8 +84,8 @@ class GrowingSurfaceConfig:
     max_points: int = 8192
     grow: bool = True
     retain_unobserved_pose: bool = False
-    # Recover a rejected fusion with its checked fit while retaining the
-    # predicted uncertainty, accepted matching image, and stored surface.
+    # Recover a rejected fusion, when the group's pose also fails, with its checked
+    # fit, retaining the predicted uncertainty, accepted matching image, and stored surface.
     allow_fitted_pose_fallback: bool = True
     # Publish the pose an earlier frame's stored surface gives when fitted to the
     # tracker's current surface, so the published pose does not drift as refresh
@@ -963,17 +963,16 @@ class GrowingSurfaceSession:
             fit["reason"] = "measured_empty_space_conflict"
         if candidate is None:
             details["fit"] = fit
-            prior_check = check_pose(self.pose)
+            prior_check = check_pose(hint.camera_from_reference if hint is not None else self.pose)
             if prior_check["geometry_accepted"] and not prior_check["accepted"]:
                 # Too little overlap for a new measurement does not contradict
-                # an existing prediction. It cannot update the filter or map.
+                # the fallback pose. It cannot update the filter or map.
                 return self._publish_prediction(
                     hint, time_s, details, "insufficient_surface_overlap", geometry=fitter
                 )
-            # A failed local solve is not evidence that the independent motion
-            # prediction failed. Check that prediction against this observation
-            # before withholding the pose. It remains a prediction and cannot
-            # update the stored surface or connected image.
+            # A failed local solve is not evidence that the group carrying the
+            # object is wrong. Check its pose against this observation before
+            # withholding the pose. It cannot update the stored surface or image.
             return self._publish_prediction(
                 hint,
                 time_s,
@@ -1002,13 +1001,16 @@ class GrowingSurfaceSession:
             details["kalman"] = correction
             fitted_pose = candidate
             candidate = self.kalman.pose.copy()
+            group_check = None
             if correction["accepted"] and not check_pose(candidate)["accepted"]:
                 self._rollback_correction(kalman_prior, details, "fused_pose_contradicts_observation")
-                # Prefer a prediction supported by this frame. Otherwise use
-                # the already checked fit; never run another solve or relax a
-                # geometry check. Preserve the failed fusion in diagnostics.
-                if self.config.allow_fitted_pose_fallback and not prior_check["accepted"]:
-                    details["prediction_geometry"] = prior_check
+                group_check = check_pose(hint.camera_from_reference) if hint is not None else None
+                # Prefer the pose of the group carrying the object if this frame
+                # supports it. Otherwise use the already checked fit; never run
+                # another solve or relax a geometry check. The prediction is only
+                # the filter's prior, never a published pose of its own.
+                if self.config.allow_fitted_pose_fallback and not (group_check and group_check["accepted"]):
+                    details["prediction_geometry"] = group_check
                     details["pose_fallback"] = self.kalman.accept_checked_fit(fitted_pose)
                     candidate = self.kalman.pose.copy()
                     fitted_fallback = True
@@ -1020,7 +1022,8 @@ class GrowingSurfaceSession:
                     time_s,
                     details,
                     details["kalman"]["reason"],
-                    prediction_check=prior_check,
+                    prediction_check=group_check
+                    or (check_pose(hint.camera_from_reference) if hint is not None else None),
                 )
         accepted_geometry = check_pose(candidate)
         details.update(
@@ -1187,14 +1190,14 @@ class GrowingSurfaceSession:
         """
         details["reason"] = reason
         if self.kalman is not None:
-            # Prediction already propagated the posterior and group-motion
-            # noise. Never replace it with an old absolute group anchor.
-            self.pose = self.kalman.pose.copy()
-            details.update(
-                prediction_source=self.kalman.last_prediction.get("motion_source") or "last_world_pose",
-                prediction_age_s=time_s - self.last_observed_time,
-            )
-            available = hint is not None or self.config.retain_unobserved_pose
+            # The filter's prediction is its prior, not a pose to publish. The
+            # fallback is the pose of the group carrying the object; with no
+            # group there is none, whatever retain_unobserved_pose says.
+            if hint is None:
+                return self._result("lost", time_s, details, available=False)
+            self.pose = hint.camera_from_reference.copy()
+            details.update(prediction_source=hint.source, prediction_age_s=time_s - hint.observed_time_s)
+            available = True
         elif hint is not None and self.pose is not None:
             self.pose = hint.camera_from_reference.copy()
             self.last_supported_time = time_s
@@ -1230,6 +1233,9 @@ class GrowingSurfaceSession:
             details["prediction_geometry"] = check
             if not check["accepted"]:
                 return self._result("lost", time_s, details, available=False)
+        if self.kalman is not None and available:
+            # The next frame predicts from the published group pose.
+            details["pose_fallback"] = self.kalman.accept_checked_fit(self.pose, source=hint.source)
         return self._result("predicted", time_s, details, available=available)
 
     def _result(self, status, time_s, details, *, available=True):

@@ -405,7 +405,7 @@ function drawFlashRejectedPixels(ctx, poses, name='object') {
                 ctx.beginPath(); ctx.moveTo(...axes[0]); ctx.lineTo(...end); ctx.stroke();
             }
             ctx.setLineDash([]);
-            drawFlashPointTag(ctx,axes[0],`${name} (rejected ${kind})`,color,
+            drawFlashPointTag(ctx,axes[0],`${name} (rejected ${kind === 'fit' ? 'fit' : 'group pose'})`,color,
                 kind==='fit'?-27:24);
         }
     }

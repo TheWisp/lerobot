@@ -89,9 +89,11 @@ def test_fully_visible_movement_does_not_freeze_or_lag(rendered_case, mode):
     assert rows[-1]["pose"][0][3] > 0.03
 
 
-def test_stationary_hidden_object_stays_still_and_uncertainty_grows(rendered_case):
+def test_stationary_hidden_object_without_a_group_shows_no_pose_and_uncertainty_grows(rendered_case):
     rows = rendered_case("hidden_stationary")["rows"]
-    assert_accurate(rows)
+    # No group carries the object: its last pose is only the filter's prior while hidden.
+    assert not any(row["available"] for row in rows[WARMUP : WARMUP + HIDDEN])
+    assert_accurate(rows[:WARMUP] + rows[WARMUP + HIDDEN :])
     before = np.array(rows[WARMUP - 1]["covariance"])
     hidden = np.array(rows[WARMUP + HIDDEN - 1]["covariance"])
     assert np.linalg.eigvalsh(hidden - before).min() > 0
@@ -174,7 +176,8 @@ def test_long_hidden_sequence_keeps_memory_and_work_bounded(object_count):
         for i in range(1, 301):
             for session in sessions:
                 result = session.update({**missing, "frame_id": i}, i / 30)
-                assert result["camera_from_reference"] is not None
+                # No group carries these objects, so none is shown while hidden.
+                assert result["camera_from_reference"] is None
                 assert len(session.store.patches) <= config.max_patches + config.max_pending
                 assert len(session.store.points) <= config.max_points
                 assert not session.store.events

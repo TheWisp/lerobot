@@ -5,7 +5,7 @@ fusion or persisted display evidence. Settings are compared separately. Missing
 versions are legacy results, never evidence that the current code produced them.
 """
 
-PIPELINE_VERSION = 1
+PIPELINE_VERSION = 2  # 2: with the filter on, the fallback pose is the group's, never the prediction.
 
 
 def is_current(result):

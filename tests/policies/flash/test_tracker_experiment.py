@@ -411,7 +411,7 @@ def test_retry_connects_to_last_good_image_not_the_unregistered_one(monkeypatch)
     assert tracker.reference is current
 
 
-def test_group_benchmark_publishes_pose_when_mask_and_all_point_support_are_empty(tmp_path):
+def test_group_benchmark_publishes_no_pose_when_no_group_carries_the_hidden_object(tmp_path):
     case = demo(tmp_path)
     file = tmp_path / "masks/000001.json.gz"
     with gzip.open(file, "rt") as stream:
@@ -432,14 +432,16 @@ def test_group_benchmark_publishes_pose_when_mask_and_all_point_support_are_empt
         group_experiment=GroupConfig(),
     )
     rows = [json.loads(line) for line in (tmp_path / "run/frames.jsonl").read_text().splitlines()]
+    # The last pose, moved only by the camera, is the filter's prior and not a
+    # pose to publish, although these methods retain unobserved poses.
     for method in ("group_fixed", "group_growing"):
         obj = rows[1]["objects"]["item"]
-        assert obj[method + "_status"] == "predicted"
+        assert obj[method + "_status"] == "lost"
+        assert obj[method] is None
+        details = obj[method + "_details"]
         expected = np.eye(4)
         expected[0, 3] = -0.02
-        np.testing.assert_allclose(obj[method], expected)
-        details = obj[method + "_details"]
-        assert details["prediction_source"] == "last_world_pose"
+        np.testing.assert_allclose(details["unpublished_camera_from_reference"], expected)
         assert details["map_version_after"] == details["map_version_used"] == 1
         assert not details["group"]["source"]
         assert not details["map_events"]
