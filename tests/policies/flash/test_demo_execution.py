@@ -128,6 +128,7 @@ def motor_robot(robot):
         geometry=robot.geometry,
         cartesian_model=robot.cartesian_model,
         action_features=robot.action_features,
+        gripper_travel=robot.gripper_travel,
         is_connected=False,
         state=state,
         sent=[],

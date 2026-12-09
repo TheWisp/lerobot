@@ -254,7 +254,7 @@ class ProfileData(BaseModel):
     @field_validator("gripper_calibration")
     @classmethod
     def _readable_gripper_calibration(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Only measurements the Robot page and the Run tab panel can read back are saved."""
+        """Only measurements the Robot page, the Run tab panel and a demo run can read back are saved."""
         from lerobot.robots.gripper_calibration import GripperCalibration
 
         for key, entry in value.items():

@@ -3,7 +3,11 @@
 The robot process already publishes each frame's observation and the action it sent to the observation stream.
 A sampler thread reads both, feeds one ``JawContact`` per gripper measured on the Robot page (the profile's
 ``gripper_calibration``), and keeps the last seconds of calls for the Run tab's Gripper panel. The stream is
-best-effort telemetry, so a frame it skips is a frame the panel skips.
+best-effort telemetry, so a frame it skips is a frame the panel skips; a demo run computes its calls from its own
+motor loop instead.
+
+The FLASH editor shows the same calls on its wrist camera view: this sampler's while a demo is recorded, and
+``episode_states`` over a recorded demo's frames.
 """
 
 from __future__ import annotations
@@ -38,6 +42,49 @@ def calibrations(profile: dict) -> dict[str, GripperCalibration]:
         key: GripperCalibration.from_dict(value)
         for key, value in (profile.get("gripper_calibration") or {}).items()
     }
+
+
+def wrist_cameras(profile: dict, tracked: str) -> list[str]:
+    """The cameras a gripper's state is shown on: the ones a demo run records beside the tracked camera.
+
+    FLASH takes each of them to ride on the gripper. Nothing records which gripper a camera rides on, so on a
+    robot with two grippers each of these cameras shows both.
+    """
+    from lerobot.policies.flash.rollout_cameras import other_cameras
+
+    try:
+        configs, _ = other_cameras(profile, tracked)
+    except ValueError:  # A malformed camera entry; a run refuses to start on it and says why.
+        return []
+    return list(configs)
+
+
+def episode_states(dataset, episode: int, measured: dict[str, GripperCalibration]):
+    """``(states, reason)``: each measured gripper's state at every frame of a recorded episode.
+
+    The live detector fed the recorded action and reading of every frame in order, so the same frames are called
+    the same way live and on replay. ``reason`` names the grippers the recording has no command or reading for.
+    """
+    commands = dataset.meta.features.get("action", {}).get("names") or []
+    readings = dataset.meta.features.get("observation.state", {}).get("names") or []
+    keys = [key for key in measured if key in commands and key in readings]
+    missing = [key for key in measured if key not in keys]
+    reason = f"This recording has no command and reading for {', '.join(missing)}" if missing else None
+    if not keys:
+        return {}, reason
+    action = dataset.episode_column("action", episode)
+    state = dataset.episode_column("observation.state", episode)
+    # Both columns are stored as float32, coarser than the float64 the noise was measured in.
+    precision = float(np.finfo(np.float32).eps)
+    states = {}
+    for key in keys:
+        detector = JawContact(measured[key], precision=precision)
+        command, reading = commands.index(key), readings.index(key)
+        states[key] = [
+            detector.update(float(sent[command]), float(read[reading])).state
+            for sent, read in zip(action, state, strict=True)
+        ]
+    return states, reason
 
 
 class Sampler:

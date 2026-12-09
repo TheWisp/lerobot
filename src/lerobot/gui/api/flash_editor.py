@@ -831,6 +831,75 @@ async def demo_trajectory(dataset_id: str, camera: str, episode: int = 0):
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
 
+def _setup_cameras():
+    """``(profile, wrist cameras)`` for the editor's robot profile and tracked camera."""
+    from .flash_jaws import wrist_cameras
+
+    settings = _read_settings()
+    profile, _ = _profiles(settings, require_teleop=False)
+    return profile, wrist_cameras(profile, settings.camera)
+
+
+def _setup_grippers():
+    """``(profile, wrist cameras, measured grippers, reason)``; no reason when there is nothing to show."""
+    from .flash_jaws import NOT_MEASURED, calibrations
+    from .robot import gripper_travel_of
+
+    profile, cameras = _setup_cameras()
+    try:
+        measured = calibrations(profile)
+    except (KeyError, TypeError, ValueError) as exc:
+        return (
+            profile,
+            cameras,
+            {},
+            f"The profile's gripper measurement cannot be read ({exc}); measure it again.",
+        )
+    if measured:
+        return profile, cameras, measured, None
+    # A robot that does not say where its grippers open and shut cannot be measured: nothing to suggest.
+    return profile, cameras, {}, NOT_MEASURED if gripper_travel_of(profile) else None
+
+
+@router.get("/jaws/episode")
+async def episode_jaws(dataset_id: str, episode: int = 0):
+    """The wrist cameras, and each gripper's state at every frame of a recorded demo.
+
+    Judged against the setup's robot profile as measured now, which need not be the profile that recorded it.
+    """
+    dataset = _dataset(dataset_id)
+
+    def read():
+        from .flash_jaws import episode_states
+
+        _, cameras, measured, reason = _setup_grippers()
+        states = {}
+        if measured:
+            states, reason = episode_states(dataset, episode, measured)
+        return {
+            "cameras": cameras,
+            "grippers": [{"key": key, "states": column} for key, column in states.items()],
+            "reason": reason,
+        }
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/jaws/recording")
+async def recording_jaws():
+    """The wrist cameras, and each gripper's latest state in the demo being recorded (the Run tab's sampler)."""
+    from . import flash_jaws
+
+    loop = asyncio.get_running_loop()
+    _, cameras = await loop.run_in_executor(_io, _setup_cameras)
+    sampler, reason = await loop.run_in_executor(flash_jaws._pool, flash_jaws._current)
+    view = sampler.view(float("inf")) if sampler is not None else {"grippers": [], "error": reason}
+    if view["error"]:  # No state to show, only why.
+        return {"cameras": cameras, "grippers": [], "reason": view["error"]}
+    grippers = [{"key": gripper["key"], "state": gripper["state"]} for gripper in view["grippers"]]
+    return {"cameras": cameras, "grippers": grippers, "reason": None}
+
+
 class PrepareDemo(BaseModel):
     id: str
 
@@ -949,6 +1018,30 @@ async def rollouts():
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
 
+def _journal_page(directory, cursor, kind, limit=None):
+    """The run journal's complete events after byte ``cursor`` whose kind starts with ``kind``, up to ``limit``."""
+    path = directory / "events.jsonl"
+    if not path.exists():
+        return {"events": [], "cursor": cursor, "more": False}
+    rows = []
+    with path.open("rb") as stream:
+        stream.seek(cursor)
+        while limit is None or len(rows) < limit:
+            before = stream.tell()
+            line = stream.readline()
+            if not line.endswith(b"\n"):
+                stream.seek(before)
+                break
+            if kind.encode() not in line:  # Cheap: a line of that kind holds its name.
+                continue
+            event = json.loads(line)
+            if event["kind"].startswith(kind):
+                rows.append(event)
+        next_cursor = stream.tell()
+        more = bool(stream.read(1))
+    return {"events": rows, "cursor": next_cursor, "more": more}
+
+
 @router.get("/rollouts/{identity}/events")
 async def rollout_events(
     identity: str,
@@ -957,25 +1050,36 @@ async def rollout_events(
     kind: str = "",
 ):
     def read():
-        directory = _rollout_directory(identity)
-        path = directory / "events.jsonl"
-        if not path.exists():
-            return {"events": [], "cursor": cursor, "more": False}
-        rows = []
-        with path.open("rb") as stream:
-            stream.seek(cursor)
-            while len(rows) < limit:
-                before = stream.tell()
-                line = stream.readline()
-                if not line.endswith(b"\n"):
-                    stream.seek(before)
-                    break
-                event = json.loads(line)
-                if not kind or event["kind"].startswith(kind):
-                    rows.append(event)
-            next_cursor = stream.tell()
-            more = bool(stream.read(1))
-        return {"events": rows, "cursor": next_cursor, "more": more}
+        return _journal_page(_rollout_directory(identity), cursor, kind, limit)
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/rollouts/{identity}/jaws")
+async def rollout_jaws(identity: str, cursor: int = Query(default=0, ge=0)):
+    """The gripper states a demo run journaled after byte ``cursor``, for its wrist camera view.
+
+    ``measured`` lists the grippers it judged once the run's measurement line is read (empty: the profile had
+    none; a run on a robot that cannot be measured, or from before gripper states, has no such line).
+    ``changes`` are ``[time_s, key, state]`` on the clock of the run's camera images.
+    """
+
+    def read():
+        from .flash_jaws import NOT_MEASURED
+
+        page = _journal_page(_rollout_directory(identity), cursor, "gripper.")
+        measured, changes = None, []
+        for event in page["events"]:
+            if event["kind"] == "gripper.calibration":
+                measured = list(event["grippers"])
+            elif event["kind"] == "gripper.state":
+                changes.append([event["time_s"], event["gripper"], event["state"]])
+        return {
+            "measured": measured,
+            "reason": NOT_MEASURED if measured == [] else None,
+            "changes": changes,
+            "cursor": page["cursor"],
+        }
 
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
@@ -1016,6 +1120,22 @@ async def rollout_other_cameras(identity: str):
                 for name, directory in _rollout_camera_directories(identity).items()
             ]
         }
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/rollouts/{identity}/other-cameras/latest")
+async def rollout_other_cameras_latest(identity: str):
+    """Each other camera's newest image as ``{name, image, time_s}``, for watching a run in progress."""
+
+    def read():
+        from lerobot.policies.flash.rollout_cameras import read_latest
+
+        cameras = []
+        for name, directory in _rollout_camera_directories(identity).items():
+            image, time_s = read_latest(directory) or (None, None)
+            cameras.append({"name": name, "image": image, "time_s": time_s})
+        return {"cameras": cameras}
 
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
@@ -1271,6 +1391,10 @@ async def execution():
             "pid": _execution_process.pid,
             "returncode": _execution_process.returncode,
             "log_url": f"/api/run/flash/editor/execution/log?pid={_execution_process.pid}",
+            # The rollout a demo run is recording; a rest move has none.
+            "rollout": (
+                _execution_directory.name if _execution_directory.parent == EDITOR_DIR / "rollouts" else None
+            ),
         }
 
     return await asyncio.get_running_loop().run_in_executor(_io, read)

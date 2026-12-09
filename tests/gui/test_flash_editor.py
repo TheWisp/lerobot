@@ -85,10 +85,11 @@ def child_observation_namespace(tmp_path, monkeypatch):
 WRIST_BLUE = (0, 0, 220)
 
 
-def _record_episode(root, frames=10, wrist=False, others=None):
+def _record_episode(root, frames=10, wrist=False, others=None, gripper=None):
     """A demo the editor can open. The wrist stream, when asked for, is flat blue so
     a test can tell its frames from the scene camera's red ones. ``others`` names more
-    cameras, each with its (height, width) and flat colour."""
+    cameras, each with its (height, width) and flat colour. ``gripper`` gives each
+    frame's gripper (command, reading), one frame each."""
     images = {"dtype": "video", "names": ["height", "width", "channels"]}
     features = {
         "observation.state": {"dtype": "float32", "shape": (2,), "names": ["joint.pos", "gripper.pos"]},
@@ -106,14 +107,15 @@ def _record_episode(root, frames=10, wrist=False, others=None):
         use_videos=True,
         features=features,
     )
-    for frame in range(frames):
+    gripper = gripper or [(1, 0)] * frames
+    for frame, (command, reading) in enumerate(gripper):
         rgb = np.zeros((64, 96, 3), dtype=np.uint8)
         rgb[:, :, 0] = (20 + frame * 20) % 256
         rgb[15:30, 20:40, 1] = 200
         values = {
             "task": "move the cube",
-            "observation.state": np.array([frame, 0], dtype=np.float32),
-            "action": np.array([frame, 1], dtype=np.float32),
+            "observation.state": np.array([frame, reading], dtype=np.float32),
+            "action": np.array([frame, command], dtype=np.float32),
             "observation.images.scene": rgb,
         }
         for name, (shape, colour) in others.items():

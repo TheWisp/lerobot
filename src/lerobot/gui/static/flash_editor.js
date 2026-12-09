@@ -212,10 +212,26 @@ async function keepFlashDemo(){
     }catch(error){editorStatus(error.message);}
 }
 function restoreFlashDemoViewer(){
+    clearTimeout(flashEditor.recordingJawsTimer);
     if(flashEditor.viewerHome){
-        flashEditor.viewerHome.replaceWith(document.getElementById('rerun-viewer'));
+        const viewer=document.getElementById('rerun-viewer');
+        for(const label of viewer.querySelectorAll('.flash-jaw-label'))label.remove();
+        flashEditor.viewerHome.replaceWith(viewer);
         flashEditor.viewerHome=null;
     }
+}
+// While a demo is recorded, each wrist camera's tile in the Run viewer carries the gripper's latest state.
+async function pollFlashRecordingJaws(){
+    clearTimeout(flashEditor.recordingJawsTimer);
+    if(!flashEditor.viewerHome)return;
+    try{
+        const data=await editorRequest('/api/run/flash/editor/jaws/recording');
+        if(flashEditor.viewerHome)for(const cell of document.querySelectorAll('#rerun-viewer [data-cam-cell]')){
+            const wrist=data.cameras.includes(cell.dataset.camCell);
+            showFlashJawLabel(cell,wrist?data.grippers:null,wrist?data.reason:null);
+        }
+    }catch(error){console.debug('[FLASH editor] gripper states:',error.message);}
+    if(flashEditor.viewerHome)flashEditor.recordingJawsTimer=setTimeout(pollFlashRecordingJaws,100);
 }
 async function showFlashDemoViewer(){
     if(flashEditor.viewerHome||!flashEditor.visible)return;
@@ -224,7 +240,7 @@ async function showFlashDemoViewer(){
     const viewer=document.getElementById('rerun-viewer');
     flashEditor.viewerHome=document.createComment('shared Run viewer');viewer.replaceWith(flashEditor.viewerHome);
     editorElement('live-host').append(viewer);editorElement('live-host').hidden=false;editorElement('image-host').hidden=true;
-    startObsStreamViewer();
+    startObsStreamViewer();void pollFlashRecordingJaws();
 }
 async function deleteFlashDemo(entry){
     if(!entry||flashEditor.busy||flashEditor.recording)return;
@@ -295,7 +311,7 @@ function openFlashDemoPlayer() {
         editorStatus('This camera was stored as individual images. Record with video enabled to use the shared episode player.');return false;
     }
     // Objects are picked and tracked on one camera; the others (a wrist camera) play beside it.
-    const tiles=new Map([[camera,canvas]]);
+    const tiles=new Map([[camera,canvas]]),figures=new Map();flashEditor.jaws=null;
     for(const [key,feature] of Object.entries(source.cameras)){
         if(key===camera||feature.dtype!=='video')continue;
         const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
@@ -303,7 +319,7 @@ function openFlashDemoPlayer() {
         tile.style.aspectRatio=`${view.width} / ${view.height}`;
         const name=key.replace(/^observation\.images\./,'');view.setAttribute('aria-label',`${name} camera`);
         const caption=document.createElement('figcaption');caption.textContent=name;
-        tile.append(view,caption);editorElement('cameras').append(tile);tiles.set(key,view);
+        tile.append(view,caption);editorElement('cameras').append(tile);tiles.set(key,view);figures.set(name,tile);
     }
     editorElement('cameras').hidden=editorElement('cameras-divider').hidden=tiles.size<2;
     flashEditor.fitCameras?.();
@@ -314,7 +330,7 @@ function openFlashDemoPlayer() {
             if(flashEditor.player!==player)return;
             flashEditor.frame=frame;flashEditor.overlay=evidence;flashEditor.overlaySelection=selection;flashEditor.overlayCamera=camera;editorElement('position').value=frame;
             editorElement('time').textContent=`Frame ${frame} · ${source.length} frames · ${(frame/source.fps).toFixed(2)} s`;
-            showFlashDemoKeyframe();drawFlashDemoMarks();
+            showFlashDemoKeyframe();drawFlashDemoMarks();drawFlashDemoJaws();
         },onHold:held=>{
             if(flashEditor.player!==player)return;
             if(held){
@@ -326,11 +342,25 @@ function openFlashDemoPlayer() {
             }
         },
         onLog:message=>console.debug('[FLASH editor]',message)});
-    flashEditor.player=player;
+    flashEditor.player=player;void loadFlashDemoJaws(player,figures);
     editorElement('position').disabled=false;editorElement('play').disabled=false;
     editorElement('image-host').hidden=false;editorElement('live-host').hidden=true;
     player.open(flashEditor.episode);updateFlashDemoPlaybackRange();player.seek(flashEditor.frame);
     return true;
+}
+async function loadFlashDemoJaws(player,figures){
+    const query=new URLSearchParams({dataset_id:flashEditor.dataset.id,episode:flashEditor.episode});
+    try{
+        const data=await editorRequest('/api/run/flash/editor/jaws/episode?'+query);
+        if(flashEditor.player!==player)return;
+        flashEditor.jaws={...data,tiles:[...figures].filter(([name])=>data.cameras.includes(name)).map(([,tile])=>tile)};
+        drawFlashDemoJaws();
+    }catch(error){console.debug('[FLASH editor] gripper states:',error.message);}
+}
+function drawFlashDemoJaws(){
+    const jaws=flashEditor.jaws;if(!jaws)return;
+    const grippers=jaws.grippers.map(g=>({key:g.key,state:g.states[flashEditor.frame]}));
+    for(const tile of jaws.tiles)showFlashJawLabel(tile,grippers,jaws.reason);
 }
 function updateFlashDemoPlaybackRange(){
     const keys=flashEditor.document?.keyframes,source=flashEditor.source;
@@ -741,6 +771,8 @@ async function pollFlashDemo(){
         await refreshFlashDemoLibrary();
         const execution=flashEditor.execution;
         liveElement('panel').classList.toggle('flash-demo-execution',!!execution.running);
+        if(execution.running&&execution.rollout&&flashEditor.mode==='live'&&flashEditor.previewHome)showFlashRunCameras(execution.rollout);
+        else stopFlashRunCameras();
         if(editorElement('status').textContent==='Failed to fetch')editorStatus('Connected.');
         editorElement('execution').hidden=flashEditor.mode!=='live'||(!execution.running&&execution.returncode===undefined);
         const rest=execution.operation==='rest';
@@ -835,27 +867,82 @@ function flashRolloutImageAt(images,time){
     return low?images[low-1]:null;
 }
 function clearFlashRolloutCameras(){
+    if(flashEditor.runCameras){clearTimeout(flashEditor.runCameras.timer);flashEditor.runCameras=null;}
     flashLive.onShownImage=null;
     liveElement('cameras').replaceChildren();
     liveElement('cameras').hidden=liveElement('cameras-divider').hidden=true;
 }
+function flashRolloutCameraTile(name){
+    const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
+    const image=document.createElement('img');image.alt=`${name} camera`;
+    image.addEventListener('load',()=>{tile.style.aspectRatio=`${image.naturalWidth} / ${image.naturalHeight}`;},{once:true});
+    const caption=document.createElement('figcaption');caption.textContent=name;
+    tile.append(image,caption);liveElement('cameras').append(tile);
+    return {tile,image,caption,shown:undefined};
+}
+// A run's gripper states from its journal: `measured` once the run's measurement line has been read, and each
+// gripper's changes of state as [time_s, state], oldest first. `update` reads only what was added since.
+function flashRunJaws(rollout){
+    const jaws={measured:null,reason:null,changes:{},cursor:0};
+    jaws.update=async()=>{
+        const data=await editorRequest(`/api/run/flash/editor/rollouts/${rollout}/jaws?cursor=${jaws.cursor}`);
+        jaws.cursor=data.cursor;
+        if(data.measured){jaws.measured=data.measured;jaws.reason=data.reason;}
+        for(const [time,key,state] of data.changes)(jaws.changes[key]??=[]).push([time,state]);
+    };
+    jaws.at=time=>(jaws.measured||[]).map(key=>({key,state:time==null?jaws.changes[key]?.at(-1)?.[1]:
+        flashRolloutImageAt(jaws.changes[key]?.map(([t,state])=>[state,t])||[],time)?.[0]}));
+    return jaws;
+}
+function showFlashRunCameras(rollout){
+    if(flashEditor.runCameras?.rollout===rollout)return;
+    stopFlashRunCameras();
+    flashEditor.runCameras={rollout,tiles:new Map(),jaws:flashRunJaws(rollout),timer:null};
+    void pollFlashRunCameras(flashEditor.runCameras);
+}
+function stopFlashRunCameras(){
+    const run=flashEditor.runCameras;if(!run)return;
+    clearTimeout(run.timer);flashEditor.runCameras=null;
+    for(const {tile} of run.tiles.values())tile.remove();
+    liveElement('cameras').hidden=liveElement('cameras-divider').hidden=!liveElement('cameras').children.length;
+}
+async function pollFlashRunCameras(run){
+    try{
+        const [{cameras}]=await Promise.all([
+            editorRequest(`/api/run/flash/editor/rollouts/${run.rollout}/other-cameras/latest`),run.jaws.update()]);
+        if(flashEditor.runCameras!==run)return;
+        const grippers=run.jaws.at(null);
+        for(const camera of cameras){
+            if(camera.image==null)continue;
+            let shown=run.tiles.get(camera.name);
+            if(!shown){
+                shown=flashRolloutCameraTile(camera.name);run.tiles.set(camera.name,shown);
+                liveElement('cameras').hidden=liveElement('cameras-divider').hidden=false;flashEditor.fitRolloutCameras?.();
+            }
+            if(camera.image!==shown.shown){
+                shown.shown=camera.image;
+                shown.image.src=`/api/run/flash/editor/rollouts/${run.rollout}/other-cameras/${encodeURIComponent(camera.name)}/${camera.image}`;
+            }
+            if(run.jaws.measured)showFlashJawLabel(shown.tile,grippers,run.jaws.reason);
+        }
+    }catch(error){console.debug('[FLASH editor] run cameras:',error.message);}
+    if(flashEditor.runCameras===run)run.timer=setTimeout(()=>pollFlashRunCameras(run),100);
+}
 async function showFlashRolloutCameras(entry){
-    const {cameras}=await editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/other-cameras`);
+    const jaws=flashRunJaws(entry.id);
+    const [{cameras}]=await Promise.all([
+        editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/other-cameras`),
+        jaws.update().catch(error=>console.debug('[FLASH editor] gripper states:',error.message))]);
     if(flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
     clearFlashRolloutCameras();
-    const tiles=cameras.filter(camera=>camera.images.length).map(camera=>{
-        const tile=document.createElement('figure');tile.className='flash-editor-camera-tile';
-        const image=document.createElement('img');image.alt=`${camera.name} camera`;
-        image.addEventListener('load',()=>{tile.style.aspectRatio=`${image.naturalWidth} / ${image.naturalHeight}`;},{once:true});
-        const caption=document.createElement('figcaption');caption.textContent=camera.name;
-        tile.append(image,caption);liveElement('cameras').append(tile);
-        return {camera,image,caption,shown:undefined};
-    });
+    const tiles=cameras.filter(camera=>camera.images.length).map(camera=>({camera,...flashRolloutCameraTile(camera.name)}));
     liveElement('cameras').hidden=liveElement('cameras-divider').hidden=!tiles.length;
     if(!tiles.length)return;
     flashEditor.fitRolloutCameras?.();
     flashLive.onShownImage=row=>{
+        const grippers=jaws.measured&&jaws.at(row.time_s);
         for(const tile of tiles){
+            if(grippers)showFlashJawLabel(tile.tile,grippers,jaws.reason);
             const image=flashRolloutImageAt(tile.camera.images,row.time_s);
             // The other cameras stop after the tracked one, so passing a camera's last image means it had stopped.
             const last=tile.camera.images.at(-1);
