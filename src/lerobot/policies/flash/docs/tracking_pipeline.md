@@ -182,8 +182,8 @@ better motion estimate when partial visibility shifts the measured centre.
 It then invokes one numerical solve. The poses visited by
 that solve are proposals, not separate restarts. An invalid lower-cost step
 cannot replace an earlier valid step. No valid step means no
-measured pose. Insufficient overlap can still leave a prediction available if
-it does not contradict the measurements; it cannot update the surface.
+measured pose. Insufficient overlap can still leave the group's pose available
+if it does not contradict the measurements; it cannot update the surface.
 `check_pose` reads measured geometry directly, independently of solver weights,
 residual-array layout and the uncertainty switch. Rechecking a Kalman-adjusted
 pose is necessary because fusion changes its position/orientation.
@@ -504,10 +504,14 @@ growing the surface or changing visibility does not move that origin.
 
 Group motion uses actual 3D point pairs in consecutive frames. Their spread,
 residuals and configured measurement noise determine motion covariance. A group
-prediction advances the previous **corrected** estimate; it does not restore an
-older absolute group pose. With no observation, only prediction runs and its
-covariance grows. No measured motion means a stationary-world prediction,
-compensated for known camera motion, with increasing uncertainty.
+prediction advances the previous **corrected** estimate. With no observation,
+only prediction runs and its covariance grows. No measured motion means a
+stationary-world prediction, compensated for known camera motion, with
+increasing uncertainty. The prediction is the filter's prior and a fit's
+fallback starting pose, never a published pose: when no fit is published, the
+pose shown is the group's pose hint if it passes the applicable checks, and the
+filter predicts the next frame from it. An object bound to no group has no
+pose, whatever `retain_unobserved_pose` says.
 
 `unmeasured_rotation_std_deg_sqrt_s` sets a larger rotation process-noise
 floor when no usable measured group motion advanced the filter, including a
@@ -531,10 +535,10 @@ it is diagnostic, not a publication decision. Large disagreement does not
 automatically increase posterior covariance.
 
 The final fused pose is checked against depth and mask again. If it fails, the
-filter restores its prediction and covariance. A prediction passing the current
-checks takes precedence. When the prediction also fails, the already checked
-fitted pose becomes the published pose and filter pose, subject to any downstream
-group check. This fallback retains the previous accepted image and its pose,
+filter restores its prediction and covariance. The group's pose hint passing
+the current checks takes precedence. When it fails too, or no group carries the
+object, the already checked fitted pose becomes the published pose and filter
+pose, subject to any downstream group check. This fallback retains the previous accepted image and its pose,
 and neither grows nor refreshes the stored surface. It performs no extra
 fit and reuses the cached geometry checks. A filter refusal such as zero
 measurement information does not trigger this fallback.
@@ -549,8 +553,8 @@ map unchanged limits how much an ambiguous fit can alter subsequent fitting,
 but the new internal pose can still influence later estimates.
 
 The legacy comparison setting `allow_fitted_pose_fallback = false` preserves
-loss when both fusion and prediction fail even if the raw fit passed. The default
-publishes no pose when neither the fit nor a prediction passes the applicable checks.
+loss when both fusion and the group's pose fail even if the raw fit passed. The default
+publishes no pose when neither the fit nor the group's pose passes the applicable checks.
 Predictions and rejected corrections never add surface measurements.
 Fresh shared sessions keep the prior for weighted correction; the legacy
 `reset_on_geometry_conflict` option is disabled.

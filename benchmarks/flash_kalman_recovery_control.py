@@ -18,6 +18,7 @@ from lerobot.policies.flash.experimental_surface_session import (
     GrowingSurfaceSession,
     PoseHint,
 )
+from lerobot.policies.flash.surface_correspondence import rigid_fit
 from lerobot.policies.flash.surface_grounding import ShapeConfig
 from lerobot.policies.flash.surface_kalman import MeasuredGroupMotion, PoseKalmanFilter
 from lerobot.policies.flash.surface_tracking import SurfaceTrackingSession
@@ -147,6 +148,7 @@ def run_scene(frames, mode, *, grow=False, config=None, filter_factory=None, pip
         config = replace(config, uncertainty=uncertainty)
     session = GrowingSurfaceSession(shape, config)
     rows = []
+    bound = None  # base_from_reference when the markers' group is bound, at the first frame.
     for frame in frames:
         started = perf_counter()
         # A fresh observation builder deliberately supplies no image matches.
@@ -170,8 +172,11 @@ def run_scene(frames, mode, *, grow=False, config=None, filter_factory=None, pip
         hint = None
         if frame["index"] and "support_points" in frame:
             previous = frames[frame["index"] - 1]
+            # The group's pose as object-group association gives it: the markers' rigid
+            # motion since binding, carrying the object pose stored then, seen from this camera.
+            group = rigid_fit(frames[0]["support_points"], frame["support_points"])
             hint = PoseHint(
-                session.pose,
+                np.linalg.inv(frame["base_from_camera"]) @ group @ bound,
                 "synthetic measured markers",
                 frame["time_s"],
                 frame["time_s"],
@@ -189,6 +194,8 @@ def run_scene(frames, mode, *, grow=False, config=None, filter_factory=None, pip
             prepared, frame["time_s"], hint=hint, base_from_camera=frame.get("base_from_camera")
         )
         update_ms = (perf_counter() - started) * 1000
+        if frame["index"] == 0:
+            bound = frame["base_from_camera"] @ session.pose
         if frame["index"] == 0 and (mode != "current_reset" or filter_factory is not None):
             old = session.kalman
             strict = (filter_factory or StrictPoseKalmanFilter)(

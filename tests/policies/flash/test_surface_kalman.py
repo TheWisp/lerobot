@@ -195,8 +195,9 @@ def test_actual_session_hidden_motion_camera_change_and_reappearance(monkeypatch
     original = session.store.points.copy()
     prior = session.kalman.covariance.copy()
     p = points()
+    # The group's pose, not the prior its motion moved, is what a hidden object shows.
     hint = PoseHint(
-        transform(z=0.5),
+        transform(z=0.025),
         "group",
         0.1,
         0.0,
@@ -205,11 +206,11 @@ def test_actual_session_hidden_motion_camera_change_and_reappearance(monkeypatch
     )
     result = session.update(prepare.prepare(rgb, depth, mask & False, k, 1), 0.1, hint=hint)
     assert result["status"] == "predicted"
-    np.testing.assert_allclose(np.asarray(result["camera_from_reference"])[2, 3], 0.02, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(result["camera_from_reference"])[2, 3], 0.025, atol=1e-9)
     np.testing.assert_array_equal(session.store.points, original)
     assert np.linalg.eigvalsh(session.kalman.covariance - prior).min() > 0
-    # Current depth is actually 30mm farther than initialization. The stale
-    # group position must not prevent this real surface fit from correcting it.
+    # Current depth is actually 30mm farther than initialization. The group's
+    # position must not prevent this real surface fit from correcting it.
     result = session.update(prepare.prepare(rgb, depth + 0.03, mask, k, 2), 0.2)
     assert result["status"] == "observed_candidate"
     assert abs(np.asarray(result["camera_from_reference"])[2, 3] - 0.03) < 0.005
@@ -245,10 +246,18 @@ def test_checked_fit_updates_prediction_without_claiming_measurement_certainty()
     np.testing.assert_allclose(f.pose, camera @ measured)
 
 
-@pytest.mark.parametrize("prediction_supported", [True, False])
-@pytest.mark.parametrize("group_veto", [False, True])
-def test_rejected_fusion_prefers_checked_prediction_then_checked_fit(
-    monkeypatch, prediction_supported, group_veto
+@pytest.mark.parametrize(
+    "group,prediction_x,group_veto",
+    [
+        # A prediction the frame supports is still not a pose of its own.
+        (None, 0.0, False),
+        ("supported", 0.1, False),
+        ("contradicted", 0.0, False),
+        ("contradicted", 0.1, True),
+    ],
+)
+def test_rejected_fusion_prefers_checked_group_pose_then_checked_fit(
+    monkeypatch, group, prediction_x, group_veto
 ):
     prepare, rgb, depth, mask, k = prepared_frames(monkeypatch)
     session = GrowingSurfaceSession(
@@ -260,8 +269,7 @@ def test_rejected_fusion_prefers_checked_prediction_then_checked_fit(
     session.update(prepare.prepare(rgb, depth, mask, k, 0), 0.0)
     surface = session.store.points.copy()
     version = session.store.version
-    if not prediction_supported:
-        session.pose = session.kalman.pose = transform(z=0.1)
+    session.pose = session.kalman.pose = transform(z=prediction_x)
     real_correct = session.kalman.correct
 
     def bad_fusion(*args, **kwargs):
@@ -271,41 +279,38 @@ def test_rejected_fusion_prefers_checked_prediction_then_checked_fit(
         return result
 
     # Force only the fused result to contradict depth. The fitter and every
-    # candidate/prediction acceptance check still consume actual RGB-D geometry.
+    # candidate/group acceptance check still consume actual RGB-D geometry.
     monkeypatch.setattr(session.kalman, "correct", bad_fusion)
+    group_pose = {None: None, "supported": np.eye(4), "contradicted": transform(z=0.1)}[group]
     result = session.update(
         prepare.prepare(rgb, depth, mask, k, 1),
         0.1,
-        hint=PoseHint(np.eye(4), "group", 0.1, 0.0, 0) if group_veto else None,
+        hint=None if group_pose is None else PoseHint(group_pose, "group", 0.1, 0.0, 0),
         candidate_check=(lambda *_: (False, {})) if group_veto else None,
     )
-    vetoed_fit = group_veto and not prediction_supported
     assert result["diagnostics"]["kalman"]["reason"] == (
-        "surface_group_disagreement" if vetoed_fit else "fused_pose_contradicts_observation"
+        "surface_group_disagreement" if group_veto else "fused_pose_contradicts_observation"
     )
     assert not result["diagnostics"]["kalman"]["accepted"]
     assert session.store.version == version
     np.testing.assert_array_equal(session.store.points, surface)
-    if vetoed_fit:
+    assert session.accepted_frame == 0
+    prior_covariance = session.kalman.last_prediction["prior_covariance"]
+    if group_veto:
         assert result["status"] == "lost"
         assert not result["diagnostics"]["pose_fallback"]["accepted"]
-        assert session.accepted_frame == 0
-        np.testing.assert_allclose(session.pose, transform(z=0.1))
-        np.testing.assert_allclose(session.kalman.pose, session.pose)
-        np.testing.assert_allclose(
-            session.kalman.covariance, session.kalman.last_prediction["prior_covariance"]
-        )
-    elif prediction_supported:
-        np.testing.assert_allclose(result["camera_from_reference"], session.kalman.pose)
+        np.testing.assert_allclose(session.kalman.covariance, prior_covariance)
+    elif group == "supported":
+        np.testing.assert_allclose(result["camera_from_reference"], group_pose)
         assert result["status"] == "predicted"
-        assert session.accepted_frame == 0
-        assert "pose_fallback" not in result["diagnostics"]
+        assert result["diagnostics"]["prediction_source"] == "group"
+        assert result["diagnostics"]["pose_fallback"]["source"] == "group"
+        # The next frame predicts from the published group pose, at the prior uncertainty.
+        np.testing.assert_allclose(session.kalman.pose, group_pose)
+        np.testing.assert_array_equal(session.kalman.covariance, prior_covariance)
     else:
-        np.testing.assert_allclose(result["camera_from_reference"], session.kalman.pose)
         assert result["status"] == "observed_candidate"
-        assert result["diagnostics"]["pose_fallback"]["accepted"]
-        assert session.accepted_frame == 0
-        np.testing.assert_array_equal(
-            session.kalman.covariance, session.kalman.last_prediction["prior_covariance"]
-        )
-        assert abs(session.pose[2, 3]) < 0.005
+        assert result["diagnostics"]["pose_fallback"]["source"] == "checked_surface_fit"
+        assert np.abs(np.asarray(result["camera_from_reference"])[:3, 3]).max() < 0.005
+        np.testing.assert_allclose(result["camera_from_reference"], session.kalman.pose)
+        np.testing.assert_array_equal(session.kalman.covariance, prior_covariance)

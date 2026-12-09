@@ -90,21 +90,21 @@ class PoseKalmanFilter:
         self.pose = state["pose"].copy()
         self.covariance = state["covariance"].copy()
 
-    def accept_checked_fit(self, observation_pose):
-        """Recenter a restored prediction after geometry rejects its fusion.
+    def accept_checked_fit(self, observation_pose, source="checked_surface_fit"):
+        """Recenter the prediction on a published fallback pose: a checked fit or the group's pose.
 
-        The caller must check the fit and reject the prediction first. Keep the
-        pre-correction covariance unchanged in its camera-axis basis. This
-        uncalibrated fallback adopts the checked pose without claiming the
-        rejected fusion's confidence or inventing additional uncertainty from
-        its pose disagreement. Subsequent prediction starts from this pose.
+        The caller must check that pose first. Keep the pre-correction covariance
+        unchanged in its camera-axis basis. This uncalibrated fallback adopts the
+        pose without claiming a rejected fusion's confidence or inventing
+        additional uncertainty from its pose disagreement. Subsequent prediction
+        starts from this pose.
         """
         rotation = Rotation.from_matrix(observation_pose[:3, :3] @ self.pose[:3, :3].T).as_rotvec()
         difference = np.r_[rotation, self.center(observation_pose) - self.center()]
         self.pose = observation_pose.copy()
         return {
             "accepted": True,
-            "source": "checked_surface_fit",
+            "source": source,
             "covariance_policy": "prediction_unchanged",
             "difference": difference.tolist(),
             "calibrated": False,

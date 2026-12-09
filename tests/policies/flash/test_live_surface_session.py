@@ -52,13 +52,13 @@ def test_live_loss_reports_which_measured_geometry_check_rejected_the_fit(check,
     assert loss_reason("predicted", details) is None
 
 
-def test_live_loss_reports_rejected_point_group_prediction():
+def test_live_loss_reports_rejected_group_pose():
     details = {
         "reason": "no_observation_compatible_candidate",
         "hint_source": "object_point_group",
         "prediction_geometry": {"has_visible_overlap": False, "accepted": False},
     }
-    assert loss_reason("lost", details) == "Prediction misses the visible surface"
+    assert loss_reason("lost", details) == "Group pose misses the visible surface"
 
 
 def test_live_loss_reports_motion_filter_rejection_before_prediction_geometry():

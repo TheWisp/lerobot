@@ -35,7 +35,7 @@ def loss_reason(status, details):
         return "Motion-fused pose contradicts current depth"
     prediction = details.get("prediction_geometry")
     check = prediction or (details.get("fit") or {}).get("candidate_check") or {}
-    subject = "Prediction" if prediction else "Fit"
+    subject = "Group pose" if prediction else "Fit"
     if check.get("scene_depth_coherent_protrusion"):
         cause = f"{subject} protrudes into measured empty space"
     elif check.get("has_visible_overlap") is False:
@@ -125,7 +125,7 @@ def object_evidence(result, method):
     details = result.get(method + "_details", {})
     fit = details.get("fit") or {}
     # These are attempted poses, never published estimates. Keep the local fit
-    # separate from the fallback prediction: either may fail a different check.
+    # separate from the fallback group pose: either may fail a different check.
     rejected_poses = (
         {
             "fit": fit.get("rejected_camera_from_reference")
