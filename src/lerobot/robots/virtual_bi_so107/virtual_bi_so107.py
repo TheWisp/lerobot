@@ -171,6 +171,12 @@ class VirtualBiSO107Follower(Robot):
     def action_features(self) -> dict[str, type]:
         return self._motors_ft
 
+    def gripper_travel(self) -> dict[str, tuple[float, float]]:
+        # The real follower's: these arms stand in for it, though a perfect tracker's jaws never stop short.
+        from lerobot.robots.so107_description.joint_alignment import bimanual_gripper_travel
+
+        return bimanual_gripper_travel()
+
     @property
     def is_connected(self) -> bool:
         return self.left_arm.is_connected and self.right_arm.is_connected

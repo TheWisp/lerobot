@@ -11,13 +11,14 @@ import os
 import platform
 import shlex
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import cv2
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from lerobot.gui.config_paths import gui_config_dir
 
@@ -248,6 +249,20 @@ class ProfileData(BaseModel):
     fields: dict[str, Any] = {}
     cameras: dict[str, dict[str, Any]] = {}
     rest_position: dict[str, float] = {}
+    gripper_calibration: dict[str, dict[str, Any]] = {}  # GripperCalibration.to_dict() by action key.
+
+    @field_validator("gripper_calibration")
+    @classmethod
+    def _readable_gripper_calibration(cls, value: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Only measurements the Robot page, the Run tab panel and a demo run can read back are saved."""
+        from lerobot.robots.gripper_calibration import GripperCalibration
+
+        for key, entry in value.items():
+            try:
+                GripperCalibration.from_dict(entry)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(f"The gripper measurement for {key} cannot be read: {exc!r}") from exc
+        return value
 
 
 class RenameRequest(BaseModel):
@@ -1146,19 +1161,40 @@ async def identify_arm(request: IdentifyArmRequest) -> dict:
 # ============================================================================
 
 
-def _make_robot_from_profile(profile: dict):
-    """Instantiate a Robot from GUI profile data (no subprocess).
+def _motor_config_fields(profile: dict) -> dict:
+    """The profile's fields as a session's launch passes them on, less every camera.
 
-    Builds the correct RobotConfig via draccus type dispatch, skipping cameras
-    (not needed for motor-only operations like rest position).
+    Profiles keep fields their robot config has since dropped, at any depth (an OpenArm2 arm's config is nested
+    in the bimanual one); the launch skips those, and so must a robot built here. Cameras are left out at every
+    depth: nothing built here uses them, and opening one could take it from a session.
+    """
+    from .run import _get_known_fields, _profile_field_paths
+
+    known = _get_known_fields(profile["type"], "robot")
+    fields: dict = {}
+    for path, value in _profile_field_paths(profile.get("fields", {}), known):
+        names = path.split(".")
+        if value is None or names[-1] == "cameras" or (known is not None and path not in known):
+            continue
+        node = fields
+        for name in names[:-1]:
+            node = node.setdefault(name, {})
+        node[names[-1]] = value
+    return fields
+
+
+def _make_robot_from_profile(profile: dict):
+    """Instantiate a Robot from GUI profile data (no subprocess), for motor-only operations like rest position.
+
+    Builds the correct RobotConfig via draccus type dispatch from ``_motor_config_fields``. Builds only: nothing
+    opens until ``connect()``.
     """
     from lerobot.robots.config import RobotConfig
     from lerobot.robots.utils import make_robot_from_config
 
     _ensure_configs_loaded()
 
-    config_dict = {"type": profile["type"]}
-    config_dict.update(profile.get("fields", {}))
+    config_dict = {"type": profile["type"], **_motor_config_fields(profile)}
 
     import draccus
 
@@ -1175,6 +1211,50 @@ def _disable_torque(device) -> None:
         device.right_arm.bus.disable_torque()
     else:
         raise RuntimeError(f"Cannot disable torque: unsupported device type {type(device).__name__}")
+
+
+# ============================================================================
+# What holds the robot
+# ============================================================================
+
+# The Robot page's moves open the robot, so they take turns on one worker.
+_robot_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gui-robot-move")
+_robot_task: str | None = None  # The move running now, named for whoever is refused meanwhile.
+
+
+def robot_page_task() -> str | None:
+    """What on the Robot page has a robot open right now, or None. A run must not open it meanwhile."""
+    if _robot_task is not None:
+        return _robot_task
+    if _rest_recording_robot is not None:
+        return "Recording a rest position"
+    if _trajectory_recording_robot is not None:
+        return "Recording a trajectory"
+    return None
+
+
+def _refuse_while_a_run_has_the_robot() -> None:
+    from lerobot.gui.api.run import run_owns_robot
+
+    if run_owns_robot():
+        raise HTTPException(409, "A run is in progress and owns the robot. Stop it first.")
+
+
+async def _hold_robot(task: str, work, *args) -> dict:
+    """Run ``work(*args)`` on the robot's worker as ``task``, refusing while a run or another task has the robot.
+
+    The checks and the claim run with no await between them, so two requests cannot both get through.
+    """
+    global _robot_task
+    _refuse_while_a_run_has_the_robot()
+    holder = robot_page_task()
+    if holder is not None:
+        raise HTTPException(409, f"{holder} holds the robot. Finish it first.")
+    _robot_task = task
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_robot_pool, work, *args)
+    finally:
+        _robot_task = None
 
 
 def _do_start_rest_recording(profile: dict) -> dict:
@@ -1274,6 +1354,7 @@ class RestPositionMoveRequest(BaseModel):
 @router.post("/start-rest-recording")
 async def start_rest_recording_endpoint(req: RestPositionRecordRequest) -> dict:
     """Connect to robot and disable torque so user can move it to rest pose."""
+    _refuse_while_a_run_has_the_robot()
     loop = asyncio.get_event_loop()
     result = await loop.run_in_executor(None, _do_start_rest_recording, req.robot)
     if result["status"] == "error":
@@ -1304,10 +1385,90 @@ async def move_to_rest_position_endpoint(req: RestPositionMoveRequest) -> dict:
     """Connect to robot, smoothly move to rest position, disconnect."""
     if not req.rest_position:
         raise HTTPException(400, "rest_position is empty")
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        None, _do_move_to_rest_position, req.robot, req.rest_position, req.duration_s
+    result = await _hold_robot(
+        "Moving to the rest position", _do_move_to_rest_position, req.robot, req.rest_position, req.duration_s
     )
+    if result["status"] == "error":
+        raise HTTPException(500, result["message"])
+    return result
+
+
+# ============================================================================
+# Gripper measurement
+# ============================================================================
+
+_travel_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gui-gripper-travel")
+
+
+def gripper_travel_of(profile: dict) -> dict[str, tuple[float, float]]:
+    """Where each gripper of the profile's robot opens and shuts, asked of the robot built but never connected.
+
+    Empty when the robot does not say, or cannot be built here, in which case it cannot be measured here either.
+    """
+    try:
+        return _make_robot_from_profile(profile).gripper_travel()
+    except Exception:
+        logger.exception("Cannot build %s to ask where its grippers open and shut", profile.get("type"))
+        return {}
+
+
+class GripperTravelRequest(BaseModel):
+    robot: dict[str, Any]
+
+
+@router.post("/gripper-travel")
+async def gripper_travel_endpoint(req: GripperTravelRequest) -> dict:
+    """Where the page's robot's grippers open and shut; empty when it cannot be measured, so the page hides Measure."""
+    travel = await asyncio.get_running_loop().run_in_executor(_travel_pool, gripper_travel_of, req.robot)
+    return {"travel": {key: list(ends) for key, ends in travel.items()}}
+
+
+def _do_measure_grippers(name: str, profile: dict) -> dict:
+    """Connect, measure every gripper with empty jaws, disconnect, and save the result into profile ``name``.
+
+    Runs on the robot's worker. The robot is built from the page's profile, as the rest-position buttons do; only
+    ``gripper_calibration`` is written back, onto the profile as it is on disk once the measurement is done.
+    """
+    from lerobot.robots.gripper_calibration import measure_grippers
+
+    try:
+        robot = _make_robot_from_profile(profile)
+    except Exception as e:
+        logger.exception("Failed to build the robot to measure its grippers")
+        return {"status": "refused", "message": f"Cannot build {profile.get('type')} here: {e}"}
+    if not robot.gripper_travel():
+        return {
+            "status": "refused",
+            "message": f"{robot.name} does not say where its grippers open and shut.",
+        }
+    try:
+        robot.connect()
+        measured = {key: m.to_dict() for key, m in measure_grippers(robot).items()}
+    except Exception as e:
+        logger.exception("Failed to measure the grippers")
+        return {"status": "error", "message": str(e)}
+    finally:
+        with contextlib.suppress(Exception):
+            if robot.is_connected:
+                robot.disconnect()
+    saved = _read_profile(ROBOT_PROFILES_DIR, name)
+    saved["gripper_calibration"] = measured
+    _write_profile(ROBOT_PROFILES_DIR, ProfileData(**saved))
+    return {"status": "ok", "gripper_calibration": measured}
+
+
+class GripperMeasureRequest(BaseModel):
+    robot: dict[str, Any]
+
+
+@router.post("/profiles/{name}/measure-grippers")
+async def measure_grippers_endpoint(name: str, req: GripperMeasureRequest) -> dict:
+    """Open and then shut each gripper on nothing, and save what it read to the profile."""
+    if not (ROBOT_PROFILES_DIR / f"{name}.json").exists():
+        raise HTTPException(404, f"Profile '{name}' is not saved yet. Save it before measuring its grippers.")
+    result = await _hold_robot("Measuring the grippers", _do_measure_grippers, name, req.robot)
+    if result["status"] == "refused":
+        raise HTTPException(400, result["message"])
     if result["status"] == "error":
         raise HTTPException(500, result["message"])
     return result
@@ -1513,6 +1674,7 @@ async def trajectory_meta_endpoint(name: str) -> dict:
 async def start_trajectory_recording_endpoint(req: TrajectoryRecordRequest) -> dict:
     if not req.rest_position:
         raise HTTPException(400, "rest_position is required — record a rest pose first")
+    _refuse_while_a_run_has_the_robot()
     loop = asyncio.get_event_loop()
     result = await loop.run_in_executor(
         None, _do_start_trajectory_recording, req.robot, req.rest_position, req.fps
@@ -1541,9 +1703,8 @@ async def cancel_trajectory_recording_endpoint() -> dict:
 async def replay_trajectory_endpoint(req: TrajectoryReplayRequest) -> dict:
     if not req.rest_position:
         raise HTTPException(400, "rest_position is required — set one before replay")
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        None, _do_replay_trajectory, req.robot, req.rest_position, req.profile_name
+    result = await _hold_robot(
+        "Replaying a trajectory", _do_replay_trajectory, req.robot, req.rest_position, req.profile_name
     )
     if result["status"] == "error":
         raise HTTPException(500, result["message"])
@@ -1598,11 +1759,9 @@ async def recover_endpoint(req: RecoverRequest) -> dict:
     (Feetech: clear overload latch via direct ``Torque_Enable=0`` write) to
     non-responders. Returns one report per bus.
 
-    Pre: caller must ensure no active teleop / record / replay session is
-    holding the robot's serial port(s).
+    Refused while a run or another Robot-page task has the robot: recovery must own its serial port(s).
     """
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(None, _do_recover, req.robot)
+    result = await _hold_robot("Recovering the robot", _do_recover, req.robot)
     if result["status"] == "error":
         raise HTTPException(500, result["message"])
     return result
