@@ -108,20 +108,7 @@ def test_accuracy_scores_published_pose_when_internal_pose_differs(monkeypatch):
     assert row["error"]["median_point_error_mm"] == pytest.approx(100)
 
 
-@pytest.mark.parametrize(
-    "fallback",
-    [
-        False,
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="Known limitation: checked fit can be 8.009 mm wrong on a 24-pixel strip",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("fallback", [False, True])
 def test_checked_fit_does_not_publish_wrong_thin_strip_pose(fallback):
     pytest.importorskip("small_gicp")
     pipeline, surface = fallback_config()

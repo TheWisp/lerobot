@@ -958,7 +958,8 @@
             </title>
             <desc id="description">
               Predict with Kalman each frame. Fit the grown surface when current
-              measurements allow it. Check geometry, combine with the prediction
+              measurements allow it. Check geometry and that the image shows
+              enough of the stored surface, combine with the prediction
               using uncertainty, and check geometry again. Fall back to the
               pose of the group carrying the object, then the checked fit, or
               publish no pose. Thin lines lead from
@@ -1323,10 +1324,27 @@
               required. The candidate cannot erase conflicts to pass its own check.
             </p>
             <p>
+              <b>Enough of the stored surface:</b> a fit that passes the gate is
+              still set aside when the image shows too little of S[&lt;t].
+              <code>visible_surface</code> counts the stored points that should
+              face the camera at the fitted pose (<code>facing_points</code>)
+              and how many have a current point on them
+              (<code>seen_points</code>); <code>share</code> is their ratio.
+              Below <code>min_visible_surface_share</code>, or with fewer than
+              <code>min_visible_surface_points</code> seen, the image changes
+              nothing: no Kalman correction, no surface refresh or growth, no
+              new accepted image. The group's pose is published if it passes
+              the current checks, otherwise no pose
+              (<code>too_little_surface_visible</code>). The base is the stored
+              surface as it is on that image, so it moves as the surface grows.
+            </p>
+            <p>
               <b>Tune:</b> <code>depth_tolerance_m</code>,
               <code>free_space_min_supports</code> (default 3),
               <code>min_overlap</code>,
-              <code>max_visible_outlier_fraction</code>. Outline coverage is a
+              <code>max_visible_outlier_fraction</code>,
+              <code>min_visible_surface_share</code>,
+              <code>min_visible_surface_points</code>. Outline coverage is a
               soft preference, not a hard requirement.
             </p>
           </article>
@@ -1361,8 +1379,9 @@
               filter pose. Keep the prediction covariance
               unchanged, retain the previous accepted image and its pose, and
               skip surface refresh/growth. No extra fit is run. Geometry
-              compatibility does not prove the pose is unique or accurate, especially with a thin
-              visible strip or symmetric object.
+              compatibility does not prove the pose is unique or accurate, especially with a
+              partial view or symmetric object. A thin visible strip is set
+              aside before fusion; see the gate above.
             </p>
             <p>
               <b>Limits:</b> uncertainty is a joint 6D covariance, not one

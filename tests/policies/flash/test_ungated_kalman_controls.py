@@ -34,9 +34,10 @@ def test_ungated_rendered_visibility_and_corruption_controls(name):
         assert all(not row["available"] for row in middle)
         assert all(row["map_version"] == rows[WARMUP - 1]["map_version"] for row in middle)
         evaluated = rows[:WARMUP] + rows[WARMUP + HIDDEN :]
-    elif name in ("hidden_motion", "hidden_stationary"):
+    elif name in ("hidden_motion", "hidden_stationary", "partial_stationary"):
         # No observation of hidden motion: evaluate recovery once visible. No
-        # group carries either object, so neither is shown while hidden.
+        # group carries these objects, so none is shown while hidden, nor while
+        # only a strip shows: that is too little of the stored surface.
         assert not any(row["available"] for row in middle)
         evaluated = rows[:WARMUP] + rows[WARMUP + HIDDEN :]
     else:

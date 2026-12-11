@@ -67,6 +67,9 @@ override that evidence. This applies to UFM, LK and future 2D trackers alike.
   before point subsampling, so sampling fewer points does not create holes.
   Mask and depth are not infallible; deciding their reliability remains part of the
   [uncertainty problem](#uncertainty-and-correction).
+- An image that shows too little of the stored surface changes nothing, even
+  when its fit passes the geometry checks. See
+  [too little of the stored surface in view](#too-little-of-the-stored-surface-in-view).
 - Add **measured** new surface only after checking its alignment. Hidden frames
   can update pose through prediction, but provide no new object surface.
 
@@ -534,6 +537,9 @@ The innovation score records disagreement relative to their combined uncertainty
 it is diagnostic, not a publication decision. Large disagreement does not
 automatically increase posterior covariance.
 
+A fit is fused only when the image shows enough of the stored surface; see
+[too little of the stored surface in view](#too-little-of-the-stored-surface-in-view).
+
 The final fused pose is checked against depth and mask again. If it fails, the
 filter restores its prediction and covariance. The group's pose hint passing
 the current checks takes precedence. When it fails too, or no group carries the
@@ -566,8 +572,9 @@ Visibility-aware matching now separates missing/newly visible surface from
 known empty-space conflicts, but imperfect masks, depth and stored geometry can
 still make that distinction wrong. The 25% aggregate allowance is not a pose
 accuracy guarantee.
-The fitted-pose fallback can therefore accept an ambiguous partial view or a
-symmetric wrong pose even though it passes geometry; retaining covariance does
+The fitted-pose fallback can therefore accept an ambiguous partial view that
+[shows enough of the stored surface](#too-little-of-the-stored-surface-in-view), or a
+symmetric wrong pose, even though it passes geometry; retaining covariance does
 not establish the correctness of that pose.
 Noise settings are assumptions, not calibration. Shared evidence
 between group motion and fitting, and errors correlated across time, are not
@@ -588,6 +595,40 @@ wrong is still unresolved.** Rebuilding also does not repair later pose estimate
 reprocess dependent frames offline, or refit the current live observation.
 
 ![Separate patches can be corrected; later dependent poses require reprocessing](assets/tracking_pipeline/surface_revision.png)
+
+### Too little of the stored surface in view
+
+The geometry checks ask whether the current points lie on the stored surface.
+A thin visible sliver of a mostly covered object passes them at a wrong pose:
+every current point lies on the stored surface somewhere. Once accepted, that
+pose corrects the filter, refreshes the stored surface and becomes the last
+accepted image, so later frames start from it.
+
+Before fusion, the tracker therefore counts the reverse: how much of the stored
+surface the image shows. The [visible share](glossary.md#visible-share) is the
+stored points with a current object point within `agreement_m`, divided by the
+stored points that should face the camera at the fitted pose. An image changes
+the tracker only when it shows at least `min_visible_surface_points` stored
+points and at least `min_visible_surface_share` of those that should face the
+camera. Otherwise the fit is set aside: no filter correction, no surface
+refresh or growth, no new accepted image. The group's pose is published if it
+passes the current checks; with no group, or a group pose that fails, the result
+is lost with the reason `too_little_surface_visible`.
+
+The base of the share is the stored surface as it is on that image. It grows
+when accepted images show new parts, and loses points only where an accepted
+image shows a farther surface or a non-object pixel; points hidden by something
+nearer are kept. While the share is below the line nothing is accepted, so the
+stored surface does not change at all.
+
+**Limitations:** the share is measured against the tracker's own stored surface,
+which is not a complete model of the object and can hold wrong points. Edges
+that have turned away still count as facing, so a turned object in full view
+reads below 100%. An object that stays more covered than the line allows gets
+no correction for as long as it stays covered; with no group carrying it, it has
+no pose for that time. The default line is bounded by recordings on both sides
+by a few points of share, not derived from a noise model.
+[Measurements](../../../../../docs/proofs/flash-too-little-visible/EVIDENCE.md).
 
 ## Scope and first experiment
 

@@ -21,6 +21,7 @@ lost results. Predictions supply no new object surface. See the
 - [Object coordinates and pose](#object-coordinates-and-pose)
 - [Stored surface / surface map](#stored-surface--surface-map)
 - [Local surface fitting](#local-surface-fitting)
+- [Visible share](#visible-share)
 - [Object point anchor](#object-point-anchor)
 - [Motion group](#motion-group)
 - [Pose prediction / prior](#pose-prediction--prior)
@@ -150,9 +151,9 @@ centre. Converting a tracker pose for robot use requires the camera-to-base tran
 `base_from_reference = base_from_camera @ camera_from_reference`.
 Camera coordinates, robot-base coordinates, and the fixed object coordinates are distinct.
 
-Code: [`SurfacePatch.points`](../experimental_surface_session.py#L316) converts measured camera
+Code: [`SurfacePatch.points`](../experimental_surface_session.py#L327) converts measured camera
 points into reference coordinates; [`PoseKalmanFilter`](../surface_kalman.py#L70) uses a fixed
-object point. [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794)
+object point. [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L832)
 initializes the fixed coordinates; [`ObjectGroupAssociation.record_observation`](../object_group_association.py#L174)
 composes the camera-to-base transform.
 Design: [persistent coordinates](tracking_pipeline.md#what-persists-between-frames).
@@ -177,8 +178,8 @@ as it was at an earlier frame is kept aside, unchanged by refresh, and fitted to
 current stored surface where the tracker's pose places it; that fit's pose is published
 ([`EarlierFramePose`](../earlier_frame_pose.py#L48)). Tracking keeps using the fit's own pose.
 
-Code: [`SurfacePatch`](../experimental_surface_session.py#L307) and
-[`SurfaceStore`](../experimental_surface_session.py#L320), and
+Code: [`SurfacePatch`](../experimental_surface_session.py#L318) and
+[`SurfaceStore`](../experimental_surface_session.py#L331), and
 [`RefreshingSurfaceStore`](../surface_refresh.py#L27).
 
 ## Local surface fitting
@@ -197,6 +198,8 @@ make its own pose pass. Image matches and group motion supply the initial motion
 The default small_gicp solver then fits the object geometry; the selectable `visible_icp` solver
 can also include image/group point residuals. Neither can override reliable mask/depth contradictions. The fitted pose and any
 subsequent Kalman-adjusted pose must both pass the geometry checks before the map can change.
+A fit that passes them is still set aside when the image shows too little of the stored surface;
+see [visible share](#visible-share).
 See the [fitting and publication path](../../../gui/static/flash_architecture.html#surface-fit).
 
 Selecting object points does not itself remove their camera-space position. For example, object
@@ -214,11 +217,50 @@ the two surface means, and start one fit from whichever has lower geometry cost.
 can shift the measured centre, so the original translation remains eligible. Acceptance still
 requires the geometry checks.
 
-Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L879) chooses the starting
+Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L917) chooses the starting
 pose; [`WholeSurfaceFit._solve`](../surface_grounding.py#L743) and
 [`fit_once`](../surface_grounding.py#L757) run one bounded fit;
 [`LibraryMatcher.refine`](../surface_registration.py#L202) supplies the correspondence-distance and
 iteration limits.
+
+## Visible share
+
+**How much of the stored surface that should face the camera the current image shows.** It is
+counted on every image that has a fit, at the fitted pose:
+
+1. A stored point **should face the camera** when its normal points at the camera. The normal is
+   the direction of least spread among the point's ten nearest stored neighbours, turned toward
+   the camera of the patch that holds the point.
+2. Such a point is **seen** when a current object point lies within `agreement_m` of it.
+3. The visible share is the seen count divided by the should-face count.
+
+The base is the [stored surface](#stored-surface--surface-map) as it is on that image, not a
+complete model of the object, so it moves. It grows when accepted images show new parts. It loses
+points only where an accepted image shows a farther surface or a non-object pixel. Points that
+something nearer hides are kept, so the share falls while the object is covered. Edges that have
+turned away still count as facing, so an object in full view can read below 100%.
+
+An image changes the tracker only when it shows at least `min_visible_surface_points` stored
+points and its visible share is at least `min_visible_surface_share`. Otherwise the fit is set
+aside: no [Kalman pose update](#kalman-pose-update), no surface refresh or growth, and no new
+[accepted observation](#accepted-observation--reference-image). The group's pose is published if
+it passes the current checks; otherwise the result is lost with the reason
+`too_little_surface_visible`. No stored point facing the camera, or none seen, counts as too
+little. Setting `min_visible_surface_share` to 0 turns the rule off.
+
+A fit to a thin visible sliver can pass the geometry checks at a wrong pose, because those checks
+ask the reverse question: `min_overlap` is the share of the _current_ points that lie on the
+stored surface, and a sliver lying on it passes at 100%. The visible share asks how much of the
+stored surface the image accounts for.
+
+The counts are recorded as `visible_surface` in the diagnostics of every image that has a fit:
+`stored_points`, `facing_points`, `seen_points`, `share` and `enough`. The share is a measurement
+against the tracker's own stored surface, not an accuracy estimate.
+[Measurements on recordings](../../../../../docs/proofs/flash-too-little-visible/EVIDENCE.md).
+
+Code: [`SurfaceStore.facing_normals`](../experimental_surface_session.py#L354),
+[`GrowingSurfaceSession._visible_surface`](../experimental_surface_session.py#L1153), and the rule in
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L1002).
 
 ## Object point anchor
 
@@ -311,7 +353,7 @@ does not mean the object was measured this frame.
 
 Code: [`PoseKalmanFilter.predict`](../surface_kalman.py#L113),
 [`ObjectGroupAssociation.query`](../object_group_association.py#L129), and
-[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L879).
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L917).
 
 ## Kalman pose update
 
@@ -340,7 +382,7 @@ When neither a fit nor the group's pose passes the applicable checks, the result
 Code: [`PoseKalmanFilter.correct`](../surface_kalman.py#L168),
 [`_correct`](../surface_kalman.py#L181), and
 [`accept_checked_fit`](../surface_kalman.py#L93);
-[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L984) checks the fused pose.
+[`GrowingSurfaceSession.update`](../experimental_surface_session.py#L1038) checks the fused pose.
 
 ## Accepted observation / reference image
 
@@ -354,7 +396,7 @@ The last accepted image may be older than the previous processed image. Acceptin
 not redefine the fixed [object coordinates](#object-coordinates-and-pose). “Accepted” reports the
 estimator's decision; it is not independent ground-truth verification.
 
-Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1099)
+Code: [`GrowingSurfaceSession._remember_observation`](../experimental_surface_session.py#L1180)
 stores `accepted_frame`, `accepted_pose`, and `accepted_observation`.
 
 ## Tracking loss and recovery
@@ -363,7 +405,8 @@ stores `accepted_frame`, `accepted_pose`, and `accepted_observation`.
 Specify what was lost: old point tracks, the mask, usable depth, or an accepted pose. Those are
 different failures.
 
-An **observed pose** (`observed_candidate`) has passed the current object-observation checks.
+An **observed pose** (`observed_candidate`) has passed the current object-observation checks,
+on an image that shows enough of the stored surface ([visible share](#visible-share)).
 An ordinary accepted correction advances the accepted image; the fitted-pose fallback described
 under [Kalman pose update](#kalman-pose-update) retains that image and the stored surface.
 A **predicted pose** (`predicted`) is the group's pose, published without a newly
@@ -375,9 +418,9 @@ Loss of point tracks does not imply loss of segmentation or depth. An object can
 a usable current surface observation after all old point tracks disappear. Conversely, a
 segmentation mask alone does not establish an accepted 3D pose.
 
-Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L794),
-[`_publish_prediction`](../experimental_surface_session.py#L1182), and
-[`_result`](../experimental_surface_session.py#L1241).
+Code: [`GrowingSurfaceSession.update`](../experimental_surface_session.py#L832),
+[`_publish_prediction`](../experimental_surface_session.py#L1263), and
+[`_result`](../experimental_surface_session.py#L1322).
 Design: [initialization and frame sequence](tracking_pipeline.md#initialization-and-frame-sequence).
 
 ## Touching / gripper measurement

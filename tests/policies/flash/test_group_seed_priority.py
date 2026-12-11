@@ -17,6 +17,7 @@ from lerobot.policies.flash.surface_session_config import defaults
 from lerobot.policies.flash.surface_tracking import SurfaceTrackingSession
 from lerobot.policies.flash.surface_uncertainty import PoseUncertaintyConfig
 from lerobot.policies.flash.vision_config import VisionPipelineConfig
+from tests.policies.flash.test_visible_surface import hold_restored_surface
 
 
 @pytest.mark.parametrize(
@@ -83,6 +84,7 @@ def test_visible_object_motion_seeds_one_fit_before_stale_scene_group(fixture_na
     session.accepted_intrinsics = saved["intrinsics"].copy()
     session.last_frame = int(saved["frame_prior"])
     session.last_time = session.last_observed_time = session.last_supported_time = float(saved["time_prior"])
+    hold_restored_surface(session)
 
     reference = saved["surface"][spatial_sample(saved["surface"], 256)]
     group_pose = saved["group_pose"]

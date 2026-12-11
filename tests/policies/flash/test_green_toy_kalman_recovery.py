@@ -17,6 +17,7 @@ from lerobot.policies.flash.experimental_surface_session import GrowingSurfaceCo
 from lerobot.policies.flash.surface_kalman import PoseKalmanFilter
 from lerobot.policies.flash.surface_tracking import SurfaceTrackingSession
 from lerobot.policies.flash.vision_config import VisionPipelineConfig
+from tests.policies.flash.test_visible_surface import hold_restored_surface
 
 
 def checkpoint(gate):
@@ -67,6 +68,7 @@ def checkpoint(gate):
         config.uncertainty,
     )
     session.kalman.covariance = data["prior_covariance"].copy()
+    hold_restored_surface(session)
     target.update(
         step=data["step"],
         point_pairs=(data["source_points"], data["target_points"]),
