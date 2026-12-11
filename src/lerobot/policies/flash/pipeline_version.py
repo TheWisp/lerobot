@@ -5,7 +5,9 @@ fusion or persisted display evidence. Settings are compared separately. Missing
 versions are legacy results, never evidence that the current code produced them.
 """
 
-PIPELINE_VERSION = 2  # 2: with the filter on, the fallback pose is the group's, never the prediction.
+# 2: with the filter on, the fallback pose is the group's, never the prediction.
+# 3: an image that shows too little of the stored surface changes nothing.
+PIPELINE_VERSION = 3
 
 
 def is_current(result):

@@ -61,6 +61,18 @@ def test_live_loss_reports_rejected_group_pose():
     assert loss_reason("lost", details) == "Group pose misses the visible surface"
 
 
+def test_live_loss_reports_too_little_of_the_saved_surface_in_view():
+    details = {"reason": "too_little_surface_visible", "fit": {"rejected_camera_from_reference": []}}
+    assert loss_reason("lost", details) == "Too little of the saved surface is in view"
+    # A group carried the object, and its pose failed this image's checks too.
+    details["prediction_geometry"] = {"geometry_accepted": False, "accepted": False}
+    assert (
+        loss_reason("lost", details)
+        == "Too little of the saved surface is in view; group pose disagrees with measured depth"
+    )
+    assert loss_reason("predicted", details) is None
+
+
 def test_live_loss_reports_motion_filter_rejection_before_prediction_geometry():
     prediction = {"scene_depth_coherent_protrusion": True, "accepted": False}
     assert (

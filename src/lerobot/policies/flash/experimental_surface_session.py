@@ -91,6 +91,13 @@ class GrowingSurfaceConfig:
     # tracker's current surface, so the published pose does not drift as refresh
     # re-saves the surface. Tracking is unchanged.
     pose_from_earlier_frame: bool = False
+    # An image showing less than this share of the stored surface that should face
+    # the camera at the fitted pose changes nothing; the group's pose is published
+    # if it passes the checks. 0 turns the rule off.
+    min_visible_surface_share: float = 0.6
+    # The image must also show at least this many stored points, so a share
+    # counted on a handful of points cannot pass.
+    min_visible_surface_points: int = 12
     uncertainty: PoseUncertaintyConfig = field(
         default_factory=lambda: PoseUncertaintyConfig(
             enabled=True, mode="kalman", max_visible_outlier_fraction=0.25
@@ -135,6 +142,10 @@ class GrowingSurfaceConfig:
                 raise ValueError(f"{name} must be an integer >= 2")
         if min(self.max_points, self.points_per_patch) < 3:
             raise ValueError("a surface needs at least three points")
+        if not 0 <= self.min_visible_surface_share <= 1:
+            raise ValueError("min_visible_surface_share must be in [0, 1]")
+        if type(self.min_visible_surface_points) is not int or self.min_visible_surface_points < 3:
+            raise ValueError("min_visible_surface_points must be an integer >= 3")
         if any(
             type(getattr(self, key)) is not bool
             for key in (
@@ -339,6 +350,33 @@ class SurfaceStore:
             points = points[spatial_sample(points, self.config.max_points)]
         self.points = points
         self.version += 1
+
+    def facing_normals(self):
+        """Normal of every stored point, turned toward the camera of the patch that holds it.
+
+        A normal is the direction of least spread among the point's ten nearest
+        stored neighbours. A surface no patch holds was seen from no known camera,
+        so its normals are zero and none of it faces any camera.
+        """
+        cached = getattr(self, "_facing_normals", None)
+        if cached is not None and cached[0] is self.points:
+            return cached[1]
+        surface = self.points
+        normals = np.zeros((len(surface), 3))
+        held = [(p.points(), p.camera_from_reference) for p in self.patches.values() if p.active]
+        held = [(local, pose) for local, pose in held if len(local)]
+        if len(surface) >= 3 and held:
+            patch_points = np.concatenate([local for local, _ in held])
+            cameras = np.concatenate(
+                [np.broadcast_to(np.linalg.inv(pose)[:3, 3], local.shape) for local, pose in held]
+            )
+            camera = cameras[cKDTree(patch_points).query(surface)[1]]
+            near = surface[cKDTree(surface).query(surface, k=min(10, len(surface)))[1]]
+            near = near - near.mean(1, keepdims=True)
+            normals = np.linalg.eigh(np.einsum("nki,nkj->nij", near, near))[1][:, :, 0]
+            normals = normals * np.sign(np.einsum("ni,ni->n", normals, camera - surface))[:, None]
+        self._facing_normals = (surface, normals)
+        return normals
 
     def add(self, points, pose, frame, *, active=False, fitted_map_version=None, view=None):
         if frame in self.patches:
@@ -961,6 +999,22 @@ class GrowingSurfaceSession:
             fit["rejected_camera_from_reference"] = candidate.tolist()
             candidate = None
             fit["reason"] = "measured_empty_space_conflict"
+        # An image that shows too little of the object changes nothing: a fit to
+        # a thin visible sliver can pass the geometry check at a wrong pose, and
+        # the filter, the stored surface and the last accepted frame would all
+        # carry it forward. The group's pose is published if this frame supports it.
+        if candidate is not None and self.config.min_visible_surface_share > 0:
+            visible = details["visible_surface"] = self._visible_surface(candidate, points)
+            if not visible["enough"]:
+                fit["rejected_camera_from_reference"] = candidate.tolist()
+                details["fit"] = fit
+                return self._publish_prediction(
+                    hint,
+                    time_s,
+                    details,
+                    "too_little_surface_visible",
+                    prediction_check=check_pose(hint.camera_from_reference) if hint is not None else None,
+                )
         if candidate is None:
             details["fit"] = fit
             prior_check = check_pose(hint.camera_from_reference if hint is not None else self.pose)
@@ -1095,6 +1149,33 @@ class GrowingSurfaceSession:
             )
         # Deliberately named candidate: overlap alone is not calibrated reliability.
         return self._result("observed_candidate", time_s, details)
+
+    def _visible_surface(self, pose, current_points):
+        """Count how much of the stored surface this image shows at ``pose``.
+
+        A stored point should face the camera when its normal points at the
+        camera. It is seen when a current object point lies within ``agreement_m``
+        of it. The share is seen over should-face, counted on the stored surface
+        as it is now. Something nearer hides stored points without removing
+        them, so the share falls while the object is covered.
+        """
+        surface = self.store.points
+        camera = np.linalg.inv(pose)[:3, 3]
+        facing = np.einsum("ni,ni->n", self.store.facing_normals(), camera - surface) > 0
+        count, seen = int(facing.sum()), 0
+        if count and len(current_points):
+            distance = cKDTree(current_points).query(move(surface[facing], pose))[0]
+            seen = int((distance <= self.config.agreement_m).sum())
+        share = seen / count if count else 0.0
+        return {
+            "stored_points": len(surface),
+            "facing_points": count,
+            "seen_points": seen,
+            "share": share,
+            # No point facing or seen gives share 0; a handful seen is not a measurement.
+            "enough": seen >= self.config.min_visible_surface_points
+            and share >= self.config.min_visible_surface_share,
+        }
 
     def _remember_observation(self, prepared, prepared_target=None):
         """Save actual RGB-D/mask and its accepted pose for later image matching.

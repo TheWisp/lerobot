@@ -46,6 +46,10 @@ def loss_reason(status, details):
         cause = "Too little overlap with the saved surface"
     else:
         cause = "No pose passed the current image checks"
+    if reason == "too_little_surface_visible":
+        # The fit was set aside. With a group, also say why its pose is not shown.
+        group = f"; {cause[0].lower()}{cause[1:]}" if prediction else ""
+        return "Too little of the saved surface is in view" + group
     return cause
 
 

@@ -100,10 +100,17 @@ def test_stationary_hidden_object_without_a_group_shows_no_pose_and_uncertainty_
     assert len({row["map_version"] for row in rows}) == 1
 
 
-def test_visible_strip_does_not_invent_motion(rendered_case):
+def test_visible_strip_without_a_group_shows_no_pose_and_does_not_invent_motion(rendered_case):
     rows = rendered_case("partial_stationary")["rows"]
-    assert all(row["measurement_count"] for row in rows[WARMUP : WARMUP + HIDDEN])
-    assert_accurate(rows)
+    strip = rows[WARMUP : WARMUP + HIDDEN]
+    assert all(row["measurement_count"] for row in strip)
+    # A 12-pixel strip shows too little of the stored surface to change anything,
+    # and no group carries the object.
+    assert all(row["reason"] == "too_little_surface_visible" for row in strip)
+    assert not any(row["available"] for row in strip)
+    assert len({row["map_version"] for row in rows}) == 1
+    # The pose is back, and right, on the first image that shows the object again.
+    assert_accurate(rows[:WARMUP] + rows[WARMUP + HIDDEN :])
 
 
 def test_supporting_motion_and_camera_movement_are_composed_once(rendered_case):

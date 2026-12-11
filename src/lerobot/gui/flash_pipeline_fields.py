@@ -257,6 +257,20 @@ def pipeline_fields():
                     {"min": 0, "max": 100, "step": 1, "scale": 100},
                 ),
                 (
+                    "surface_experiment.min_visible_surface_share",
+                    "Stored surface an image must show (%)",
+                    "float",
+                    "Counted against the stored surface that should face the camera. An image showing less changes nothing: no filter correction, no surface refresh. The group's pose is shown if it passes the checks. 0 turns the rule off.",
+                    {"min": 0, "max": 100, "step": 1, "scale": 100},
+                ),
+                (
+                    "surface_experiment.min_visible_surface_points",
+                    "Stored points an image must show",
+                    "int",
+                    "With fewer stored points in view the image changes nothing, whatever the percentage.",
+                    {"min": 3, "step": 1},
+                ),
+                (
                     "surface_experiment.local_growth_enabled",
                     "Try local surface growth",
                     "bool",
