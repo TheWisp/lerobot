@@ -1,0 +1,146 @@
+<svg viewBox="0 0 1000 590" xmlns="http://www.w3.org/2000/svg" font-family="system-ui,-apple-system,sans-serif">
+  <defs>
+    <!-- one printed tag in the camera image, 22 px, drawn from its top-left corner -->
+    <g id="tag">
+      <rect width="22" height="22" fill="#f2f2f2" stroke="#3c3" stroke-width="2"/>
+      <rect x="5" y="5" width="7" height="7" fill="#222"/>
+      <rect x="12" y="11" width="5" height="6" fill="#222"/>
+    </g>
+    <!-- one tag lying flat in the 3D view, drawn around its centre -->
+    <g id="tag3d">
+      <polygon points="-9,-4 9,-4 12,4 -12,4" fill="#fff" stroke="#555"/>
+      <polygon points="-4,-2 4,-2 5.5,2 -5.5,2" fill="#222"/>
+    </g>
+  </defs>
+  <rect width="1000" height="590" fill="#fafafa"/>
+
+  <!-- tab bar -->
+  <rect x="10" y="12" width="980" height="34" fill="#e8e8e8" stroke="#888"/>
+  <text x="34" y="34" font-size="14" fill="#444">Data</text>
+  <text x="92" y="34" font-size="14" fill="#444">Model</text>
+  <text x="156" y="34" font-size="14" fill="#444">Run</text>
+  <text x="208" y="34" font-size="14" fill="#444">FLASH</text>
+  <rect x="270" y="16" width="64" height="26" fill="#fff" stroke="#888"/>
+  <text x="302" y="34" font-size="14" font-weight="700" text-anchor="middle">Robot</text>
+
+  <!-- left: robot profiles -->
+  <rect x="10" y="46" width="196" height="532" fill="#f0f0f0" stroke="#888"/>
+  <text x="22" y="72" font-size="13" font-weight="700" fill="#666">ROBOT SETUP</text>
+  <rect x="22" y="84" width="172" height="26" fill="#fff" stroke="#3b6ea5" stroke-width="2"/>
+  <text x="32" y="102" font-size="12" fill="#222">openarm2</text>
+  <rect x="22" y="116" width="172" height="26" fill="#fff" stroke="#ccc"/>
+  <text x="32" y="134" font-size="12" fill="#444">openarm2_right</text>
+  <rect x="22" y="148" width="172" height="26" fill="#fff" stroke="#ccc"/>
+  <text x="32" y="166" font-size="12" fill="#444">so107_left</text>
+
+  <!-- main: the profile editor -->
+  <rect x="206" y="46" width="784" height="532" fill="#fff" stroke="#888"/>
+  <text x="222" y="74" font-size="15" font-weight="700" fill="#222">openarm2</text>
+  <text x="222" y="98" font-size="12" fill="#999">Cameras ▸     Arm Ports ▸     Rest Position ▸     Safe Trajectory ▸     (existing sections, collapsed)</text>
+
+  <!-- the new section -->
+  <rect x="218" y="110" width="760" height="458" fill="#fff4d6" stroke="#b8860b" stroke-width="2"/>
+  <text x="232" y="134" font-size="13" font-weight="700" fill="#7a5a00">CAMERA CALIBRATION ▾</text>
+  <text x="420" y="134" font-size="11.5" fill="#666">left: not calibrated   ·   right: calibrated 30 Nov, revisit miss 4.8 mm   ·   camera: top</text>
+  <text x="964" y="134" font-size="11.5" fill="#7a5a00" text-anchor="end">new section</text>
+
+  <!-- pickers -->
+  <text x="232" y="162" font-size="12.5" fill="#444">Camera</text>
+  <rect x="282" y="146" width="72" height="24" fill="#fff" stroke="#aaa"/>
+  <text x="292" y="163" font-size="12.5" fill="#222">top ▾</text>
+  <text x="374" y="162" font-size="12.5" fill="#444">Arm</text>
+  <rect x="402" y="146" width="50" height="24" fill="#3b6ea5" stroke="#3b6ea5"/>
+  <text x="427" y="163" font-size="12.5" fill="#fff" text-anchor="middle">left</text>
+  <rect x="452" y="146" width="50" height="24" fill="#fff" stroke="#aaa"/>
+  <text x="477" y="163" font-size="12.5" fill="#444" text-anchor="middle">right</text>
+  <text x="524" y="162" font-size="11.5" fill="#999">fingertip found: 6 touches, 3.1 mm   ·   corners: 7</text>
+
+  <!-- pane 1: 3D robot view with the gizmo, fingertip over a board corner -->
+  <rect x="232" y="182" width="300" height="236" fill="#f4f6f8" stroke="#999"/>
+  <text x="242" y="200" font-size="11" font-weight="700" fill="#666">3D ROBOT VIEW · jog</text>
+  <polygon points="330,340 486,340 512,380 304,380" fill="#dcdfe3"/>
+  <rect x="446" y="336" width="26" height="14" fill="#c9ced6" stroke="#999"/>
+  <use href="#tag3d" x="364" y="366"/>
+  <use href="#tag3d" x="402" y="354"/>
+  <use href="#tag3d" x="430" y="370"/>
+  <use href="#tag3d" x="459" y="333"/>
+  <use href="#tag3d" x="346" y="350"/>
+  <use href="#tag3d" x="478" y="368"/>
+  <rect x="262" y="350" width="30" height="20" fill="#b0b8c2" stroke="#6b7480"/>
+  <g stroke="#6b7480" stroke-width="8" stroke-linecap="round" fill="none">
+    <line x1="277" y1="350" x2="300" y2="262"/>
+    <line x1="300" y1="262" x2="394" y2="276"/>
+  </g>
+  <g stroke="#6b7480" stroke-width="5" stroke-linecap="round">
+    <line x1="394" y1="276" x2="398" y2="316"/>
+    <line x1="398" y1="316" x2="402" y2="350"/>
+  </g>
+  <!-- the other arm, holding still -->
+  <rect x="496" y="350" width="26" height="20" fill="#dde1e6" stroke="#b5bcc5"/>
+  <g stroke="#c3c8cf" stroke-width="7" stroke-linecap="round" fill="none">
+    <line x1="509" y1="350" x2="500" y2="268"/>
+    <line x1="500" y1="268" x2="466" y2="262"/>
+    <line x1="466" y1="262" x2="462" y2="300"/>
+  </g>
+  <circle cx="402" cy="352" r="3.5" fill="#f90"/>
+  <g transform="translate(404 312)">
+    <circle r="20" fill="none" stroke="#d4a017" stroke-width="2"/>
+    <line x1="0" y1="0" x2="32" y2="0" stroke="#d33" stroke-width="3"/>
+    <polygon points="32,-4 40,0 32,4" fill="#d33"/>
+    <line x1="0" y1="0" x2="0" y2="-26" stroke="#2a2" stroke-width="3"/>
+    <polygon points="-4,-26 0,-34 4,-26" fill="#2a2"/>
+    <line x1="0" y1="0" x2="-18" y2="17" stroke="#33c" stroke-width="3"/>
+    <polygon points="-22,14 -24,24 -14,21" fill="#33c"/>
+  </g>
+  <text x="242" y="388" font-size="10.5" fill="#666">Drag the handle: the arm walks toward it at a capped</text>
+  <text x="242" y="400" font-size="10.5" fill="#666">speed and holds where it cannot reach. Orange: fingertip.</text>
+  <text x="242" y="412" font-size="10.5" fill="#666">Grey: the right arm, holding still.</text>
+
+  <!-- pane 2: the fixed camera, looking down -->
+  <rect x="544" y="182" width="420" height="236" fill="#2b2f36" stroke="#999"/>
+  <text x="554" y="200" font-size="11" font-weight="700" fill="#cfd5dc">top · live</text>
+  <polygon points="556,376 952,376 922,240 586,240" fill="#4a4f57"/>
+  <!-- six tags placed freely; one sits on a box; one has not been touched -->
+  <rect x="798" y="264" width="38" height="38" fill="#6a717b"/>
+  <use href="#tag" x="668" y="312"/>
+  <use href="#tag" x="760" y="314"/>
+  <use href="#tag" x="806" y="272"/>
+  <use href="#tag" x="836" y="328"/>
+  <use href="#tag" x="726" y="346"/>
+  <use href="#tag" x="884" y="296"/>
+  <!-- touched corners -->
+  <g fill="#3c3" stroke="#063" stroke-width="0.6">
+    <circle cx="668" cy="312" r="3.5"/><circle cx="690" cy="312" r="3.5"/><circle cx="806" cy="272" r="3.5"/>
+    <circle cx="828" cy="294" r="3.5"/><circle cx="828" cy="272" r="3.5"/><circle cx="726" cy="346" r="3.5"/><circle cx="748" cy="346" r="3.5"/>
+  </g>
+  <!-- the arm seen from above, its wrist over the corner being touched: forearm and the back of the wrist, no gripper -->
+  <g stroke="#8b929c" stroke-width="13" stroke-linecap="round">
+    <line x1="614" y1="230" x2="742" y2="298"/>
+  </g>
+  <circle cx="746" cy="300" r="11" fill="#8b929c"/>
+  <!-- the right arm, holding still -->
+  <line x1="956" y1="206" x2="904" y2="234" stroke="#8b929c" stroke-width="13" stroke-linecap="round"/>
+  <circle cx="900" cy="236" r="10" fill="#8b929c"/>
+  <!-- predicted arm outline -->
+  <polygon points="608.6,212.4 763.6,294.6 751.4,317.6 596.4,235.4" fill="none" stroke="#f90" stroke-width="2" stroke-dasharray="5 3"/>
+  <!-- the corner to touch next, drawn over the arm that covers it -->
+  <circle cx="760" cy="314" r="9" fill="none" stroke="#f90" stroke-width="3"/>
+  <text x="774" y="308" font-size="11" font-weight="700" fill="#f90">8</text>
+  <text x="554" y="388" font-size="10.5" fill="#cfd5dc">green: measured tags and touched corners</text>
+  <text x="554" y="400" font-size="10.5" fill="#cfd5dc">orange ring: suggested corner; click another corner to pick it</text>
+  <text x="554" y="412" font-size="10.5" fill="#cfd5dc">orange dashes: the arm's outline where the fit predicts it</text>
+
+  <!-- the one state-derived row -->
+  <rect x="232" y="432" width="732" height="44" fill="#fff" stroke="#3b6ea5" stroke-width="1.5"/>
+  <circle cx="250" cy="454" r="6" fill="#3c3"/>
+  <text x="264" y="450" font-size="13" fill="#222">Touch corner 8 — rest the fingertip on the ringed corner without pushing.</text>
+  <text x="264" y="467" font-size="11.5" fill="#666">7 corners on 3 tags · predicted miss 7.9 mm, target 6 mm</text>
+  <rect x="856" y="440" width="96" height="28" rx="3" fill="#3b6ea5"/>
+  <text x="904" y="459" font-size="13" font-weight="700" fill="#fff" text-anchor="middle">Touch</text>
+
+  <!-- everything else folds away -->
+  <text x="232" y="500" font-size="12" fill="#3b6ea5">show details ▸</text>
+  <text x="330" y="500" font-size="11.5" fill="#999">touches and errors, remove one, walk speed, tag sheet, refit the zeros, verify now, save anyway, end</text>
+  <text x="232" y="526" font-size="11.5" fill="#999">Saved to the arm's calibration file beside its motor calibration; every profile using this arm sees it.</text>
+  <text x="232" y="550" font-size="11.5" fill="#999">Ending the session moves the arms to the rest position (or asks for a safe pose when none is saved), then releases robot and camera.</text>
+</svg>
