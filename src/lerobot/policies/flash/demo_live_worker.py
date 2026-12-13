@@ -210,6 +210,10 @@ class ExecutionLoop:
         with self.lock:
             return dict(self.observations)
 
+    def _entry_gripper(self):
+        issued = self._queue.snapshot().last_issued
+        return float((issued if issued is not None else self.state)[self.model.gripper])
+
     def _reference_locked(self):
         first = self.plan["keyframes"][self.index]
         if first["reference"] == "world":
@@ -261,6 +265,7 @@ class ExecutionLoop:
             # first demo solution also seeds the rest of this new plan.
             max_actions=1 if self._entry_remaining >= self.queue_actions else self.queue_actions,
             include_entry=self._planned is None,
+            entry_gripper=self._entry_gripper(),
         )
         if self.journal:
             self.journal.emit(
@@ -305,7 +310,8 @@ class ExecutionLoop:
         ):
             return  # A gripper change committed the old reference while IK ran.
         actions = planned.actions
-        pending = self._queue.snapshot().pending
+        queued = self._queue.snapshot()
+        pending = queued.pending
         if self._planned is None:
             self._entry_remaining = planned.entry_ticks
         elif not append:
@@ -324,7 +330,11 @@ class ExecutionLoop:
             entry_ticks = self._entry_remaining
             bridge = iter(())
             if entry_ticks:
-                start = {name: float(self.state[name]) for name in remaining[0].action}
+                # Continue from the command already sent, not lagging feedback.
+                # Initial stage entry still uses measured arm positions.
+                start = {
+                    name: float((queued.last_issued or self.state)[name]) for name in remaining[0].action
+                }
                 goal = remaining[0].action
                 bridge = (
                     TimedAction(

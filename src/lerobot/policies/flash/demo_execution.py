@@ -367,7 +367,17 @@ class PreparedDemoPlan:
 
 
 def plan_demo_range(
-    plan, model, index, state, observations, now, *, fps=DEMO_FPS, max_actions=None, include_entry=True
+    plan,
+    model,
+    index,
+    state,
+    observations,
+    now,
+    *,
+    fps=DEMO_FPS,
+    max_actions=None,
+    include_entry=True,
+    entry_gripper=None,
 ):
     """Solve only the requested prefix; keep the rest as a lazy continuation.
 
@@ -399,9 +409,16 @@ def plan_demo_range(
 
     def actions():
         joints = _solve_robot_ik(model, seed.copy(), first_target, float(first["gripper"]))
+        # Preserve the initial solution's existing refinement, but finish it
+        # before emitting the approach. Both the approach endpoint and first
+        # demo sample must use this same final configuration.
+        joints = _solve_robot_ik(model, joints, first_target, float(first["gripper"]))
         tick = 0
         if include_entry:
-            first_gripper = float(state[model.gripper])
+            # Contact blocks the measured jaws before the closing target.
+            # Keep the last command across stages so that contact does not
+            # become an instruction to release. Initial entry uses readback.
+            first_gripper = float(state[model.gripper] if entry_gripper is None else entry_gripper)
             yield TimedAction(tick, _robot_action(model, seed, first_gripper), f"entry:{first['frame']}")
             tick += 1
             for step in range(1, entry_ticks + 1):
@@ -415,7 +432,11 @@ def plan_demo_range(
                 tick += 1
         for i, key in enumerate(range_keys, start=index):
             target = reference @ prepared.reference_tools[i]
-            joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
+            # The approach already ends at the first solved configuration.
+            # Solving that same pose again can move an approximate IK result
+            # further in one tick, creating a jump at the demo boundary.
+            if i != index:
+                joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
             yield TimedAction(
                 tick,
                 _robot_action(model, joints, float(key["gripper"])),
