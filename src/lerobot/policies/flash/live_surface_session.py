@@ -14,6 +14,13 @@ from .vision_config import VisionPipelineConfig
 LIVE_METHOD = "group_growing"
 
 
+def measure_frame_masks(mask_source, frame, roles):
+    start = time.perf_counter()
+    measured = mask_source.masks(frame)
+    masks = {role: measured.get(role, np.zeros(frame.depth.shape, bool)) for role in roles}
+    return frame.frame_id, masks, (time.perf_counter() - start) * 1000
+
+
 class LiveSurfaceSession:
     def __init__(self, settings, mask_source, model=None, kernels=None, search_pool=None):
         self.settings = validate(settings)
@@ -36,11 +43,7 @@ class LiveSurfaceSession:
         )
 
     def measure_masks(self, frame):
-        start = time.perf_counter()
-        measured = self.mask_source.masks(frame)
-        masks = {role: measured.get(role, np.zeros(frame.depth.shape, bool)) for role in self.engine.sessions}
-        elapsed = (time.perf_counter() - start) * 1000
-        return frame.frame_id, masks, elapsed
+        return measure_frame_masks(self.mask_source, frame, self.engine.sessions)
 
     def step(self, frame, *, measured_masks=None, pose_hints=None):
         if measured_masks is None:

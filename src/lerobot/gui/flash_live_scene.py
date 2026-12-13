@@ -7,7 +7,8 @@ import cv2
 import numpy as np
 import orjson
 
-from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION
+from lerobot.policies.flash.live_tracking import tracking_capabilities
+from lerobot.policies.flash.pipeline_version import MOSE3_PIPELINE_VERSION, PIPELINE_VERSION
 from lerobot.policies.flash.result_record import mask_runs, result_summary
 from lerobot.policies.flash.surface_observation import move
 
@@ -212,6 +213,28 @@ def live_scene_result(
     """
     if depth is None:
         depth = scene_depth(frame)
+    if live.method == "mose3":
+        header = {
+            "frame": frame.frame_id,
+            "time_s": frame.source_time_s,
+            "method": live.method,
+            "tracking_method": "mose3",
+            "pipeline_version": MOSE3_PIPELINE_VERSION,
+            "capabilities": tracking_capabilities("mose3", getattr(live, "graph", None)),
+            "graph": live.graph.describe() if getattr(live, "graph", None) else None,
+            "mose3": row.get("mose3"),
+            "mose3_by_object": row.get("mose3_by_object"),
+            "demo_preview": row.get("demo_preview"),
+            "objects": row["objects"],
+            "scene_group_tracks": [],
+            **frame_evidence(row, masks, masks_rle),
+            "image_matches": matches,
+            "depth_processing": depth_processing,
+            "depth_source": depth_source,
+            "depth_filter_revision": frame.depth_filter_revision,
+        }
+        packet = encode_rgbd_scene(frame, header, rgb_format=rgb_format, encoded_rgb=encoded_rgb, depth=depth)
+        return packet, result_summary(header, depth.nbytes)
     objects = {}
     for role, reference in live.engine.references.items():
         track = live.engine.candidates[live.method][role]
@@ -247,6 +270,8 @@ def live_scene_result(
         "frame": frame.frame_id,
         "time_s": frame.source_time_s,
         "method": live.method,
+        "tracking_method": "surface",
+        "capabilities": tracking_capabilities("surface"),
         "pipeline_version": PIPELINE_VERSION,
         "objects": objects,
         "scene_group_tracks": (

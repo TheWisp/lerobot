@@ -21,6 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lerobot.policies.flash.depth_enhancement import preferred_depth_source
 from lerobot.policies.flash.live_surface_io import write_snapshot
+from lerobot.policies.flash.live_tracking import LiveTrackingMethod, tracking_capabilities
+from lerobot.policies.flash.tracking_graph import MoSE3PoseMode, pose_mode_from_options, tracking_graph
 from lerobot.policies.flash.tracking_history import (
     export_episode,
     history_root,
@@ -40,6 +42,11 @@ _directory: Path | None = None
 class TrackingStart(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     engine: Literal["experiment"] = "experiment"
+    tracking_method: LiveTrackingMethod = "surface"
+    rgbd_assistance: bool = True
+    mose3_pose_mode: MoSE3PoseMode = "rgbd"
+    retain_visible_frame: bool = False
+    mose3_window_images: Literal[4, 8] = 4
     pipeline_settings: dict | None = None
     serial: str = ""
     width: int = Field(default=1280, gt=0)
@@ -69,7 +76,12 @@ class TrackingStart(BaseModel):
         from lerobot.policies.flash.surface_session_config import defaults, validate
 
         values = dict(values)
+        values["mose3_pose_mode"] = pose_mode_from_options(values)
+        values["rgbd_assistance"] = values["mose3_pose_mode"] == "rgbd"
         settings = validate(values.get("pipeline_settings") or defaults())
+        if values.get("tracking_method") == "mose3":
+            values["pipeline_settings"] = settings
+            return values
         if VisionPipelineConfig.from_dict(settings["config"]).backend != "surface":
             raise ValueError("Camera inspection requires the shared surface pipeline")
         if settings["surface_experiment"] is None:
@@ -89,15 +101,31 @@ DEMO_RUN_COMMAND = "flash_demo_run"
 
 class TrackingControl(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    action: Literal["freeze", "clear", "select", "clear_history", "depth_filters"]
+    action: Literal[
+        "freeze",
+        "clear",
+        "select",
+        "clear_history",
+        "depth_filters",
+        "rgbd_assistance",
+        "retain_visible_frame",
+        "mose3_inputs",
+    ]
     id: str
     prompt: str = ""
     point: tuple[float, float] | None = None
     frame_id: int | None = None
     depth_processing: dict[Literal["spatial", "temporal", "hole_filling"], bool] | None = None
+    enabled: bool | None = None
 
     @model_validator(mode="after")
     def complete_filter_change(self):
+        if self.action == "mose3_inputs" and self.enabled is None:
+            raise ValueError("Supply whether MoSE3 input debug should be enabled")
+        if self.action == "retain_visible_frame" and self.enabled is None:
+            raise ValueError("Supply whether a visible frame should be retained")
+        if self.action == "rgbd_assistance" and self.enabled is None:
+            raise ValueError("Supply whether RGB-D assistance should be enabled")
         if self.action == "depth_filters" and (
             self.depth_processing is None
             or set(self.depth_processing) != {"spatial", "temporal", "hole_filling"}
@@ -204,12 +232,17 @@ async def start_worker(
 ):
     from . import run
 
-    backend = req.pipeline_settings["config"]["shape"]["registration"]["backend"]
-    await _check_registration_backend(backend)
-    surface = req.pipeline_settings.get("surface_experiment") or {}
-    if surface.get("pose_from_earlier_frame") and backend != "small_gicp":
-        # The earlier frame is registered with small_gicp whatever the fit's backend.
-        await _check_registration_backend("small_gicp")
+    if req.tracking_method == "mose3" and command != LIVE_COMMAND:
+        raise HTTPException(400, "MoSE3 execution requires a prepared demo")
+    if req.tracking_method == "surface":
+        backend = req.pipeline_settings["config"]["shape"]["registration"]["backend"]
+        await _check_registration_backend(backend)
+        surface = req.pipeline_settings.get("surface_experiment") or {}
+        if surface.get("pose_from_earlier_frame") and backend != "small_gicp":
+            # The earlier frame is registered with small_gicp whatever the fit's backend.
+            await _check_registration_backend("small_gicp")
+    graph = tracking_graph(req.tracking_method, pose_mode=req.mose3_pose_mode)
+    capabilities = tracking_capabilities(req.tracking_method, graph)
     async with run._launch_lock:
         run._ensure_no_active_process()
         global _directory
@@ -234,9 +267,15 @@ async def start_worker(
                 # safe-destruct: replace only this application's stopped rolling buffer.
                 shutil.rmtree(recent)
             recent.mkdir(parents=True)
-            from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION
+            from lerobot.policies.flash.pipeline_version import MOSE3_PIPELINE_VERSION, PIPELINE_VERSION
 
-            config = {**req.model_dump(), "pipeline_version": PIPELINE_VERSION}
+            config = {
+                **req.model_dump(),
+                "pipeline_version": MOSE3_PIPELINE_VERSION
+                if req.tracking_method == "mose3"
+                else PIPELINE_VERSION,
+                "capabilities": capabilities,
+            }
             (recent / "config.json").write_text(json.dumps(config))
             (directory / "config.json").write_text(
                 json.dumps(
@@ -259,8 +298,8 @@ async def start_worker(
         await run._launch_subprocess(
             [_python(), "-u", "-m", module, str(_directory)],
             command=command,
-            config=req.model_dump(),
-            output_log=_directory / "output.log" if output_directory else None,
+            config={**req.model_dump(), "capabilities": capabilities},
+            output_log=_directory / "output.log",
         )
         return {"status": "started"}
 
@@ -270,10 +309,17 @@ async def control(req: TrackingControl) -> dict:
     from . import run
 
     proc = run._active_process
-    if run._active_command != LIVE_COMMAND or proc is None or proc.returncode is not None:
+    debug_run = run._active_command == DEMO_RUN_COMMAND and req.action == "mose3_inputs"
+    if (run._active_command != LIVE_COMMAND and not debug_run) or proc is None or proc.returncode is not None:
         raise HTTPException(409, "Open the tracking camera first")
     if req.action == "select" and req.point is None and not req.prompt.strip():
         raise HTTPException(400, "Enter an object name or select a point")
+    if req.action == "rgbd_assistance" and (run._active_config or {}).get("tracking_method") != "mose3":
+        raise HTTPException(400, "Live RGB-D assistance requires MoSE3 tracking")
+    if req.action == "retain_visible_frame" and (run._active_config or {}).get("tracking_method") != "mose3":
+        raise HTTPException(400, "Retaining a visible frame requires MoSE3 tracking")
+    if req.action == "mose3_inputs" and (run._active_config or {}).get("tracking_method") != "mose3":
+        raise HTTPException(400, "Input debug requires MoSE3 tracking")
     if "." in req.prompt:
         raise HTTPException(400, "Select one object; the name must not contain a period")
     try:
@@ -281,6 +327,8 @@ async def control(req: TrackingControl) -> dict:
         await proc.stdin.drain()
     except (BrokenPipeError, ConnectionResetError) as exc:
         raise HTTPException(409, "The tracking process has stopped") from exc
+    if req.action == "retain_visible_frame" and run._active_config is not None:
+        run._active_config["retain_visible_frame"] = req.enabled
     return {"id": req.id}
 
 
@@ -316,6 +364,22 @@ async def stop() -> dict:
     return await run.stop_process()
 
 
+@router.get("/log")
+async def camera_log():
+    directory = _directory
+
+    def read():
+        path = directory / "output.log" if directory else None
+        if path is None or not path.is_file():
+            return {"text": "No camera output yet."}
+        # Bound each poll even if the camera has been running for hours.
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 128 * 1024))
+            return {"text": stream.read().decode("utf-8", errors="replace")}
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
 @router.get("/scene")
 async def scene():
     directory = _directory
@@ -327,6 +391,46 @@ async def scene():
 
     packet = await asyncio.get_running_loop().run_in_executor(_io, read)
     return Response(packet, media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/reference")
+async def tracking_reference(key: str):
+    directory = _directory
+
+    def read():
+        try:
+            reference = json.loads((directory / "reference.json").read_text()) if directory else None
+        except FileNotFoundError:
+            reference = None
+        if reference is None:
+            raise HTTPException(404, "No live tracking reference yet")
+        if reference["key"] != key:
+            raise HTTPException(409, "The tracked object has changed")
+        return reference
+
+    reference = await asyncio.get_running_loop().run_in_executor(_io, read)
+    return Response(
+        json.dumps(reference), media_type="application/json", headers={"Cache-Control": "no-store"}
+    )
+
+
+@router.get("/mose3-inputs")
+async def mose3_inputs():
+    directory = _directory
+
+    def read():
+        if directory is None:
+            return None
+        try:
+            snapshot = json.loads((directory / "mose3-inputs.json").read_text())
+        except FileNotFoundError:
+            return None
+        return snapshot if snapshot["expires_at"] > time.monotonic() else None
+
+    snapshot = await asyncio.get_running_loop().run_in_executor(_io, read)
+    return Response(
+        json.dumps(snapshot), media_type="application/json", headers={"Cache-Control": "no-store"}
+    )
 
 
 @router.get("/preview-depth")

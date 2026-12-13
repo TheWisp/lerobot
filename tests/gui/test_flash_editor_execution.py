@@ -606,3 +606,27 @@ def test_saved_failure_keeps_output_and_rest_controls_within_view(gui_page, prep
     assert terminal["y"] + terminal["height"] <= workspace["y"] + workspace["height"]
     assert page.locator("#flash-editor-preview-host").bounding_box()["height"] >= 120
     page.locator("#flash-editor-workspace").screenshot(path=str(tmp_path / "saved-failure-output.png"))
+
+
+@pytest.mark.asyncio
+async def test_surface_demo_and_plan_from_before_tracker_selection_still_apply(prepared, monkeypatch):
+    dataset, _ = prepared
+    inputs_path = document_path(dataset, 0).with_suffix("") / "fixture" / "input.json"
+    inputs = json.loads(inputs_path.read_text())
+    inputs["pipeline_version"] = 2  # The surface version on main before MoSE3.
+    atomic_json(inputs_path, inputs)
+    plan = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    folder = flash_editor.EDITOR_DIR / "plans" / plan["plan"]
+    assert json.loads((folder / "plan.json").read_text())["pipeline_version"] == 2
+    source = json.loads((folder / "source.json").read_text())
+    source["setup"] = {
+        k: source["setup"][k]
+        for k in ("robot", "teleop", "camera", "depth_source", "pipeline_settings", "queue_actions")
+    }
+    atomic_json(folder / "source.json", source)
+
+    launch = AsyncMock()
+    monkeypatch.setattr(flash_tracking, "start_worker", launch)
+    monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=plan["plan"]))
+    assert launch.await_args.args[0].tracking_method == "surface"

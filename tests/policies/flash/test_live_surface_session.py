@@ -525,6 +525,44 @@ def test_learned_depth_runs_on_camera_frames_without_an_object_tracker():
         stream.join(2)
 
 
+def test_depth_pause_discards_inflight_work_and_resumes_on_a_fresh_frame():
+    camera = LatestRGBDFrameStore()
+    stop, entered, release, resumed = Event(), Event(), Event(), Event()
+    calls, completed = [], []
+
+    class Depth:
+        def predict(self, incoming):
+            calls.append(True)
+            if len(calls) == 1:
+                entered.set()
+                assert release.wait(2)
+            else:
+                resumed.set()
+            return DepthOutput(incoming.sensor_depth_m, "fixture", incoming.sensor_depth_m > 0)
+
+    stream = LiveDepthStream(camera, Depth(), None, stop, on_result=completed.append)
+    camera.publish(frame(1))
+    stream.start()
+    try:
+        assert entered.wait(2)
+        stream.set_enabled(False)
+        release.set()
+        camera.publish(frame(2))
+        assert not resumed.wait(0.05), "Disabled producer started another inference"
+        assert stream.snapshot() == (None, 0.0) and not completed
+        stream.set_enabled(True)
+        assert resumed.wait(2)
+        deadline = monotonic() + 2
+        while monotonic() < deadline and not completed:
+            sleep(0.005)
+        assert [f.frame_id for f in completed] == [2]
+        assert stream.snapshot()[0].frame_id == 2
+    finally:
+        release.set()
+        stop.set()
+        stream.join(2)
+
+
 def test_prefit_and_finished_live_packets_can_share_one_encoded_image():
     from lerobot.gui.flash_live_scene import encode_rgbd_image, encode_rgbd_scene
 

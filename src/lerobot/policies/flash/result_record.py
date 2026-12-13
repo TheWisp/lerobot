@@ -23,10 +23,21 @@ def result_summary(header, depth_bytes):
         header: the header dict that was encoded into the packet.
         depth_bytes: byte length of the packet's display depth.
     """
+    models = [header.get("mose3") or {}, *(header.get("mose3_by_object") or {}).values()]
+    dependencies = set()
+    for model in models:
+        dependencies.update(model.get("input_frame_ids", ()))
+        dependencies.update(
+            model.get(key) for key in ("reference_frame", "initialization_frame", "memory_frame_id")
+        )
+        decision = model.get("memory_decision", {})
+        dependencies.update(decision.get(key) for key in ("before_frame_id", "after_frame_id"))
+    dependencies.discard(None)
     return {
         "frame": header["frame"],
         "depth_source": header.get("depth_source", "sensor"),
         "depth_bytes": depth_bytes,
+        "dependencies": sorted(dependencies),
         "objects": {
             role: {key: obj.get(key) for key in ("name", "status", "reason")}
             for role, obj in header.get("objects", {}).items()

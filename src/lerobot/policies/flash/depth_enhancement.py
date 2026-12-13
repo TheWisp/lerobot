@@ -107,12 +107,15 @@ class LiveDepthStream:
     def __init__(self, captured, source, stereo_geometry, stop: Event, on_result=None):
         self.captured = captured
         self.source = source
+        self.inference_lock = Lock()
         self.stereo_geometry = stereo_geometry
         self.stop = stop
         self.on_result = on_result
         self._lock = Lock()
         self._latest = None
         self._elapsed_ms = 0.0
+        self._enabled = True
+        self._generation = 0
         self.error = None
         self._thread = Thread(target=self._run, daemon=True, name="flash-live-depth")
 
@@ -126,22 +129,40 @@ class LiveDepthStream:
         with self._lock:
             return self._latest, self._elapsed_ms
 
+    def set_enabled(self, enabled):
+        """Pause inference and discard a result started before this transition."""
+        with self._lock:
+            self._enabled = enabled
+            self._generation += 1
+            self._latest, self._elapsed_ms = None, 0.0
+
     def _run(self):
         last_id = -1
         while not self.stop.is_set():
+            with self._lock:
+                enabled, generation = self._enabled, self._generation
+            if not enabled:
+                self.stop.wait(0.01)
+                continue
             frame = self.captured.snapshot()
             if frame is None or frame.frame_id <= last_id:
                 self.stop.wait(0.005)
                 continue
             try:
                 started = time.perf_counter()
-                selected = tracking_frame_with_depth_source(frame, self.source, self.stereo_geometry)
+                with self.inference_lock:
+                    selected = tracking_frame_with_depth_source(frame, self.source, self.stereo_geometry)
                 elapsed_ms = (time.perf_counter() - started) * 1000
                 with self._lock:
+                    if generation != self._generation:
+                        continue
                     self._latest, self._elapsed_ms = selected, elapsed_ms
-                if self.on_result is not None:
-                    self.on_result(selected)
+                    if self.on_result is not None:
+                        self.on_result(selected)
             except Exception as exc:
+                with self._lock:
+                    if generation != self._generation:
+                        continue
                 self.error = exc
                 self.stop.set()
                 return

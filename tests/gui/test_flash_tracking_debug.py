@@ -19,12 +19,31 @@ def isolated_history(tmp_path, monkeypatch):
     monkeypatch.setenv("LEROBOT_FLASH_HISTORY_DIR", str(tmp_path / "history"))
 
 
-def test_other_run_cannot_receive_tracker_controls(monkeypatch):
+@pytest.mark.parametrize("action", ["freeze", "rgbd_assistance", "retain_visible_frame", "mose3_inputs"])
+def test_other_run_cannot_receive_tracker_controls(monkeypatch, action):
     monkeypatch.setattr(run, "_active_command", "record")
     monkeypatch.setattr(run, "_active_process", SimpleNamespace(returncode=None))
     with pytest.raises(HTTPException) as error:
-        asyncio.run(flash_tracking.control(flash_tracking.TrackingControl(action="freeze", id="test")))
+        asyncio.run(
+            flash_tracking.control(flash_tracking.TrackingControl(action=action, id="test", enabled=True))
+        )
     assert error.value.status_code == 409
+
+
+def test_model_input_snapshots_expire_and_require_explicit_enable(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+    with pytest.raises(ValidationError):
+        flash_tracking.TrackingControl(action="mose3_inputs", id="view")
+    assert json.loads(asyncio.run(flash_tracking.mose3_inputs()).body) is None
+    path = tmp_path / "mose3-inputs.json"
+    path.write_text(json.dumps({"request_id": "view", "expires_at": time.monotonic() + 8, "images": []}))
+    response = asyncio.run(flash_tracking.mose3_inputs())
+    assert json.loads(response.body)["request_id"] == "view"
+    assert response.headers["Cache-Control"] == "no-store"
+    path.write_text(json.dumps({"request_id": "view", "expires_at": time.monotonic() - 1, "images": []}))
+    assert json.loads(asyncio.run(flash_tracking.mose3_inputs()).body) is None
 
 
 @pytest.mark.parametrize(
@@ -114,6 +133,27 @@ def test_snapshot_keeps_camera_and_estimate_frame_identity_separate(tmp_path, mo
     assert state["running"] is False
 
 
+def test_camera_console_reaches_log_endpoint_after_worker_exits(tmp_path, monkeypatch):
+    monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+    monkeypatch.setattr(run, "_output_lines", [])
+    monkeypatch.setattr(run, "_output_event", asyncio.Event())
+    message = "ValueError: That image is no longer available; click the current image again"
+
+    async def capture():
+        stream = asyncio.StreamReader()
+        stream.feed_data((message + "\n").encode())
+        stream.feed_eof()
+        await run._read_stream(stream, prefix="[stderr] ", output_log=tmp_path / "output.log")
+        return await flash_tracking.camera_log()
+
+    assert message in asyncio.run(capture())["text"]
+    with (tmp_path / "output.log").open("a") as stream:
+        stream.write("old output\n" * 20000 + "--- Process exited with code 0 ---\n")
+    log = asyncio.run(flash_tracking.camera_log())["text"]
+    assert len(log.encode()) <= 128 * 1024
+    assert log.endswith("--- Process exited with code 0 ---\n")
+
+
 def test_preview_depth_preserves_frame_identity_and_sensor_holes(tmp_path, monkeypatch):
     from lerobot.policies.flash.live_surface_io import preview_depth_packet, tracker_depth_layout
 
@@ -184,6 +224,7 @@ def test_new_live_inspector_launches_shared_worker_and_passes_exact_settings(tmp
     asyncio.run(flash_tracking.start(req))
     assert captured["checked_backend"] == "open3d_plane"
     assert captured["args"][-2] == "lerobot.policies.flash.live_surface_worker"
+    assert captured["output_log"] == tmp_path / "output.log"
     assert captured["config"]["pipeline_settings"] == settings
     assert "method" not in captured["config"]
     assert json.loads((tmp_path / "config.json").read_text())["pipeline_settings"] == json.loads(
@@ -222,6 +263,41 @@ def test_earlier_frame_pose_checks_small_gicp_before_camera_launch(tmp_path, mon
         assert checked == expected
 
 
+@pytest.mark.parametrize("rgbd_assistance", [True, False])
+def test_mose3_camera_configuration_does_not_require_a_surface_backend(
+    tmp_path, monkeypatch, rgbd_assistance
+):
+    from lerobot.policies.flash.surface_session_config import defaults
+
+    captured = {}
+
+    async def launch(args, **kwargs):
+        captured.update(json.loads((tmp_path / "config.json").read_text()))
+        assert kwargs["config"]["capabilities"]["scene_3d"] == rgbd_assistance
+
+    async def check_backend(backend):
+        pytest.fail("MoSE3 must not load a surface registration backend")
+
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(run, "_ensure_no_active_process", lambda: None)
+    monkeypatch.setattr(run, "_launch_subprocess", launch)
+    monkeypatch.setattr(flash_tracking, "_check_registration_backend", check_backend)
+    monkeypatch.setattr("lerobot.gui.api.robot.release_preview_cameras", lambda: None)
+    monkeypatch.setattr(flash_tracking, "_directory", None)
+    monkeypatch.setattr(flash_tracking.tempfile, "mkdtemp", lambda **_: str(tmp_path))
+    settings = defaults()
+    settings["group_experiment"] = settings["surface_experiment"] = None
+    req = flash_tracking.TrackingStart(
+        tracking_method="mose3", pipeline_settings=settings, rgbd_assistance=rgbd_assistance
+    )
+    asyncio.run(flash_tracking.start(req))
+    assert captured["tracking_method"] == "mose3"
+    assert captured["capabilities"]["anchors"] and not captured["capabilities"]["groups"]
+    assert captured["capabilities"]["depth"] == rgbd_assistance
+    with pytest.raises(HTTPException, match="requires a prepared demo"):
+        asyncio.run(flash_tracking.start_worker(req, command="flash_demo_live"))
+
+
 def test_optional_registration_is_checked_in_the_worker_python_before_camera_launch(monkeypatch):
     seen = []
 
@@ -254,12 +330,13 @@ def test_optional_registration_is_checked_in_the_worker_python_before_camera_lau
 @pytest.mark.requires_playwright
 def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_processed_image(gui_page):
     import base64
+    from dataclasses import replace
 
     import cv2
     import numpy as np
 
     from lerobot.gui.flash_live_scene import encode_rgbd_scene
-    from lerobot.policies.flash.live_surface_io import new_selection
+    from lerobot.policies.flash.live_surface_io import image_snapshot, new_selection, seed_frame
     from lerobot.policies.flash.observations import RGBDFrame
     from lerobot.policies.flash.surface_registration import MATCHERS
     from lerobot.policies.flash.surface_session_config import defaults
@@ -275,6 +352,7 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     }
     state = {
         "running": True,
+        "session_id": "first-camera",
         "config": {"engine": "experiment", "pipeline_settings": defaults()},
         "estimate": {"status": "preview"},
         "preview": displayed,
@@ -286,10 +364,14 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     )
     controls = []
     selections = []
+    restarted_frame = None
 
     def control(route):
         request = flash_tracking.TrackingControl(**route.request.post_data_json)
         controls.append(request.model_dump(exclude_none=True))
+        if restarted_frame is not None:
+            selected = seed_frame(request.model_dump(), restarted_frame, restarted_frame)
+            assert selected is restarted_frame
         source, _ = new_selection(
             SimpleNamespace(set_control=lambda _: None, reset=lambda: None),
             request.prompt.strip() or "selected object",
@@ -429,6 +511,27 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     page.wait_for_function("flashLive.packet === null && flashLive.frame?.frame_id === 99")
     assert "small_gicp is unavailable" in page.locator("#flash-live-status").inner_text()
 
+    # A restarted camera has smaller IDs. Its actual pixels must replace the
+    # old image and the click must reach the worker with the new frame identity.
+    restarted_frame = replace(frame, frame_id=2, rgb=np.full_like(rgb, [20, 180, 30]))
+    state.update(
+        session_id="second-camera", estimate={"status": "preview"}, preview=image_snapshot(restarted_frame)
+    )
+    page.wait_for_function("flashLive.frame?.frame_id === 2 && flashLive.sessionId === 'second-camera'")
+    assert page.evaluate(
+        "flashLive.packet === null && flashLive.overlay === null && flashLive.viewer === null"
+    )
+    assert page.locator("#flash-live-image").evaluate(
+        "c=>Array.from(c.getContext('2d').getImageData(20,20,1,1).data)"
+    ) == pytest.approx([20, 180, 30, 255], abs=3)
+    page.locator('#flash-live-stream-mode button[data-mode="processed"]').click()
+    page.wait_for_function("flashLive.frame?.frame_id === 2")
+    page.locator("#flash-live-pick").click()
+    page.locator("#flash-live-image").click()
+    assert controls[-1]["frame_id"] == 2
+    state["preview"] = image_snapshot(replace(restarted_frame, frame_id=3))
+    page.wait_for_function("flashLive.frame?.frame_id === 3")
+
 
 @pytest.mark.requires_playwright
 def test_flash_camera_lives_only_in_demo_editor(gui_page):
@@ -452,6 +555,7 @@ def test_flash_camera_lives_only_in_demo_editor(gui_page):
     expect(page.locator("#flash-editor-start")).to_be_visible()
     expect(page.locator("#flash-live-history-menu summary")).to_be_visible()
     expect(page.locator(".flash-live-recording-panel")).to_be_hidden()
+    assert page.locator("#flash-live-matching").evaluate("e => !!e.closest('#flash-live-tracking-controls')")
     page.locator("#flash-source-examples").click()
     expect(page.locator("#flash-experiment-sidebar")).to_be_visible()
     expect(page.locator("#flash-live-panel")).to_be_hidden()
@@ -643,7 +747,7 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     dialog = page.locator("#flash-editor-settings-dialog")
     dialog.wait_for()
     assert page.locator("#flash-editor-matcher").input_value() == "small_gicp"
-    assert page.locator("#flash-editor-matching").input_value() == "lk"
+    assert page.locator("#flash-live-matching").input_value() == "lk"
     dialog.get_by_text("Advanced tracking settings", exact=True).click()
     assert dialog.locator("textarea").count() == 0
     dialog.get_by_label("Total fitting iteration limit", exact=True).fill("7")
@@ -659,9 +763,9 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     motion_noise.fill("12")
     dialog.get_by_label("Use pose uncertainty", exact=True).uncheck()
     assert dialog.get_by_label("Iterations per resolution", exact=True).is_visible()
-    page.locator("#flash-editor-depth-source").select_option("lite_any_stereo_v2_m")
     page.locator("#flash-editor-settings-save").click()
     dialog.wait_for(state="hidden")
+    page.locator("#flash-live-geometry-source").select_option("lite_any_stereo_v2_m")
     page.wait_for_function("flashEditor.setup.depth_source==='lite_any_stereo_v2_m'")
     page.locator("#flash-editor-start").click()
     page.wait_for_function("flashLive.running")

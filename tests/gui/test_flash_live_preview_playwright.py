@@ -15,6 +15,113 @@ pytest.importorskip("playwright.sync_api")
 pytestmark = pytest.mark.requires_playwright
 
 
+def test_model_loading_shows_stage_elapsed_time_and_replaces_it_when_stopped(gui_page):
+    state = {
+        "running": True,
+        "server_time_s": 110.0,
+        "config": {"engine": "experiment", "depth_source": "foundation_stereo"},
+        "estimate": {
+            "status": "loading_models",
+            "updated_s": 100.0,
+            "message": "Loading SAM object detection and segmentation…",
+        },
+    }
+    gui_page.route("**/api/run/flash/tracking/state", lambda route: route.fulfill(json=state))
+    gui_page.route(
+        "**/api/run/flash/tracking/history*",
+        lambda route: route.fulfill(json={"recording": "recent", "recordings": [], "frames": [], "bytes": 0}),
+    )
+    gui_page.evaluate("showFlashEditor()")
+    gui_page.wait_for_function("flashLive.running")
+    status = gui_page.locator("#flash-live-status")
+    assert status.inner_text() == "Loading SAM object detection and segmentation… · 10s"
+    state["server_time_s"] = 115.0
+    gui_page.evaluate("pollFlashLive()")
+    assert status.inner_text().endswith("15s")
+    state["estimate"].update(message="Finding the selected object…", updated_s=115.0)
+    gui_page.evaluate("pollFlashLive()")
+    assert status.inner_text() == "Finding the selected object… · 0s"
+    state["running"] = False
+    gui_page.evaluate("pollFlashLive()")
+    assert status.inner_text() == "Camera stopped. Press Start for a new tracking session."
+
+
+def test_saved_mose3_capabilities_disable_surface_views_and_legacy_recordings_restore_them(gui_page):
+    from lerobot.gui.flash_live_scene import encode_rgbd_scene
+    from lerobot.policies.flash.live_tracking import tracking_capabilities
+    from lerobot.policies.flash.observations import RGBDFrame
+
+    frame = RGBDFrame(
+        1,
+        np.full((32, 32, 3), 80, np.uint8),
+        np.ones((32, 32), np.float32),
+        np.array([[32, 0, 16], [0, 32, 16], [0, 0, 1]]),
+        1.0,
+        np.eye(4),
+        1.0,
+        1.0,
+        "test",
+    )
+    anchors = []
+    for number in range(5):
+        pose = np.eye(4)
+        pose[:3, 3] = [(number - 2) / 20, 0, 1]
+        anchors.append(
+            {
+                "id": f"object:{number}",
+                "label": str(number),
+                "xy": [10 + number, 16],
+                "visible": True,
+                "axes_xy": None,
+                "camera_pose": pose.tolist(),
+            }
+        )
+    header = {
+        "frame": 1,
+        "tracking_method": "mose3",
+        "capabilities": tracking_capabilities("mose3"),
+        "objects": {"object": {"name": "gamepad", "status": "depth_supported", "anchors": anchors}},
+    }
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.evaluate("showFlashEditor()")
+    page.evaluate("flashLive.historyActive=true")
+
+    def display(values):
+        encoded = base64.b64encode(encode_rgbd_scene(frame, values)).decode()
+        page.evaluate(
+            """async data => {
+            const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+            await displayFlashLivePacket(bytes.buffer, flashLive.generation, flashLive.historyRequest, true);
+        }""",
+            encoded,
+        )
+
+    display(header)
+    assert page.locator("#flash-live-surface").is_disabled()
+    assert page.locator("#flash-live-rejected").is_disabled()
+    assert all(button.is_disabled() for button in page.locator("#flash-live-groups button").all())
+    assert not page.locator("#flash-live-pose").is_disabled()
+    assert page.locator("#flash-live-pose-label").inner_text() == "Anchors + axes"
+    page.evaluate("setFlashLiveView('3d')")
+    page.wait_for_function("document.querySelectorAll('.rgbd-point-label[data-layer=estimate]').length===5")
+    # Surface recordings created before capability metadata must retain their views,
+    # even while a MoSE3 camera process is running elsewhere.
+    page.evaluate(
+        "flashLive.capabilities={groups:false,surface:false,rejected_poses:false,anchors:true,pose:true};setFlashLiveView('2d')"
+    )
+    display(
+        {
+            "frame": 2,
+            "objects": {"object": {"name": "gamepad", "pose": None, "surface": [], "status": "lost"}},
+        }
+    )
+    assert not page.locator("#flash-live-surface").is_disabled()
+    assert not page.locator("#flash-live-rejected").is_disabled()
+    assert all(not button.is_disabled() for button in page.locator("#flash-live-groups button").all())
+    assert page.locator("#flash-live-pose-label").inner_text() == "Pose + axes"
+
+
 def test_rejected_fit_is_opt_in_for_live_and_recording_replay(gui_page):
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
@@ -107,6 +214,48 @@ def test_unselected_camera_recording_displays_raw_rgb_and_depth(gui_page):
         "Array.from(document.getElementById('flash-live-image').getContext('2d').getImageData(0,0,1,1).data)"
     ) == [21, 92, 173, 255]
     assert gui_page.evaluate("Object.keys(flashLive.packet.objects).length") == 0
+
+
+def test_unassisted_preview_uses_effective_sensor_source_before_selection(gui_page):
+    from lerobot.policies.flash.live_surface_io import image_snapshot
+    from lerobot.policies.flash.live_tracking import tracking_capabilities
+    from lerobot.policies.flash.observations import RGBDFrame
+    from lerobot.policies.flash.tracking_graph import tracking_graph
+
+    frame = RGBDFrame(
+        7,
+        np.full((8, 8, 3), 80, np.uint8),
+        np.ones((8, 8), np.float32),
+        np.eye(3),
+        1,
+        np.eye(4),
+        7,
+        7,
+        "test",
+    )
+    state = {
+        "running": True,
+        "config": {"engine": "experiment", "depth_source": "foundation_stereo", "rgbd_assistance": False},
+        "estimate": {
+            "status": "preview",
+            "depth_source": "sensor",
+            "capabilities": tracking_capabilities("mose3", tracking_graph("mose3", rgbd_assistance=False)),
+        },
+        "preview": image_snapshot(frame),
+    }
+    gui_page.route("**/api/run/flash/tracking/state", lambda route: route.fulfill(json=state))
+    gui_page.route(
+        "**/api/run/flash/tracking/history*",
+        lambda route: route.fulfill(json={"recordings": [], "frames": []}),
+    )
+    gui_page.evaluate("showFlashEditor()")
+    gui_page.wait_for_function("flashLive.frame?.frame_id === 7")
+    assert gui_page.evaluate("flashLive.frame?.frame_id") == 7
+    assert gui_page.locator('#flash-live-view-mode [data-mode="3d"]').is_disabled()
+    assert gui_page.locator('#flash-live-view-mode [data-mode="depth"]').is_disabled()
+    assert gui_page.evaluate(
+        "Array.from(document.getElementById('flash-live-image').getContext('2d').getImageData(0,0,1,1).data)"
+    ) == [80, 80, 80, 255]
 
 
 def test_unselected_model_preview_exposes_sensor_and_model_depth(gui_page):
@@ -546,7 +695,7 @@ def test_replay_holds_last_processed_overlay_and_recordings_can_be_renamed(gui_p
     preferred = gui_page.evaluate(
         "async () => (await (await fetch('/api/run/flash/tracking/shared-defaults')).json()).default_depth_source"
     )
-    assert gui_page.locator("#flash-editor-depth-source").input_value() == preferred
+    assert gui_page.locator("#flash-live-geometry-source").input_value() == preferred
     assert "part: observed" in gui_page.locator("#flash-live-objects").inner_text()
     assert gui_page.evaluate(
         "Array.from(liveElement('image').getContext('2d').getImageData(6,6,1,1).data)"

@@ -1,4 +1,4 @@
-"""Camera-only host of the experiment frame session. Never opens a robot.
+"""Shared camera host for surface and MoSE3 object inspection.
 
 One latest RGB-D slot bounds acquisition backlog. Display uses the exact processed
 RGB-D frame, never a newer preview image. Name/click selection starts a fresh session.
@@ -26,15 +26,16 @@ from .live_surface_io import (
     image_snapshot,
     new_selection,
     preview_depth_packet,
+    retain_tracking_reference,
     seed_frame,
     tracker_depth_layout,
     write_snapshot,
 )
-from .live_surface_session import LIVE_METHOD, LiveSurfaceSession
+from .live_tracking import load_tracking_model, make_live_session, tracking_capabilities
+from .mose3_input_debug import MoSE3InputDebug
 from .observations import LatestRGBDFrameStore, RGBDFrame
 from .result_record import mask_runs
 from .surface_acceleration import SearchPool, compiled_kernels
-from .surface_tracking import load_ufm
 from .tracking_history import RollingHistory
 from .vision_config import VisionPipelineConfig
 
@@ -47,6 +48,29 @@ def _freeze_startup_heap():
     """
     gc.collect()
     gc.freeze()
+
+
+class ProcessedFrameRate:
+    """Completed distinct frames per second, including acquisition/depth waits.
+
+    Capture span also bounds the rate when completed results briefly catch up
+    with acquisition. A single result cannot establish a frame rate.
+    """
+
+    def __init__(self):
+        self.samples = deque()
+
+    def add(self, frame, completed_s):
+        if self.samples and frame.frame_id <= self.samples[-1][0]:
+            return None
+        self.samples.append((frame.frame_id, frame.source_time_s, completed_s))
+        while len(self.samples) > 2 and self.samples[1][2] < completed_s - 2:
+            self.samples.popleft()
+        if len(self.samples) < 2:
+            return None
+        first = self.samples[0]
+        elapsed = max(completed_s - first[2], frame.source_time_s - first[1])
+        return (len(self.samples) - 1) / elapsed if elapsed > 0 else None
 
 
 def run(
@@ -71,10 +95,29 @@ def run(
     )
     from lerobot.overlays.adapters import Sam3TrackByDetectionAdapter
 
-    session_factory = session_factory or LiveSurfaceSession
+    tracking_method = config.get("tracking_method", "surface")
+    from .tracking_graph import pose_mode_from_options, tracking_graph
+
+    graph = tracking_graph(tracking_method, pose_mode=pose_mode_from_options(config))
+    capabilities = tracking_capabilities(tracking_method, graph)
+    if session_factory is None:
+
+        def session_factory(settings, source, model, kernels, pool):
+            return make_live_session(
+                tracking_method,
+                settings,
+                source,
+                model,
+                kernels,
+                pool,
+                graph=graph,
+                window_images=config.get("mose3_window_images", 4),
+            )
+
     stop = stop_event if stop_event is not None else Event()
     sam_active, latest, commands = Event(), LatestRGBDFrameStore(), Queue(maxsize=8)
     camera = capture = live = adapter = pool = history = group_overlay = depth_stream = None
+    parked_depth_stream = None
     model = None
     model_loaded = False
     frozen = None
@@ -83,7 +126,20 @@ def run(
     processed_frames = deque(maxlen=32)
     preview_lock = Lock()
     command_id = None
+    live_reference = None
+    preview_error = None
+    last_row = None
+    assistance = {
+        "enabled": graph.needs("rigid_fit"),
+        "pose_mode": pose_mode_from_options(config),
+        "pending": False,
+        "request_id": None,
+        "error": None,
+    }
+    context_memory = {"enabled": config.get("retain_visible_frame", False), "request_id": None}
+    input_debug = MoSE3InputDebug(directory, record=bool(config.get("demo_execution")))
     last_id = -1
+    frame_rate = ProcessedFrameRate()
     last_model_preview_id = -1
     sequence = 0
     paused = True
@@ -91,7 +147,15 @@ def run(
     errors = []
     camera_streams = None
     stereo_geometry = None
-    depth_source_name = config.get("depth_source") or preferred_depth_source()
+    configured_depth_source = config.get("depth_source") or preferred_depth_source()
+    depth_source_name = configured_depth_source
+    # Keep the configured camera streams available for a live graph change.
+    # Capturing IR does not run the optional depth model.
+    capture_stereo = needs_stereo_pair(configured_depth_source)
+    if not graph.needs("depth"):
+        # Raw sensor capture remains available to the recorder; no learned depth
+        # producer is loaded and RGB tracking never waits for enhanced frames.
+        depth_source_name = "sensor"
     depth_source = None
     settings = config["pipeline_settings"]
     vision = VisionPipelineConfig.from_dict(settings["config"])
@@ -108,11 +172,26 @@ def run(
                 "status": status,
                 "command_id": command_id,
                 "engine": "experiment",
+                "tracking_method": tracking_method,
+                "depth_source": depth_source_name,
+                "capabilities": capabilities,
+                "graph": graph.describe(),
+                "assistance": dict(assistance),
+                "context_memory": dict(context_memory),
+                "live_reference": live_reference,
                 "updated_s": time.perf_counter(),
                 "camera_streams": camera_streams,
                 **data,
             },
         )
+
+    def prepare_reference_frame(frame):
+        from .depth_enhancement import tracking_frame_with_depth_source
+
+        stream = depth_stream or parked_depth_stream
+        lock = stream.inference_lock if stream is not None else contextlib.nullcontext()
+        with lock:
+            return tracking_frame_with_depth_source(frame, depth_source, stereo_geometry)
 
     def controls():
         for line in sys.stdin:
@@ -147,7 +226,7 @@ def run(
                 enable_spatial=config.get("depth_processing", {}).get("spatial", False),
                 enable_temporal=config.get("depth_processing", {}).get("temporal", False),
                 enable_hole_filling=config.get("depth_processing", {}).get("hole_filling", False),
-                enable_infrared=needs_stereo_pair(depth_source_name),
+                enable_infrared=capture_stereo,
             )
         )
         if history:
@@ -164,28 +243,27 @@ def run(
                     recording_geometry.append((intrinsics, unit))
                 intrinsics, unit = recording_geometry[0]
                 depth_processing, revision = camera.last_applied_depth_processing
-                history.submit_frame(
-                    RGBDFrame(
-                        sequence,
-                        rgb,
-                        tracker_depth_layout(rgb, depth),
-                        intrinsics,
-                        unit,
-                        np.eye(4),
-                        stamp,
-                        time.perf_counter(),
-                        "camera_native",
-                        depth_processing,
-                        revision,
-                        tracker_depth_layout(rgb, before_filters) if any(depth_processing.values()) else None,
-                        left,
-                        right,
-                    )
+                captured_frame = RGBDFrame(
+                    sequence,
+                    rgb,
+                    tracker_depth_layout(rgb, depth),
+                    intrinsics,
+                    unit,
+                    np.eye(4),
+                    stamp,
+                    time.perf_counter(),
+                    "camera_native",
+                    depth_processing,
+                    revision,
+                    tracker_depth_layout(rgb, before_filters) if any(depth_processing.values()) else None,
+                    left,
+                    right,
                 )
+                history.submit_frame(captured_frame)
                 if depth_source_name == "sensor" and not sam_active.is_set():
                     history.attach_processed_frame(sequence, "sensor")
 
-            if needs_stereo_pair(depth_source_name):
+            if capture_stereo:
                 camera.aligned_frame_with_stereo_listener = (
                     lambda rgb, depth, before, left, right, stamp, sequence: record_capture(
                         rgb, depth, before, stamp, sequence, left, right
@@ -213,7 +291,7 @@ def run(
                 "format": str(profile.format()),
             }
         streams["depth_m_per_unit"] = scale
-        if needs_stereo_pair(depth_source_name):
+        if capture_stereo:
             left_profile = camera.rs_profile.get_stream(rs.stream.infrared, 1).as_video_stream_profile()
             right_profile = camera.rs_profile.get_stream(rs.stream.infrared, 2).as_video_stream_profile()
             left_intr = left_profile.get_intrinsics()
@@ -243,7 +321,9 @@ def run(
             try:
                 while not stop.is_set():
                     grabbed = camera.read_color_and_aligned_depth_with_timestamp(
-                        timeout_ms=1000,
+                        # Model startup can briefly starve the capture thread.
+                        # Keep the normal tracking timeout after the first result.
+                        timeout_ms=5000 if last_row is None else 1000,
                         include_sequence=True,
                         include_processing=True,
                         include_before_filters=True,
@@ -307,8 +387,12 @@ def run(
         capture = Thread(target=acquire, daemon=True, name="flash-live-capture")
         capture.start()
         Thread(target=controls, daemon=True, name="flash-live-controls").start()
-        kernels = compiled_kernels() if vision.compiled_surface_fit else None
-        pool = SearchPool(vision.shape.batch_query_workers) if vision.reuse_surface_search else None
+        kernels = compiled_kernels() if tracking_method == "surface" and vision.compiled_surface_fit else None
+        pool = (
+            SearchPool(vision.shape.batch_query_workers)
+            if tracking_method == "surface" and vision.reuse_surface_search
+            else None
+        )
         state("preview", depth_processing=camera.depth_processing, camera_streams=streams)
         while not stop.is_set():
             if journal and history and history.error:
@@ -316,11 +400,6 @@ def run(
             if on_camera_ready is not None and latest.snapshot() is not None:
                 on_camera_ready()
                 on_camera_ready = None
-            if initial_selection is not None:
-                available = depth_stream.snapshot()[0] if depth_stream else latest.snapshot()
-                if available is not None:
-                    commands.put_nowait(initial_selection)
-                    initial_selection = None
             selected = None
             selected_depth_ms = 0.0
             if depth_stream is not None and depth_stream.error is not None:
@@ -329,22 +408,146 @@ def run(
                 command = commands.get_nowait()
             except Empty:
                 command = None
+            if command is None and initial_selection is not None:
+                available = depth_stream.snapshot()[0] if depth_stream else latest.snapshot()
+                if available is not None:
+                    command, initial_selection = initial_selection, None
             if command:
                 if journal:
                     journal.emit("operator.control", command=command)
-                command_id = command["id"]
+                if command["action"] != "mose3_inputs":
+                    command_id = command["id"]
+                if command["action"] in ("select", "clear"):
+                    input_debug.clear()
+                if command["action"] == "select":
+                    preview_error = None
+                    available = depth_stream.snapshot()[0] if depth_stream else latest.snapshot()
+                    if available is None:
+                        initial_selection = command
+                        state("waiting_for_frame", message="Waiting for the camera image…")
+                        stop.wait(0.02)
+                        continue
+                    initial_selection = None
                 try:
                     if command["action"] == "freeze":
                         frozen = seed_frame({}, None, latest.snapshot())
                         paused = True
                         state("frozen", frame=image_snapshot(frozen))
                     elif command["action"] == "clear":
+                        preview_error = None
+                        initial_selection = None
                         if live:
                             sequence = max(sequence, live.mask_source.next_click_sequence)
                             live.close()
                         live, frozen, paused, group_overlay = None, None, True, None
+                        last_row = None
+                        live_reference = None
+                        # safe-destruct: replaceable preview in this worker's temporary directory
+                        (directory / "reference.json").unlink(missing_ok=True)
                         sam_active.clear()
                         state("preview")
+                    elif command["action"] == "mose3_inputs":
+                        if tracking_method != "mose3":
+                            raise ValueError("Input debug requires MoSE3 tracking")
+                        input_debug.enable(command["enabled"], command["id"])
+                    elif command["action"] == "retain_visible_frame":
+                        if tracking_method != "mose3" or on_observation is not None:
+                            raise ValueError(
+                                "Visible frame retention is only available in MoSE3 camera inspection"
+                            )
+                        enabled = command["enabled"]
+                        if live:
+                            live.set_context_strategy("visible_memory" if enabled else "recent")
+                        context_memory.update(enabled=enabled, request_id=command_id)
+                        config["retain_visible_frame"] = enabled
+                        write_snapshot(directory / "config.json", config)
+                        state("reconfiguring" if live and not paused else "preview")
+                    elif command["action"] == "rgbd_assistance":
+                        if tracking_method != "mose3" or on_observation is not None:
+                            raise ValueError(
+                                "Live RGB-D assistance is only available in MoSE3 camera inspection"
+                            )
+                        enabled = command["enabled"]
+                        assistance.update(request_id=command_id, pending=True, error=None)
+                        state(
+                            "reconfiguring",
+                            message="Enabling RGB-D assistance…"
+                            if enabled
+                            else "Disabling RGB-D assistance…",
+                        )
+                        try:
+                            next_graph = tracking_graph("mose3", rgbd_assistance=enabled)
+                            if (
+                                enabled
+                                and configured_depth_source != "sensor"
+                                and depth_stream is None
+                                and parked_depth_stream is None
+                            ):
+                                if depth_source is None:
+                                    depth_source = make_depth_source(configured_depth_source)
+                                parked_depth_stream = LiveDepthStream(
+                                    latest,
+                                    depth_source,
+                                    stereo_geometry,
+                                    stop,
+                                    on_result=(
+                                        lambda frame: history.attach_processed_frame(
+                                            frame,
+                                            configured_depth_source,
+                                            complete=not sam_active.is_set(),
+                                        )
+                                    )
+                                    if history
+                                    else None,
+                                )
+                                parked_depth_stream.set_enabled(False)
+                                parked_depth_stream.start()
+                            if live is not None:
+                                live.set_graph(next_graph, reference_frame_transform=prepare_reference_frame)
+                            if enabled:
+                                # Resume segmentation from a current visible point when one
+                                # exists, without replacing the MoSE3 reference/query IDs.
+                                if not assistance["enabled"] and live is not None and last_row:
+                                    obj = last_row["objects"].get("object", {})
+                                    point = next(
+                                        (
+                                            a["xy"]
+                                            for a in obj.get("anchors", [])
+                                            if a.get("visible") and a.get("xy")
+                                        ),
+                                        None,
+                                    )
+                                    if point is not None:
+                                        sequence = max(sequence, live.mask_source.next_click_sequence)
+                                        live.mask_source, sequence = new_selection(
+                                            adapter, live.mask_source.prompts["object"], point, sequence
+                                        )
+                                        live.mask_source.detection_correction = (
+                                            vision.detection_correction.control(offline=False)
+                                        )
+                                if parked_depth_stream is not None:
+                                    parked_depth_stream.set_enabled(True)
+                                    depth_stream, parked_depth_stream = parked_depth_stream, None
+                            elif depth_stream is not None:
+                                depth_stream.set_enabled(False)
+                                parked_depth_stream, depth_stream = depth_stream, None
+                            graph = next_graph
+                            capabilities = tracking_capabilities(tracking_method, graph)
+                            depth_source_name = configured_depth_source if enabled else "sensor"
+                            assistance.update(enabled=enabled, pose_mode="rgbd" if enabled else "native")
+                            if live is not None and frozen is None:
+                                paused = False
+                            processed_frames.clear()
+                            last_model_preview_id = -1
+                            frame_rate = ProcessedFrameRate()
+                        except Exception as exc:
+                            if live is not None:
+                                live.graph = graph
+                            assistance["error"] = str(exc)
+                            traceback.print_exc()
+                        finally:
+                            assistance["pending"] = False
+                        state("reconfiguring" if live is not None else "preview", message=assistance["error"])
                     elif command["action"] == "clear_history":
                         if history:
                             history.clear()
@@ -394,18 +597,34 @@ def run(
                                 latest_depth_ms,
                             )
                         paused = True
-                        state("loading_models", frame=image_snapshot(selected))
+                        selection_image = image_snapshot(selected)
+
+                        def loading(message, selection_image=selection_image):
+                            state("loading_models", frame=selection_image, message=message)
+                            print(f"Tracking startup: {message}", flush=True)
+
                         if not model_loaded:
-                            shared = settings["shared_matching"]
-                            model = load_ufm() if shared is None or shared["backend"] == "ufm" else None
+                            loading("Loading tracking model…")
+                            model = load_tracking_model(tracking_method, settings, loading)
                             model_loaded = True
+                        if stop.is_set():
+                            break
                         if adapter is None:
+                            loading("Loading SAM object detection and segmentation…")
                             adapter = Sam3TrackByDetectionAdapter(
                                 device="cuda", resolution=vision.sam_resolution
                             )
+                        if stop.is_set():
+                            break
+                        loading("Preparing object search…")
                         if live:
                             sequence = max(sequence, live.mask_source.next_click_sequence)
                             live.close()
+                            live = None
+                        live_reference = None
+                        last_row = None
+                        # safe-destruct: replaceable preview in this worker's temporary directory
+                        (directory / "reference.json").unlink(missing_ok=True)
                         source, sequence = new_selection(
                             adapter,
                             command.get("prompt", "").strip() or "selected object",
@@ -414,16 +633,25 @@ def run(
                         )
                         source.detection_correction = vision.detection_correction.control(offline=False)
                         live = session_factory(settings, source, model, kernels, pool)
+                        if tracking_method == "mose3":
+                            live.input_debug = input_debug
+                            live.set_context_strategy(
+                                "visible_memory" if context_memory["enabled"] else "recent"
+                            )
                         sam_active.set()
-                        group_overlay = SceneGroupOverlay()
+                        group_overlay = SceneGroupOverlay() if capabilities["groups"] else None
                         frozen, last_id, paused = None, -1, False
+                        frame_rate = ProcessedFrameRate()
                     else:
                         raise ValueError("Unsupported control for this inspector")
                 except Exception as exc:
                     # Invalid clicks must not stop an existing session. Once
                     # replacement starts, the select path pauses explicitly.
-                    state("error", message=str(exc), depth_processing=camera.depth_processing)
+                    preview_error = str(exc)
+                    state("error", message=preview_error, depth_processing=camera.depth_processing)
                     traceback.print_exc()
+                    if on_observation is not None:
+                        raise  # An execution worker must stop its motor loop on tracker failure.
             if paused:
                 if live is None and frozen is None and depth_stream is not None:
                     preview_frame, depth_ms = depth_stream.snapshot()
@@ -437,6 +665,8 @@ def run(
                                 "scene_group_tracks": [],
                                 "depth_source": depth_source_name,
                                 "preview_model": True,
+                                "tracking_method": tracking_method,
+                                "capabilities": capabilities,
                             },
                             rgb_format="jpeg",
                         )
@@ -446,7 +676,9 @@ def run(
                         processed_frames.append((preview_frame, depth_ms))
                         last_model_preview_id = preview_frame.frame_id
                         state(
-                            "preview_model",
+                            "error" if preview_error else "preview_model",
+                            preview_model=True,
+                            message=preview_error,
                             frame_id=preview_frame.frame_id,
                             depth_source=depth_source_name,
                             depth_processing=preview_frame.depth_processing,
@@ -464,33 +696,52 @@ def run(
                 stop.wait(0.005)
                 continue
             try:
-                started = time.perf_counter()
+                if selected is not None:
+                    loading("Finding the selected object…")
                 measured_masks = live.measure_masks(frame)
                 masks_rle = mask_runs(measured_masks[1])
                 if history:
                     history.attach_processed_frame(frame, depth_source_name, masks_rle=masks_rle)
                 display_rgb = encode_rgbd_image(frame, "jpeg")
                 display_depth = scene_depth(frame)
-                processed_packet = encode_rgbd_scene(
-                    frame,
-                    {
-                        "frame": frame.frame_id,
-                        "time_s": frame.source_time_s,
-                        "objects": {},
-                        "scene_group_tracks": [],
-                        "depth_source": depth_source_name,
-                        "processed_input": True,
-                        "masks_rle": masks_rle,
-                    },
-                    rgb_format="jpeg",
-                    encoded_rgb=display_rgb,
-                    depth=display_depth,
-                )
-                temporary = directory / "scene.tmp"
-                temporary.write_bytes(processed_packet)
-                temporary.replace(directory / "scene.bin")
-                state("processed", frame_id=frame.frame_id, depth_source=depth_source_name)
+                # MoSE3 takes longer than acquisition. Keep its completed RGB and
+                # anchors paired instead of drawing old points on the next image.
+                if tracking_method == "surface":
+                    processed_packet = encode_rgbd_scene(
+                        frame,
+                        {
+                            "frame": frame.frame_id,
+                            "time_s": frame.source_time_s,
+                            "objects": {},
+                            "scene_group_tracks": [],
+                            "depth_source": depth_source_name,
+                            "processed_input": True,
+                            "tracking_method": tracking_method,
+                            "capabilities": capabilities,
+                            "masks_rle": masks_rle,
+                        },
+                        rgb_format="jpeg",
+                        encoded_rgb=display_rgb,
+                        depth=display_depth,
+                    )
+                    temporary = directory / "scene.tmp"
+                    temporary.write_bytes(processed_packet)
+                    temporary.replace(directory / "scene.bin")
+                    state("processed", frame_id=frame.frame_id, depth_source=depth_source_name)
+                if selected is not None:
+                    loading("Computing the first tracking result…")
                 row, matches, masks = live.step(frame, measured_masks=measured_masks)
+                if tracking_method == "mose3":
+                    for obj in row["objects"].values():
+                        diagnostics = obj.setdefault("diagnostics", {})
+                        diagnostics["current_depth_source"] = (
+                            depth_source_name if graph.needs("depth") else None
+                        )
+                        if graph.needs("depth"):
+                            diagnostics.setdefault("reference_depth_source", depth_source_name)
+                last_row = row
+                if tracking_method == "mose3" and live_reference is None:
+                    live_reference = retain_tracking_reference(directory, frame, row)
                 if on_observation is not None:
                     on_observation(frame, row)
                 render_started = time.perf_counter()
@@ -514,17 +765,18 @@ def run(
                 temporary.replace(directory / "scene.bin")
                 if history:
                     history.attach_result(packet, summary)
-                elapsed = time.perf_counter() - started
+                completed = time.perf_counter()
                 state(
                     "tracking",
                     frame_id=frame.frame_id,
                     depth_processing=frame.depth_processing,
                     depth_source=depth_source_name,
                     depth_filter_revision=frame.depth_filter_revision,
-                    method=LIVE_METHOD,
+                    method=live.method,
+                    object_statuses={role: obj.get("status") for role, obj in row["objects"].items()},
                     history={"dropped_frames": history.dropped, "error": history.error} if history else None,
                     timings={
-                        "processed_fps": 1 / elapsed,
+                        "processed_fps": frame_rate.add(frame, completed),
                         "processing_ms": row["processing_ms"],
                         "mask_ms": row["mask_ms"],
                         "depth_ms": depth_ms,
@@ -546,6 +798,8 @@ def run(
                 paused = True
                 state("error", message=str(exc))
                 traceback.print_exc()
+                if on_observation is not None:
+                    raise
         if depth_stream is not None and depth_stream.error is not None:
             raise RuntimeError("Depth stream failed") from depth_stream.error
         if errors:
@@ -555,8 +809,11 @@ def run(
         raise
     finally:
         stop.set()
+        input_debug.close()
         if depth_stream:
             depth_stream.join(timeout=2)
+        if parked_depth_stream:
+            parked_depth_stream.join(timeout=2)
         if live:
             live.close()
         if pool:

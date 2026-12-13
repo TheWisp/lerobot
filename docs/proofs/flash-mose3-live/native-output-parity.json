@@ -1,0 +1,50 @@
+[
+  {
+    "frame": 2326,
+    "object": "ring",
+    "landmarks": 4,
+    "pixel_max_error": 0.0002438318805388917,
+    "native_xyz_max_error": 4.470348358154297e-07,
+    "projected_origin_max_error": 0.0002497963923246971
+  },
+  {
+    "frame": 2395,
+    "object": "ring",
+    "landmarks": 4,
+    "pixel_max_error": 0.00025719838271243134,
+    "native_xyz_max_error": 4.6193599700927734e-07,
+    "projected_origin_max_error": 0.00027477603163106323
+  },
+  {
+    "frame": 2466,
+    "object": "ring",
+    "landmarks": 4,
+    "pixel_max_error": 0.0002898158588777733,
+    "native_xyz_max_error": 5.066394805908203e-07,
+    "projected_origin_max_error": 0.0003122454904769256
+  },
+  {
+    "frame": 10565,
+    "object": "gamepad",
+    "landmarks": 3,
+    "pixel_max_error": 3.1126421447424946e-05,
+    "native_xyz_max_error": 0.0,
+    "projected_origin_max_error": 2.0295956915106217e-05
+  },
+  {
+    "frame": 10639,
+    "object": "gamepad",
+    "landmarks": 3,
+    "pixel_max_error": 1.1832004020106979e-05,
+    "native_xyz_max_error": 0.0,
+    "projected_origin_max_error": 1.0928592189429764e-05
+  },
+  {
+    "frame": 10712,
+    "object": "gamepad",
+    "landmarks": 3,
+    "pixel_max_error": 2.6654312421214854e-05,
+    "native_xyz_max_error": 0.0,
+    "projected_origin_max_error": 1.951534318322956e-05
+  }
+]

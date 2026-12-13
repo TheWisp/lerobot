@@ -3,6 +3,7 @@
 import base64
 import json
 import struct
+import uuid
 from pathlib import Path
 
 import cv2
@@ -47,6 +48,37 @@ def image_snapshot(frame: RGBDFrame) -> dict:
         "depth_filter_revision": frame.depth_filter_revision,
         "image": "data:image/jpeg;base64," + base64.b64encode(encoded).decode(),
     }
+
+
+def retain_tracking_reference(directory: Path, frame: RGBDFrame, row: dict) -> dict | None:
+    """Keep the actual MoSE3 query image and its initial anchors outside rolling history."""
+    objects = [
+        obj
+        for obj in row["objects"].values()
+        if obj.get("anchors") and obj.get("diagnostics", {}).get("reference_frame") == frame.frame_id
+    ]
+    if not objects:
+        return None
+    reference = {
+        "key": uuid.uuid4().hex,
+        "frame": frame.frame_id,
+        "name": " · ".join(obj["name"] for obj in objects),
+    }
+    outlines = [point for obj in objects for contour in obj.get("contours", []) for point in contour]
+    bounds = None
+    if outlines:
+        points = np.asarray(outlines)
+        bounds = [*points.min(axis=0).tolist(), *(points.max(axis=0) + 1).tolist()]
+    write_snapshot(
+        directory / "reference.json",
+        {
+            **reference,
+            "snapshot": image_snapshot(frame),
+            "landmarks": [anchor for obj in objects for anchor in obj["anchors"]],
+            "bounds_xyxy": bounds,
+        },
+    )
+    return reference
 
 
 def preview_depth_packet(frame: RGBDFrame) -> bytes:

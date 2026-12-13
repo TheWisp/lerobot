@@ -641,7 +641,7 @@
       <div class="eyebrow">FLASH · current code path</div>
       <h1>How FLASH tracks one object</h1>
       <p class="lead">
-        Live camera, video experiments, and demo-editor object extraction use the same tracking code. For each
+        Surface tracking in live camera, video experiments, and demo-editor object extraction uses the same tracking code. For each
         object, it combines what the camera sees now with motion clues and the
         surface remembered from earlier frames.
       </p>
@@ -663,6 +663,29 @@
           ><strong>Result:</strong> observed, predicted, or lost</span
         >
       </div>
+      <section>
+        <h2>MoSE3 live camera</h2>
+        <p>Settings selects surface tracking or MoSE3. The camera toolbar selects image
+          count, pose processing and depth source before the session starts.</p>
+        <pre>RGB + initial selection mask → fixed queries → chronological full-image window → MoSE3
+  ├─ Native: predicted image points, visibility and local axes (2D)
+  ├─ Robot scale: initial sensor depth + predicted 3D clouds → rigid metric motion
+  └─ RGB-D fit: current mask + selected depth + tracked pixels → rigid metric pose
+                   └─ insufficient support: labelled model-motion prediction</pre>
+        <p>Each branch preserves native output. Four images are the live default;
+          eight is selectable. The initial live image and current frame are retained,
+          with recent images and optionally a last-visible image between them in capture order.
+          Retention uses model visibility, which can be confidently wrong during drift.
+          It can change during camera inspection; provider, processing and image count cannot.</p>
+        <p>Landmarks keep their initial IDs. Distinctive image features and coverage select
+          the small displayed set; a denser support set drives fitting. Native first-image
+          predictions are not shifted onto their query pixels. MoSE3 has no stored surface,
+          scene groups or rejected surface-fit evidence. Those views are disabled.</p>
+        <p>Camera history records identities, effective settings and fitting diagnostics.
+          The optional input-window publisher bounds GPU thumbnail readback and background
+          encoding. No debug subscriber means no thumbnail work. Demo-stage correspondence,
+          warm robot execution and rollout inspection extend this camera path separately.</p>
+      </section>
       <p class="time-key">
         <strong>Time key:</strong> <code>t</code> is the frame being processed;
         <code>t−1</code> is the previous processed frame;

@@ -13,9 +13,10 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lerobot.gui.config_paths import gui_config_dir
 from lerobot.policies.flash.demo_document import (
@@ -29,7 +30,9 @@ from lerobot.policies.flash.demo_document import (
     tracking_stale_reason,
 )
 from lerobot.policies.flash.execution import DEFAULT_QUEUE_ACTIONS
+from lerobot.policies.flash.live_tracking import LiveTrackingMethod
 from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION, is_current
+from lerobot.policies.flash.tracking_graph import MoSE3PoseMode, pose_mode_from_options
 
 from . import run
 
@@ -50,9 +53,22 @@ class EditorSettings(BaseModel):
     robot: str = ""
     teleop: str = ""
     camera: str = ""
+    live_tracking_method: LiveTrackingMethod = "surface"
+    rgbd_assistance: bool = True
+    mose3_pose_mode: MoSE3PoseMode = "rgbd"
+    mose3_window_images: Literal[4, 8] = 4
+    retain_visible_frame: bool = False
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
     queue_actions: int = Field(default=DEFAULT_QUEUE_ACTIONS, strict=True, ge=2)
+
+    @model_validator(mode="before")
+    @classmethod
+    def pose_processing(cls, values):
+        values = dict(values)
+        values["mose3_pose_mode"] = pose_mode_from_options(values)
+        values["rgbd_assistance"] = values["mose3_pose_mode"] == "rgbd"
+        return values
 
     @field_validator("robot", "teleop")
     @classmethod
@@ -97,7 +113,12 @@ async def settings():
 async def save_settings(request: EditorSettings):
     def write():
         # Resolve names now; never silently switch hardware after a profile was deleted.
-        _profiles(request, require_teleop=False)
+        # Camera-only tracking shares these defaults and needs no robot profile.
+        from .robot import ROBOT_PROFILES_DIR, TELEOP_PROFILES_DIR, _read_profile
+
+        for directory, name in ((ROBOT_PROFILES_DIR, request.robot), (TELEOP_PROFILES_DIR, request.teleop)):
+            if name:
+                _read_profile(directory, name)
         atomic_json(EDITOR_DIR / "settings.json", request.model_dump())
         return request
 
@@ -352,6 +373,11 @@ async def preview():
             height=camera["height"],
             fps=camera.get("fps", DEMO_FPS),
             pipeline_settings=settings.pipeline_settings,
+            tracking_method=settings.live_tracking_method,
+            rgbd_assistance=settings.rgbd_assistance,
+            mose3_pose_mode=settings.mose3_pose_mode,
+            mose3_window_images=settings.mose3_window_images,
+            retain_visible_frame=settings.retain_visible_frame,
             depth_source=settings.depth_source,
         )
 
@@ -904,6 +930,20 @@ class PrepareDemo(BaseModel):
     id: str
 
 
+def _plan_setup(settings: dict) -> dict:
+    """Surface plans predate MoSE3. Only compare settings that affect their execution."""
+    if settings.get("live_tracking_method", "surface") != "surface":
+        return settings
+    unused = {
+        "live_tracking_method",
+        "mose3_pose_mode",
+        "rgbd_assistance",
+        "mose3_window_images",
+        "retain_visible_frame",
+    }
+    return {key: value for key, value in settings.items() if key not in unused}
+
+
 def _plan_inputs(profile: dict) -> dict:
     """The robot profile as a prepared demo depends on it.
 
@@ -1205,6 +1245,8 @@ async def prepare_demo(request: PrepareDemo):
         from .robot import _make_robot_from_profile
 
         setup = _read_settings()
+        if setup.live_tracking_method == "mose3":
+            raise ValueError("MoSE3 execution requires a prepared demo; use surface tracking for Apply")
         profile, _ = _profiles(setup, require_teleop=False)
         if setup.camera not in _calibrated_cameras(profile):
             raise ValueError("Choose a calibrated camera in Settings")
@@ -1278,9 +1320,9 @@ async def apply_demo(request: ApplyDemo):
         source = json.loads((folder / "source.json").read_text())
         setup = _read_settings()
         profile, _ = _profiles(setup, require_teleop=False)
-        if setup.model_dump(mode="json") != source["setup"] or _plan_inputs(profile) != _plan_inputs(
-            source["profile"]
-        ):
+        if _plan_setup(setup.model_dump(mode="json")) != _plan_setup(source["setup"]) or _plan_inputs(
+            profile
+        ) != _plan_inputs(source["profile"]):
             raise ValueError("Setup changed; prepare the demo again")
         if not request.simulate and not profile.get("rest_position"):
             raise ValueError("Save a rest position in the robot profile before running a demo")
