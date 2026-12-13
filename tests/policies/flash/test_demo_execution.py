@@ -1089,3 +1089,101 @@ def test_range_uses_final_motor_readback_without_cartesian_settle_gate(robot, tm
         assert np.linalg.norm(actual[:3, 3] - target[:3, 3]) > 0.003
     finally:
         loop.close()
+
+
+def test_camera_replan_does_not_reverse_approach_when_joint_feedback_lags(robot, tmp_path):
+    plan = plan_for(robot)
+    plan["keyframes"][0]["reference_from_tool"][0][3] += 0.04
+    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    loop._motor = Mock()
+    loop._motor.metrics.ticks = 0
+    loop.observations = evidence(source=perf_counter())
+    try:
+        loop._submit()
+        loop._future.result(timeout=5)
+        loop._publish_ready()
+        # The controller has dispatched an approach, but physical feedback
+        # still trails it. The ideal simulation robot hides this case.
+        for tick in range(4):
+            command, _ = loop._queue.take(tick)
+            assert command.interval.startswith("entry:")
+            loop._queue.note_issued(command.action)
+            loop._record_receipt(SimpleNamespace(requested=command, dispatched_s=1 + tick / 30))
+        last_command = command.action
+        remaining_ticks = loop._entry_remaining
+        moved = np.eye(4)
+        moved[1, 3] = 1e-7  # New camera result with effectively the same goal.
+        loop.observations = evidence(moved, source=perf_counter())
+        assert loop._target_changed(loop.observations)
+        loop._motor.metrics.ticks = 4
+        loop._submit()
+        loop._future.result(timeout=5)
+        loop._publish_ready()
+        replacement = loop._queue.snapshot().pending[0]
+        target = loop._planned.target[:3, 3]
+        old_distance = np.linalg.norm(loop.model.forward(last_command)[:3, 3] - target)
+        new_distance = np.linalg.norm(loop.model.forward(replacement.action)[:3, 3] - target)
+        assert new_distance < old_distance, "Camera update must not send the arm back toward lagging feedback"
+        assert loop._entry_remaining == remaining_ticks
+        assert replacement.tick == 4
+        assert replacement.interval.startswith("entry:")
+    finally:
+        loop._planner.shutdown(wait=True)
+
+
+def test_entry_endpoint_and_first_demo_sample_share_the_same_joint_solution(robot):
+    plan = plan_for(robot, reference="world")
+    plan["keyframes"][0]["reference_from_tool"][2][3] += 0.10
+    planned = plan_demo_range(plan, robot.cartesian_model(), 0, ready_state(robot.cartesian_model()), {}, 1)
+    approach = [a for a in planned.actions if a.interval.startswith("entry:")]
+    first_demo = next(a for a in planned.actions if a.interval.startswith("demo:"))
+    assert len(approach) > 2
+    # Both samples describe the same Cartesian endpoint. Re-solving from the
+    # approximate first solution can move the joints again in a single tick.
+    for name in robot.cartesian_model().joint_names:
+        assert first_demo.action[name] == pytest.approx(approach[-1].action[name], abs=1e-6)
+
+
+@pytest.mark.parametrize("next_gripper", [93.91, 58.45])
+def test_stage_entry_and_camera_replan_preserve_commanded_grip(robot, tmp_path, next_gripper):
+    # Rollout 3a76dcc0: demo:422 requested 93.82 with the jaws stopped at
+    # 89.78 against the gamepad. entry:523 restarted from readback and opened
+    # the grip. A camera replan repeated that mistake as the jaws moved.
+    plan = plan_for(robot)
+    plan["keyframes"][0]["gripper"] = next_gripper
+    plan["keyframes"][0]["reference_from_tool"][0][3] += 0.04
+    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    loop._motor = Mock()
+    loop._motor.metrics.ticks = 0
+    loop.state[loop.model.gripper] = 89.78
+    last_command = dict(loop.state) | {loop.model.gripper: 93.82}
+    loop._queue.note_issued(last_command)
+    loop.observations = evidence(source=perf_counter())
+    try:
+        loop._submit()
+        loop._future.result(timeout=5)
+        loop._publish_ready()
+        first, _ = loop._queue.take(0)
+        assert first.action[loop.model.gripper] == last_command[loop.model.gripper]
+        loop._queue.note_issued(first.action)
+        loop._record_receipt(SimpleNamespace(requested=first, dispatched_s=1))
+        loop.state[loop.model.gripper] = 87.31
+        moved = np.eye(4)
+        moved[1, 3] = 0.005
+        loop.observations = evidence(moved, source=perf_counter())
+        loop._motor.metrics.ticks = 1
+        loop._submit()
+        loop._future.result(timeout=5)
+        loop._publish_ready()
+        commands = [
+            action.action[loop.model.gripper]
+            for action in (*loop._queue.snapshot().pending, *loop._planned.remaining_actions)
+        ]
+        expected_first = 93.82 + (next_gripper - 93.82) / loop._entry_remaining
+        assert commands[0] == pytest.approx(expected_first)
+        assert commands[-1] == next_gripper
+        # Holding must keep pressure; a demonstrated release must still open.
+        direction = np.sign(next_gripper - 93.82)
+        assert all(direction * (b - a) >= -1e-9 for a, b in zip(commands, commands[1:], strict=False))
+    finally:
+        loop._planner.shutdown(wait=True)

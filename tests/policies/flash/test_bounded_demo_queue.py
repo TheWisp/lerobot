@@ -205,7 +205,9 @@ def test_live_queue_bounds_entry_and_demo_without_repeating_ik(robot, tmp_path, 
     while not driver.sent or not driver.sent[-1].interval.startswith("demo:"):
         driver.step()
         if driver.loop._entry_remaining > driver.loop.queue_actions:
-            assert driver.loop.model.inverse.call_count == 1
+            # Both endpoint refinements precede approach dispatch; refilling
+            # its bounded queue must not solve that endpoint again.
+            assert driver.loop.model.inverse.call_count == 2
     driver.complete()
     assert command_values(driver.sent) == command_values(expected.actions)
     assert driver.loop.model.inverse.call_count == 1 + len(plan["keyframes"])
