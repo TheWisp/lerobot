@@ -6,7 +6,7 @@
     <title>LeRobot GUI</title>
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
-    <link rel="stylesheet" href="/static/flash_experiments.css?v=38">
+    <link rel="stylesheet" href="/static/flash_experiments.css?v=39">
     <link rel="stylesheet" href="/static/flash_editor.css?v=17">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
@@ -451,11 +451,10 @@
         </div>
     </div>
 
-    <!-- FLASH: the two sources share a tracker, but have separate workspaces. -->
+    <!-- FLASH examples and demo editor. -->
     <div class="tab-content" id="tab-flash">
         <nav class="flash-source-tabs" aria-label="FLASH views">
             <button id="flash-source-examples" type="button" aria-pressed="true" onclick="showFlashExamples()">Video examples</button>
-            <button id="flash-source-live" type="button" aria-pressed="false" onclick="showFlashLive()">Live camera</button>
             <button id="flash-source-editor" type="button" aria-pressed="false" onclick="showFlashEditor()">Demo editor</button>
         </nav>
         <div class="layout flash-workspace" id="flash-editor-workspace" hidden>
@@ -489,10 +488,57 @@
                         <button id="flash-editor-stop" class="btn-stop" onclick="stopFlashDemo()" disabled hidden>Stop robot</button>
                     </div>
                 </header>
-                <p id="flash-editor-status" role="status">Choose your setup in Settings, then open Live.</p>
+                <p id="flash-editor-status" role="status">Choose your setup in Settings, then start the camera.</p>
                 <p id="flash-editor-execution" role="status" hidden></p>
                 <div id="flash-editor-live-host" hidden></div>
-                <div id="flash-editor-preview-host" hidden></div>
+                <div id="flash-editor-preview-host" hidden>
+                    <section id="flash-live-panel" aria-label="Live tracking inspector">
+                        <div class="flash-experiment-tools flash-viewer-actions">
+                            <input id="flash-live-name" placeholder="Object name" aria-label="Live object name">
+                            <button id="flash-live-select" type="button" onclick="controlFlashLive('select')" disabled>Track by name</button>
+                            <button id="flash-live-pick" type="button" onclick="toggleFlashLivePicker()" aria-pressed="false" disabled>Pick object</button>
+                            <button id="flash-live-clear" type="button" onclick="controlFlashLive('clear')" disabled>Clear object</button>
+                            <details id="flash-live-history-menu" onkeydown="if(event.key==='Escape')this.open=false">
+                                <summary>Camera history</summary>
+                                <div class="flash-live-recording-panel">
+                                    <div id="flash-live-recordings" class="flash-live-recordings" role="list" aria-label="Tracking recordings"></div>
+                                    <input id="flash-live-recording" type="hidden" value="recent">
+                                    <p id="flash-live-history-info"></p>
+                                </div>
+                            </details>
+                        </div>
+                        <div class="flash-experiment-tools flash-viewer-toolbar">
+                            <div id="flash-live-view-mode" class="flash-group-modes" data-mode="2d" role="group" aria-label="Viewer mode"><button type="button" data-mode="2d" aria-pressed="true" onclick="setFlashLiveView('2d')">2D</button><button type="button" data-mode="3d" aria-pressed="false" onclick="setFlashLiveView('3d')">3D</button><button type="button" data-mode="depth" aria-pressed="false" onclick="setFlashLiveView('depth')">Depth</button></div>
+                            <button id="flash-live-camera-view" type="button" onclick="flashLive.viewer?.reset()" hidden>Reset 3D camera</button>
+                            <div id="flash-live-stream-mode" class="flash-group-modes" data-mode="processed" role="group" aria-label="Frame stream"><button type="button" data-mode="raw" aria-pressed="false" onclick="setFlashLiveStream('raw')">Raw</button><button type="button" data-mode="processed" aria-pressed="true" onclick="setFlashLiveStream('processed')">Processed</button></div>
+                            <label><input id="flash-live-mask" type="checkbox" checked onchange="drawFlashLive()">Mask (2D)</label>
+                            <label><input id="flash-live-surface" type="checkbox" checked onchange="drawFlashLive()">Surface</label>
+                            <label><input id="flash-live-pose" type="checkbox" checked onchange="drawFlashLive()">Pose + axes</label>
+                            <label title="Magenta: rejected fit. Blue: rejected fallback prediction. These are not published estimates."><input id="flash-live-rejected" type="checkbox" onchange="drawFlashLive()">Rejected poses</label>
+                            <label id="flash-live-filled-control" hidden><input id="flash-live-filled" type="checkbox" onchange="drawFlashLive()"><span id="flash-live-filled-label">Show added depth</span></label>
+                            <div class="flash-group-control">Groups <div id="flash-live-groups" class="flash-group-modes" data-mode="objects" role="group" aria-label="Live group display"><button type="button" data-mode="none" aria-pressed="false" onclick="setFlashGroupMode('flash-live-groups','none')">None</button><button type="button" data-mode="objects" aria-pressed="true" onclick="setFlashGroupMode('flash-live-groups','objects')">Objects</button><button type="button" data-mode="all" aria-pressed="false" onclick="setFlashGroupMode('flash-live-groups','all')">All</button></div><span id="flash-live-group-count" class="flash-group-count" aria-live="polite"></span></div>
+                            <label id="flash-live-trajectory-tools" hidden title="Dispatched targets; waypoint times are relative to playback"><input id="flash-live-trajectory" type="checkbox" checked onchange="drawFlashLiveTrajectory()">Actions</label>
+                        </div>
+                        <p id="flash-live-status" role="status"></p><p id="flash-live-objects"></p>
+                        <div class="flash-live-stage">
+                        <div class="flash-live-viewer flash-viewer-canvas">
+                            <canvas id="flash-live-image" onclick="clickFlashLive(event)" onmousemove="inspectFlashLiveDepth(event)" onmouseleave="if(flashLive.view==='depth')liveElement('depth-info').textContent=flashLive.depthSummary" aria-label="Camera image or depth map; use Pick object to select an object in 2D"></canvas>
+                            <canvas id="flash-live-scene" hidden aria-label="Live 3D scene; drag to orbit"></canvas>
+                            <span id="flash-live-depth-info" class="flash-live-depth-info" hidden></span>
+                            <span id="flash-live-resolution-overlay" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span>
+                        </div>
+                        <div id="flash-live-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div>
+                        <div id="flash-live-cameras" aria-label="Other cameras in this rollout" hidden></div>
+                        </div>
+                        <div class="flash-live-history flash-viewer-transport" id="flash-live-playback" hidden>
+                            <button type="button" id="flash-live-return-camera" onclick="followFlashLive()" hidden>Return to camera</button>
+                            <button type="button" id="flash-live-play" onclick="playFlashHistory()" aria-label="Play recording">Play</button>
+                            <input id="flash-live-history-position" type="range" min="0" max="0" value="0" aria-label="Recorded frame" oninput="loadFlashHistory(Number(this.value))" disabled>
+                            <span id="flash-live-play-frame"></span>
+                            <span id="flash-live-play-time"></span>
+                        </div>
+                    </section>
+                </div>
                 <div id="flash-editor-empty"><strong>Record a demonstration</strong><p>Use teleoperation to show the task, then choose Finish recording to save it in Demos.</p></div>
                 <div id="flash-editor-output-divider" class="section-resize-handle" role="separator" aria-label="Resize robot output" aria-orientation="horizontal" aria-controls="flash-editor-run-log" tabindex="0" hidden></div>
                 <details id="flash-editor-run-log" hidden>
@@ -561,6 +607,14 @@
                     </div>
                     <p id="flash-editor-queue-help">Default: 6 commands (200 ms at 30 Hz). Smaller queues plan less ahead; larger queues give the planner more time to refill. Refills start when half or fewer remain.</p>
                 </section>
+                <details class="flash-live-depth-processing" hidden>
+                    <summary id="flash-live-depth-summary">Camera depth filters: off</summary>
+                    <p id="flash-live-stream-info" class="training-field-hint"></p>
+                    <p class="training-field-hint">Off shows aligned sensor depth, including holes. Filters change the depth sent to tracking and the Depth view. Temporal persistence may also fill recent holes.</p>
+                    <label><input id="flash-live-depth-spatial" type="checkbox" onchange="controlFlashDepthFilters()"> Spatial smoothing</label>
+                    <label><input id="flash-live-depth-temporal" type="checkbox" onchange="controlFlashDepthFilters()"> Temporal smoothing / persistence</label>
+                    <label><input id="flash-live-depth-hole-filling" type="checkbox" onchange="controlFlashDepthFilters()"> Fill holes</label>
+                </details>
                 <details><summary>Advanced tracking settings</summary><form id="flash-editor-settings-form" onsubmit="return false"></form></details>
                 <p id="flash-editor-settings-status" role="status"></p>
             </div>
@@ -638,100 +692,7 @@
                 </section>
             </div>
         </div>
-        <div class="layout flash-workspace" id="flash-live-workspace" hidden>
-            <div class="sidebar" id="flash-live-sidebar">
-                <div class="sidebar-header"><h1>Camera tracking</h1></div>
-                <div class="flash-live-settings" id="flash-live-setup">
-                    <h2>Camera setup</h2>
-                    <label>RGB-D camera <select id="flash-live-camera" aria-label="Live RGB-D camera"><option value="">Auto camera</option></select></label>
-                    <label>Color image <select id="flash-live-resolution" aria-label="Live color resolution"><option value="1280x720">1280 × 720</option><option value="848x480">848 × 480</option></select></label>
-                    <p id="flash-live-stream-info" class="training-field-hint">Depth is aligned to the color image; the active sensor profiles are recorded with each session.</p>
-                    <details class="flash-live-depth-processing"><summary id="flash-live-depth-summary">Camera depth filters: off</summary>
-                        <p class="training-field-hint">Off shows aligned sensor depth, including holes. Filters change the depth sent to tracking and the Depth view. Temporal persistence may also fill recent holes.</p>
-                        <label><input id="flash-live-depth-spatial" type="checkbox" onchange="controlFlashDepthFilters()"> Spatial smoothing</label>
-                        <label><input id="flash-live-depth-temporal" type="checkbox" onchange="controlFlashDepthFilters()"> Temporal smoothing / persistence</label>
-                        <label><input id="flash-live-depth-hole-filling" type="checkbox" onchange="controlFlashDepthFilters()"> Fill holes</label>
-                    </details>
-                    <label>Depth used for tracking</label>
-                    <div id="flash-live-depth-source" class="flash-group-modes" data-mode="sensor" role="group" aria-label="Depth source">
-                        <button type="button" data-mode="sensor" aria-pressed="true" onclick="setFlashDepthSource('sensor')">RealSense depth</button>
-                        <button type="button" data-mode="lingbot" aria-pressed="false" onclick="setFlashDepthSource('lingbot')">LingBot-Depth-v0.5</button>
-                        <button type="button" data-mode="foundation_stereo" aria-pressed="false" onclick="setFlashDepthSource('foundation_stereo')" title="Fast-FoundationStereo on synchronized infrared cameras">Fast-FoundationStereo</button>
-                        <span class="flash-depth-model-heading">Lite Any Stereo V2</span>
-                        <button type="button" data-mode="lite_any_stereo_v2_s" aria-label="Lite Any Stereo V2-S" aria-pressed="false" onclick="setFlashDepthSource('lite_any_stereo_v2_s')" title="Lite Any Stereo V2-S on synchronized infrared cameras">S</button>
-                        <button type="button" data-mode="lite_any_stereo_v2_m" aria-label="Lite Any Stereo V2-M" aria-pressed="false" onclick="setFlashDepthSource('lite_any_stereo_v2_m')" title="Lite Any Stereo V2-M on synchronized infrared cameras">M</button>
-                        <button type="button" data-mode="lite_any_stereo_v2_l" aria-label="Lite Any Stereo V2-L" aria-pressed="false" onclick="setFlashDepthSource('lite_any_stereo_v2_l')" title="Lite Any Stereo V2-L on synchronized infrared cameras">L</button>
-                        <button type="button" data-mode="lite_any_stereo_v2" aria-label="Lite Any Stereo V2-H" aria-pressed="false" onclick="setFlashDepthSource('lite_any_stereo_v2')" title="Lite Any Stereo V2-H on synchronized infrared cameras">H</button>
-                    </div>
-                    <p class="training-field-hint">Fast-FoundationStereo is selected by default when its model is installed; otherwise RealSense depth is used. The raw sensor depth is kept in recent history. Stereo choices capture infrared pairs and must be selected before Start.</p>
-                    <label>Image matching <select id="flash-live-matching" onchange="updateFlashPipelineControls()"><option value="lk">LK</option><option value="ufm">UFM</option></select></label>
-                    <label>Surface matcher <select id="flash-live-matcher" aria-label="Live surface matcher" onchange="updateFlashPipelineControls()"></select></label>
-                    <button id="flash-live-settings" type="button" onclick="liveElement('settings-dialog').showModal()">Advanced pipeline settings…</button>
-                    <p class="training-field-hint">Settings apply when opening the camera. During a run, they are read-only.</p>
-                    <label>Recent history (seconds)<input id="flash-live-history-seconds" type="number" min="1" max="600" value="60"></label>
-                    <div class="run-actions">
-                        <button class="btn-launch" id="flash-live-start" type="button" onclick="startFlashLive()" title="Start the camera and object tracking">Start camera</button>
-                        <button class="btn-stop" id="flash-live-stop" type="button" onclick="stopFlashLive()" title="Stop the camera and object tracking" disabled>Stop camera</button>
-                    </div>
-                </div>
-                <div class="section-resize-handle flash-live-section-resize" role="separator" aria-label="Resize camera setup and recordings" tabindex="0"></div>
-                <div class="flash-live-recording-panel">
-                    <div class="flash-live-recording-heading"><h2>History</h2></div>
-                    <div id="flash-live-recordings" class="flash-live-recordings" role="list" aria-label="Tracking recordings"></div>
-                    <input id="flash-live-recording" type="hidden" value="recent">
-                    <p id="flash-live-history-info"></p>
-                </div>
-            </div>
-            <div class="sidebar-resize-handle"></div>
-            <div class="main" id="flash-live-main">
-                <section id="flash-live-panel" aria-label="Live tracking inspector">
-                    <div class="flash-experiment-tools flash-viewer-actions">
-                        <input id="flash-live-name" placeholder="Object name" aria-label="Live object name">
-                        <button id="flash-live-select" type="button" onclick="controlFlashLive('select')" disabled>Track by name</button>
-                        <button id="flash-live-pick" type="button" onclick="toggleFlashLivePicker()" aria-pressed="false" disabled>Pick object</button>
-                        <button id="flash-live-clear" type="button" onclick="controlFlashLive('clear')" disabled>Clear object</button>
-                    </div>
-                    <div class="flash-experiment-tools flash-viewer-toolbar">
-                        <div id="flash-live-view-mode" class="flash-group-modes" data-mode="2d" role="group" aria-label="Viewer mode"><button type="button" data-mode="2d" aria-pressed="true" onclick="setFlashLiveView('2d')">2D</button><button type="button" data-mode="3d" aria-pressed="false" onclick="setFlashLiveView('3d')">3D</button><button type="button" data-mode="depth" aria-pressed="false" onclick="setFlashLiveView('depth')">Depth</button></div>
-                        <button id="flash-live-camera-view" type="button" onclick="flashLive.viewer?.reset()" hidden>Reset 3D camera</button>
-                        <div id="flash-live-stream-mode" class="flash-group-modes" data-mode="processed" role="group" aria-label="Frame stream"><button type="button" data-mode="raw" aria-pressed="false" onclick="setFlashLiveStream('raw')">Raw</button><button type="button" data-mode="processed" aria-pressed="true" onclick="setFlashLiveStream('processed')">Processed</button></div>
-                        <label><input id="flash-live-mask" type="checkbox" checked onchange="drawFlashLive()">Mask (2D)</label>
-                        <label><input id="flash-live-surface" type="checkbox" checked onchange="drawFlashLive()">Surface</label>
-                        <label><input id="flash-live-pose" type="checkbox" checked onchange="drawFlashLive()">Pose + axes</label>
-                        <label title="Magenta: rejected fit. Blue: rejected fallback prediction. These are not published estimates."><input id="flash-live-rejected" type="checkbox" onchange="drawFlashLive()">Rejected poses</label>
-                        <label id="flash-live-filled-control" hidden><input id="flash-live-filled" type="checkbox" onchange="drawFlashLive()"><span id="flash-live-filled-label">Show added depth</span></label>
-                        <div class="flash-group-control">Groups <div id="flash-live-groups" class="flash-group-modes" data-mode="objects" role="group" aria-label="Live group display"><button type="button" data-mode="none" aria-pressed="false" onclick="setFlashGroupMode('flash-live-groups','none')">None</button><button type="button" data-mode="objects" aria-pressed="true" onclick="setFlashGroupMode('flash-live-groups','objects')">Objects</button><button type="button" data-mode="all" aria-pressed="false" onclick="setFlashGroupMode('flash-live-groups','all')">All</button></div><span id="flash-live-group-count" class="flash-group-count" aria-live="polite"></span></div>
-                        <label id="flash-live-trajectory-tools" hidden title="Dispatched targets; waypoint times are relative to playback"><input id="flash-live-trajectory" type="checkbox" checked onchange="drawFlashLiveTrajectory()">Actions</label>
-                    </div>
-                    <p id="flash-live-status" role="status"></p><p id="flash-live-objects"></p>
-                    <div class="flash-live-stage">
-                    <div class="flash-live-viewer flash-viewer-canvas">
-                        <canvas id="flash-live-image" onclick="clickFlashLive(event)" onmousemove="inspectFlashLiveDepth(event)" onmouseleave="if(flashLive.view==='depth')liveElement('depth-info').textContent=flashLive.depthSummary" aria-label="Camera image or depth map; use Pick object to select an object in 2D"></canvas>
-                        <canvas id="flash-live-scene" hidden aria-label="Live 3D scene; drag to orbit"></canvas>
-                        <span id="flash-live-depth-info" class="flash-live-depth-info" hidden></span>
-                        <span id="flash-live-resolution-overlay" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span>
-                    </div>
-                    <div id="flash-live-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div>
-                    <div id="flash-live-cameras" aria-label="Other cameras in this rollout" hidden></div>
-                    </div>
-                    <div class="flash-live-history flash-viewer-transport" id="flash-live-playback" hidden>
-                        <button type="button" id="flash-live-return-camera" onclick="followFlashLive()" hidden>Return to camera</button>
-                        <button type="button" id="flash-live-play" onclick="playFlashHistory()" aria-label="Play recording">Play</button>
-                        <input id="flash-live-history-position" type="range" min="0" max="0" value="0" aria-label="Recorded frame" oninput="loadFlashHistory(Number(this.value))" disabled>
-                        <span id="flash-live-play-frame"></span>
-                        <span id="flash-live-play-time"></span>
-                    </div>
-                </section>
-            </div>
-        </div>
     </div>
-
-    <dialog id="flash-live-settings-dialog" class="flash-pipeline-settings">
-        <h2>Pipeline settings <button type="button" onclick="liveElement('settings-dialog').close()">Close</button></h2>
-        <p>These controls configure the same tracker used by video examples. Change them before opening the camera.</p>
-        <form id="flash-live-settings-form" onsubmit="event.preventDefault()"></form>
-        <button type="button" id="flash-live-settings-reset" onclick="resetFlashPipelineSettings()">Restore defaults</button>
-    </dialog>
 
     <!-- Robot tab -->
     <div class="tab-content" id="tab-robot">
@@ -1071,7 +1032,7 @@ nebius iam auth-public-key generate \
     <script src="/static/mask_composite.js?v=1"></script>
     <script src="/static/chunk_player.js?v=25"></script>
     <script src="/static/depth_chip.js?v=1"></script>
-    <script src="/static/app.js?v=93"></script>
+    <script src="/static/app.js?v=94"></script>
     <script src="/static/treatment_control.js?v=4"></script>
     <script src="/static/bitset.js?v=1"></script>
     <script src="/static/timeline_lanes.js?v=1"></script>
@@ -1080,13 +1041,13 @@ nebius iam auth-public-key generate \
     <script src="/static/add_feature_dialog.js?v=6"></script>
     <script src="/static/charts.js?v=5"></script>
     <script src="/static/robot.js?v=33"></script>
-    <script src="/static/run.js?v=198"></script>
-    <script src="/static/flash_experiments.js?v=55"></script>
-    <script src="/static/flash_pipeline_settings.js?v=2"></script>
+    <script src="/static/run.js?v=199"></script>
+    <script src="/static/flash_experiments.js?v=56"></script>
+    <script src="/static/flash_pipeline_settings.js?v=3"></script>
     <script src="/static/flash_trajectory.js?v=5"></script>
-    <script src="/static/flash_live.js?v=57"></script>
+    <script src="/static/flash_live.js?v=58"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=31"></script>
+    <script src="/static/flash_editor.js?v=32"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>
@@ -1104,8 +1065,8 @@ nebius iam auth-public-key generate \
     <script src="/static/training.js?v=61"></script>
     <script src="/static/add_host_dialog.js?v=6"></script>
     <script src="/static/bug_report.js?v=1"></script>
-    <script src="/static/bridge.js?v=5"></script>
-    <script src="/static/bridge_consumers.js?v=5"></script>
+    <script src="/static/bridge.js?v=6"></script>
+    <script src="/static/bridge_consumers.js?v=6"></script>
     <script src="/static/live_video.js?v=4"></script>
 </body>
 </html>

@@ -13,7 +13,7 @@ Status: experimental implementation; accuracy and runtime remain limited.
 
 ## Shared execution and outputs
 
-**Implemented, 2026-11-06:** recorded experiments and **Live camera** both call
+Recorded surface experiments and the demo editor’s live surface tracker both call
 `SurfaceFrameSession.step`. Only acquisition, segmentation and output storage
 differ. The live adapter uses aligned camera RGB-D and the same SAM3 adapter as
 the Data tab; recorded experiments use saved RGB-D/masks. Identical inputs and
@@ -35,10 +35,9 @@ or pose labels, the surface metric is explicitly unscored. Differences of a few
 millimetres alone do not establish a meaningful regression: inspect the error
 tail, availability, geometry conflicts and label quality too.
 
-The Live camera view is a camera-only perception debugger. The demo editor uses
-the same tracking session through `DemoRunTracker`; its separate action worker
-uses tracked poses to build robot joint actions. Tracking itself does not command
-the robot.
+Use **Demo editor → Start camera** to inspect the tracker without moving the robot.
+During a surface tracking run, `DemoRunTracker` uses the same tracking session.
+A separate action worker uses tracked poses to build robot joint actions.
 
 **Estimate a rigid object's pose from its visible surface.** Use aligned RGB-D
 and SAM masks, image matches, and optional group/gripper predictions. Grow the
@@ -221,10 +220,9 @@ checks. Recorded comparisons show faster fitting but less pose availability;
 the single-fit path is retained as the only production path while its quality
 is improved.
 
-FLASH offers **Video examples** and **Live camera**, each with image and 3D modes.
-Both use `SurfaceFrameSession`; the retired editor and separate camera tracker
-are no longer GUI entry points. The robot compiler/execution APIs are retained
-for research, not exposed as a third inspector.
+FLASH offers **Video examples** and **Demo editor**. Both provide image and 3D
+views for surface tracking. Open **Camera history** in the editor to inspect a
+saved camera clip. Old **Live camera** bookmarks open the editor.
 
 Pipeline settings also retain Surface fit and Open3D as explicit comparison
 solvers. They use the same geometry checks, but different numerical objectives.

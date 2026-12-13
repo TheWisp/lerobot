@@ -1,6 +1,6 @@
 # FLASH experiment pipeline settings
 
-Open **FLASH → Video examples** or **Live camera**, then **Advanced pipeline settings**. Fresh sessions use **LK + small_gicp + groups + refreshed growing surface + Kalman**. Recorded experiments retain their saved settings; use the same complete configuration for a fair live/replay comparison. The JSON contains settings for the next rerun. Retired SciPy settings migrate to the new surface fitter; saved playback keeps its original matcher label. **Rerun this scene with these settings** validates and runs it. Playback itself never recomputes poses.
+For recorded scenes, open **FLASH → Video examples**. For live surface tracking, open **FLASH → Demo editor → Settings → Advanced tracking settings**. Fresh sessions use **LK + small_gicp + groups + refreshed growing surface + Kalman**. Recorded experiments retain their saved settings; use the same complete configuration for a fair live/replay comparison. The JSON contains settings for the next rerun. Retired SciPy settings migrate to the new surface fitter; saved playback keeps its original matcher label. **Rerun this scene with these settings** validates and runs it. Playback itself never recomputes poses.
 
 This is the restart experiment pipeline. It does not configure robot control. Saved-mask benchmarks reuse segmentation, so SAM/detection options are listed but not executed. Shared matching replaces the legacy object-crop matcher. Live-only scheduling options have no effect in the sequential benchmark.
 

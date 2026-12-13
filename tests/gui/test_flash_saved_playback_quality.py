@@ -28,8 +28,9 @@ def test_saved_clip_preserves_camera_resolution_and_fine_detail(gui_page, tmp_pa
     monkeypatch.setenv("LEROBOT_FLASH_HISTORY_DIR", str(tmp_path))
 
     gui_page.get_by_role("button", name="FLASH", exact=True).click()
-    gui_page.locator("#flash-source-live").click()
+    gui_page.locator("#flash-source-editor").click()
     gui_page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    gui_page.locator("#flash-live-history-menu summary").click()
     gui_page.locator(".flash-live-recording-row").last.locator(".flash-live-recording-select").click()
     gui_page.wait_for_function("flashLive.episodePlayer && flashLive.frame?.frame_id === 2", timeout=20000)
     # Inspect actual pixels decoded and painted by the production player. A

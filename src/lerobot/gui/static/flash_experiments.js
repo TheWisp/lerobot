@@ -260,10 +260,6 @@ async function pollFlashRebuild() {
 }
 
 async function selectFlashExperiment(item) {
-    if (typeof flashLive !== 'undefined' && flashLive.visible) {
-        await hideFlashLive(false);
-        if (flashLive.visible) return;
-    }
     resetFlashExperimentScene();
     flashRejectedOverlay.request?.abort();
     flashRejectedOverlay.key = null;
@@ -1059,17 +1055,11 @@ async function showFlashPipelineSettings() {
     } catch (error) { status.textContent = error.message; }
 }
 
-// Both sources use one shared tracker; changing the source changes acquisition only.
-function setFlashSource(live) {
-    history.replaceState(null, '', live ? '#/flash/live' : '#/flash/examples');
-    if (typeof hideFlashEditor === 'function') hideFlashEditor();
+function showFlashExamples() {
+    history.replaceState(null, '', '#/flash/examples');
+    hideFlashEditor();
     document.getElementById('flash-source-editor').setAttribute('aria-pressed', 'false');
-    document.getElementById('flash-source-examples').setAttribute('aria-pressed', String(!live));
-    document.getElementById('flash-source-live').setAttribute('aria-pressed', String(live));
-    document.getElementById('flash-examples-workspace').hidden = live;
-    document.getElementById('flash-live-workspace').hidden = !live;
-}
-async function showFlashExamples() {
-    if (flashLive.visible && !(await hideFlashLive())) return;
-    setFlashSource(false);
+    document.getElementById('flash-source-examples').setAttribute('aria-pressed', 'true');
+    document.getElementById('flash-examples-workspace').hidden = false;
+    return showFlashExperiments();
 }

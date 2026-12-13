@@ -236,6 +236,12 @@ def test_untracked_demo_shows_its_recorded_depth(gui_page, rgbd_episode):  # noq
     )
     # Nothing was tracked, so nothing pretends to be.
     assert page.evaluate("Object.keys(flashEditor.overlay.objects).length") == 0
+
+    # The saved camera clips remain available without configuring hardware.
+    page.locator("#flash-editor-live").click()
+    page.get_by_role("button", name="Close demo settings").click()
+    page.locator("#flash-live-history-menu summary").click(timeout=5000)
+    expect(page.locator(".flash-live-recording-select").first).to_be_visible()
     assert errors == []
 
 

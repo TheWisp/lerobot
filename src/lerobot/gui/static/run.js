@@ -2117,7 +2117,6 @@ async function pollRunStatus() {
         const status = await res.json();
         _reportRunFailure(status.last_error);
         updateRunUI(status.running, status.command);
-        if (status.running && status.command === 'flash_surface_live' && document.getElementById('tab-flash')?.classList.contains('active') && !flashLive.visible) await showFlashLive();
 
         // Live record-phase readout next to the episode-control buttons
         // ("recording episode 3" / "resetting" / ...). Empty when idle or
