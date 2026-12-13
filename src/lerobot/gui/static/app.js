@@ -1657,9 +1657,6 @@ function switchTab(tabName) {
     const previousTab = document.querySelector('.tab.active')?.dataset.tab || null;
     if (tabName !== 'flash') document.getElementById('flash-experiment-video')?.pause();
     if (tabName !== 'flash' && typeof hideFlashEditor === 'function') hideFlashEditor();
-    if (previousTab === 'flash' && tabName !== 'flash' && typeof hideFlashLive === 'function' && flashLive.visible) {
-        void hideFlashLive(false);
-    }
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     document.querySelector(`.tab[data-tab="${tabName}"]`).classList.add('active');

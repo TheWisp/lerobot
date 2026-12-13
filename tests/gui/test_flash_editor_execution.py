@@ -557,6 +557,13 @@ def test_rollout_shows_each_other_camera_as_it_was_when_the_main_image_arrived(g
     )
     page.locator("#flash-editor-live").click()
     expect(page.locator("#flash-editor-status")).to_have_text("Camera busy")
+    expect(page.locator("#flash-live-history-menu summary")).to_be_visible()
+    expect(page.locator("#flash-live-playback")).to_be_hidden()
+    assert page.evaluate("flashLive.frame === null && flashLive.packet === null")
+    assert (
+        page.locator("#flash-live-image").evaluate("c => c.getContext('2d').getImageData(0, 0, 1, 1).data[3]")
+        == 0
+    )
     expect(page.locator("#flash-live-cameras")).to_be_hidden()
     expect(page.locator("#flash-live-cameras-divider")).to_be_hidden()
     assert page.locator("#flash-live-cameras figure").count() == 0

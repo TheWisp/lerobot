@@ -1,7 +1,7 @@
 /* Live acquisition/display only. The worker uses SurfaceFrameSession, as experiments do. */
 const flashLive = {visible: false, timer: null, generation: 0, packet: null, overlay: null, bitmap: null,
     viewer: null, view: '2d', frame: null, previewDepth: null, depthColorRange: null,
-    settings: null, processed: null, busy: false,
+    processed: null,
     historyActive: false, picking: false, playing: false, episodePlayer: null, streamMode: 'processed'};
 const liveElement = id => document.getElementById('flash-live-' + id);
 async function liveRequest(path, body) {
@@ -9,115 +9,6 @@ async function liveRequest(path, body) {
         {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (!response.ok) { const error = await response.json(); throw new Error(typeof error.detail === 'string' ? error.detail : JSON.stringify(error.detail)); }
     return response.json();
-}
-async function showFlashLive() {
-    if (typeof detachFlashEditorPreview === 'function') detachFlashEditorPreview();
-    setFlashLiveTrajectory(null);
-    if (flashLive.visible) return;
-    const generation = ++flashLive.generation;
-    try {
-        setFlashSource(true);
-        document.getElementById('flash-experiment-video').pause();
-        flashLive.visible = true;
-        liveElement('status').textContent = 'Loading shared pipeline settings…';
-        flashLive.busy = true;
-        liveElement('start').disabled = true;
-        for(const id of ['matching','matcher','camera','resolution','history-seconds']) liveElement(id).disabled = true;
-        const data = await liveRequest('shared-defaults');
-        const current = await liveRequest('state');
-        if (!flashLive.visible || generation !== flashLive.generation) return;
-        flashLive.defaults = structuredClone(data.settings);
-        if(current.running && current.config?.engine === 'experiment') {
-            data.settings = current.config.pipeline_settings;
-        }
-        flashLive.settings = data.settings;
-        if(current.config?.width && current.config?.height)
-            liveElement('resolution').value=`${current.config.width}x${current.config.height}`;
-        for(const key of ['spatial','temporal','hole-filling'])
-            liveElement('depth-'+key).checked=!!current.config?.depth_processing?.[key.replace('-','_')];
-        setFlashDepthSource((current.running ? current.config?.depth_source : null) ||
-            data.default_depth_source || 'sensor',true);
-        updateFlashDepthFilterSummary();
-        liveElement('matching').value = data.settings.shared_matching?.backend || 'lk';
-        liveElement('matcher').replaceChildren(...Object.entries(data.matchers).map(([value,text]) => new Option(text,value)));
-        liveElement('matcher').value = data.settings.config.shape.registration.backend;
-        renderFlashPipelineSettings(data.fields, data.settings);
-        liveElement('status').textContent = 'Press Start, then enter an object name or choose Pick object.';
-        flashLive.busy = false;
-        void refreshFlashLiveCameras();
-        await refreshFlashHistory();
-        if(!current.running && flashLive.historyFrames?.length)await selectFlashHistory('recent');
-        await pollFlashLive();
-    } catch (error) { liveElement('status').textContent = error.message; }
-    finally { flashLive.busy = false; }
-}
-async function hideFlashLive(restore = true) {
-    flashLive.generation++;
-    clearTimeout(flashLive.timer);
-    try {
-        await flashLive.starting?.catch(() => {});
-        await liveRequest('stop', {});
-    } catch(error) { liveElement('status').textContent = error.message; pollFlashLive(); return false; }
-    setFlashSource(false);
-    flashLive.visible = false; flashLive.generation++; clearTimeout(flashLive.timer);
-    flashLive.viewer?.dispose(); flashLive.viewer = null;
-    stopFlashHistoryPlayback();
-    closeFlashEpisode();
-    flashLive.bitmap?.close(); flashLive.bitmap = null; flashLive.packet = null; flashLive.overlay = null;
-    const selected = flashExperiments.items?.find(item => item.id === flashExperiments.selected);
-    if(restore && selected) await selectFlashExperiment(selected);
-    return true;
-}
-async function refreshFlashLiveCameras() {
-    const generation = flashLive.generation, picker = liveElement('camera'), saved = picker.value;
-    try {
-        const data = await liveRequest('cameras', {});
-        if (!flashLive.visible || generation !== flashLive.generation) return;
-        picker.replaceChildren(new Option('Auto camera', ''),
-            ...data.cameras.map(c => new Option(c.name || c.id, c.id)));
-        picker.value = saved;
-        if (!picker.value && data.cameras.length) picker.value = data.cameras[0].id;
-    } catch(error) {
-        if (flashLive.visible && generation === flashLive.generation)
-            liveElement('status').textContent = `Camera discovery: ${error.message}`;
-    }
-}
-async function startFlashLive() {
-    if(flashLive.busy) return;
-    flashLive.busy = true;
-    const generation = flashLive.generation;
-    try {
-        const settings = readFlashPipelineSettings();
-        settings.config.shape.registration.backend = liveElement('matcher').value;
-        if(settings.shared_matching) settings.shared_matching.backend = liveElement('matching').value;
-        else if(liveElement('matching').value === 'lk') throw new Error('Enable shared_matching in settings to use LK');
-        flashLive.settings = settings;
-        if(!liveElement('camera').value) await refreshFlashLiveCameras();
-        if (!flashLive.visible || generation !== flashLive.generation) return;
-        const picker = liveElement('camera');
-        if(!picker.value) throw new Error('No RGB-D camera found');
-        const depthProcessing=Object.fromEntries(['spatial','temporal','hole-filling'].map(key=>
-            [key.replace('-','_'),liveElement('depth-'+key).checked]));
-        const [width,height]=liveElement('resolution').value.split('x').map(Number);
-        flashLive.starting = liveRequest('start', {engine: 'experiment', pipeline_settings: settings,
-            serial: picker.value, width, height, fps:30,
-            depth_processing:depthProcessing,
-            depth_source:liveElement('depth-source').dataset.mode,
-            history_seconds:Number(liveElement('history-seconds').value)});
-        await flashLive.starting;
-        if (!flashLive.visible || generation !== flashLive.generation) return;
-        flashLive.processed = null; flashLive.processedMode=null; flashLive.packet = null; flashLive.overlay=null; flashLive.previewDepth=null;
-        flashLive.depthColorRange=null; flashLive.frame = null;
-        liveElement('objects').textContent='';
-        flashLive.historyActive=false; liveElement('recording').value='recent'; flashLive.historyUpdated=0;
-        updateFlashLiveMode();
-        liveElement('status').textContent = 'Opening camera…';
-    } catch(error) { liveElement('status').textContent = error.message; }
-    finally { flashLive.busy = false; flashLive.starting = null; }
-}
-async function stopFlashLive() {
-    try { await liveRequest('stop', {}); await refreshFlashHistory(); }
-    catch(error) { liveElement('status').textContent = error.message; }
 }
 async function controlFlashLive(action, point) {
     try {
@@ -133,21 +24,13 @@ function updateFlashDepthFilterSummary() {
     const enabled=['spatial','temporal','hole-filling'].filter(key=>liveElement('depth-'+key).checked);
     liveElement('depth-summary').textContent=`Camera depth filters: ${enabled.length?enabled.join(', ').replace('hole-filling','hole filling'):'off'}`;
 }
-function setFlashDepthSource(source,force=false) {
-    if(flashLive.running && !force)return;
-    const control=liveElement('depth-source');
-    if(!['sensor','lingbot','foundation_stereo','lite_any_stereo_v2',
-        'lite_any_stereo_v2_s','lite_any_stereo_v2_m','lite_any_stereo_v2_l'].includes(source))return;
-    control.dataset.mode=source;
-    for(const button of control.querySelectorAll('button'))
-        button.setAttribute('aria-pressed',String(button.dataset.mode===source));
-}
 async function setFlashLiveStream(mode) {
     if(!['raw','processed'].includes(mode))return;
     if(flashLive.streamMode===mode){syncFlashLiveControls();return;}
+    if(flashLive.picking)toggleFlashLivePicker();
     const wasPlaying=flashLive.playing;
-    const selected=flashLive.historyFrames?.[Number(liveElement('history-position').value)];
-    const at=flashLive.playbackTimeS ?? (selected ? flashHistoryTime(selected,flashLive.streamMode) : null);
+    const shown=flashLive.historyFrames?.find(row=>row.frame===flashLive.frame?.frame_id);
+    const previousTime=flashLive.playbackTimeS??(shown?flashHistoryTime(shown,flashLive.streamMode):null);
     stopFlashHistoryPlayback();
     flashLive.streamMode=mode;
     const control=liveElement('stream-mode');control.dataset.mode=mode;
@@ -157,10 +40,15 @@ async function setFlashLiveStream(mode) {
     flashLive.episodeModelDepth=null;
     flashLive.episodeOverlaySource=undefined;
     if(flashLive.historyActive){
+        const request=(flashLive.historyRequest||0)+1;
+        flashLive.historyRequest=request;
         flashLive.switchingStream=true;
         try {await refreshFlashHistory();}
         finally {flashLive.switchingStream=false;}
+        if(request!==flashLive.historyRequest||!flashLive.historyActive)return;
         const frames=flashLive.historyFrames||[];
+        // A newly opened recording has its own timeline, even before the first image loads.
+        const at=previousTime??flashHistoryOrigin();
         const index=frames.findLastIndex(row=>flashHistoryTime(row,mode)<=at);
         flashLive.playbackTimeS=at;
         if(index>=0)await loadFlashHistory(index,at);
@@ -213,7 +101,7 @@ function setFlashLiveView(mode) {
     liveElement('pick').disabled=mode!=='2d' || flashLive.streamMode==='raw' || !flashLive.running || flashLive.historyActive;
     if((mode==='depth'||mode==='3d') && !flashLive.packet && flashLive.frame?.frame_id!=null &&
         !flashLive.previewDepth && (flashLive.streamMode==='raw' ||
-            liveElement('depth-source').dataset.mode==='sensor')) {
+            flashLive.activeDepthSource==='sensor')) {
         const frame=flashLive.frame;
         void loadFlashPreviewDepth(frame).then(depth=>{
             if(depth && flashLive.frame?.frame_id===frame.frame_id && !flashLive.historyActive){
@@ -456,8 +344,7 @@ async function drawFlashLive() {
     liveElement('play-frame').textContent=state.historyActive && state.rawFrames?.length
         ? `Frame ${state.frame.frame_id} · ${state.rawFrames.length} frames` : '';
     const resolution=liveElement('resolution-overlay');
-    const rollout=liveElement('panel').parentElement?.id==='flash-editor-preview-host' &&
-        typeof flashEditor!=='undefined' && flashEditor.mode==='rollout';
+    const rollout=flashEditor.mode==='rollout';
     resolution.textContent=rollout?`${image.width} × ${image.height}`:'';
     resolution.hidden=!resolution.textContent;
     syncFlashLiveControls();
@@ -550,8 +437,10 @@ async function pollFlashLive() {
         const estimate=data.estimate || {}, running=data.running && data.config?.engine==='experiment';
         if(estimate.camera_streams)showFlashCameraStreams(estimate.camera_streams);
         flashLive.previewDepthProcessing=estimate.depth_processing||data.config?.depth_processing;
-        flashLive.running=running; updateFlashPipelineControls(running);
-        for(const button of liveElement('depth-source').querySelectorAll('button'))button.disabled=running;
+        flashLive.running=running;
+        flashLive.activeDepthSource=running?(data.config?.depth_source||'sensor'):null;
+        document.querySelector('.flash-live-depth-processing').hidden=!running||flashLive.historyActive||
+            !!flashEditor.execution?.running||flashLive.activeDepthSource!=='sensor';
         if(estimate.depth_processing && (!flashLive.depthFilterPendingId ||
             estimate.command_id===flashLive.depthFilterPendingId)){
             for(const key of ['spatial','temporal','hole-filling'])
@@ -560,16 +449,10 @@ async function pollFlashLive() {
             updateFlashDepthFilterSummary();
         }
         updateFlashLiveMode();
-        for(const id of ['matching','matcher','camera','resolution','history-seconds']) liveElement(id).disabled=running;
-        liveElement('start').disabled=data.running || flashLive.busy;
-        liveElement('stop').disabled=!running;
-        liveElement('pick').disabled=!running || flashLive.historyActive || flashLive.view!=='2d' || flashLive.streamMode==='raw';
-        liveElement('select').disabled=!running || flashLive.historyActive;
-        liveElement('clear').disabled=!running;
         const timing=estimate.timings;
         const modelTime=estimate.depth_source && estimate.depth_source!=='sensor'
             ?`model depth ${(timing?.depth_ms||0).toFixed(0)} ms · `:'';
-        if(running) liveElement('status').textContent=estimate.message || (
+        if(running&&!flashLive.historyActive)liveElement('status').textContent=estimate.message || (
             estimate.status==='preview_model' ? `${modelTime}Pick an object to track` : timing?.processed_fps ?
             `${timing.processed_fps.toFixed(1)} fps · ${modelTime}mask ${timing.mask_ms.toFixed(0)} ms · tracking ${(timing.processing_ms-timing.mask_ms).toFixed(0)} ms · frame age ${timing.age_ms.toFixed(0)} ms` : estimate.status);
         else if(!flashLive.historyActive) liveElement('status').textContent=data.estimate?.status==='error' ? data.estimate.message : 'Camera stopped. Press Start for a new tracking session.';
@@ -583,7 +466,7 @@ async function pollFlashLive() {
         }
         if(!flashLive.historyActive && running &&
             (flashLive.streamMode==='raw' ||
-                ((data.config?.depth_source||'sensor')==='sensor' && estimate.status==='preview'))) {
+                (flashLive.activeDepthSource==='sensor' && estimate.status==='preview'))) {
             const frame=estimate.status==='frozen' || estimate.status==='loading_models' ? estimate.frame : data.preview;
             if(frame && frame.frame_id>(flashLive.frame?.frame_id ?? -1)) {
                 const request=flashLive.historyRequest||0;
@@ -602,10 +485,12 @@ async function pollFlashLive() {
                 await drawFlashLive();
             } else if(frame)flashLive.frame.frozen=estimate.status==='frozen';
         }
-        if(!flashLive.historyUpdated || Date.now()-flashLive.historyUpdated>2000) await refreshFlashHistory();
-    } catch(error) { liveElement('status').textContent=error.message; }
-    finally {
-        if(flashLive.visible)flashLive.timer=setTimeout(pollFlashLive,
+        if((liveElement('history-menu').open||flashLive.historyActive)&&
+            (!flashLive.historyUpdated||Date.now()-flashLive.historyUpdated>2000))await refreshFlashHistory();
+    } catch(error) {
+        if(flashLive.visible&&generation===flashLive.generation)liveElement('status').textContent=error.message;
+    } finally {
+        if(flashLive.visible&&generation===flashLive.generation)flashLive.timer=setTimeout(pollFlashLive,
             !flashLive.historyActive && flashLive.streamMode==='raw' && flashLive.view==='2d' ? 33 : 150);
     }
 }
@@ -677,11 +562,13 @@ async function displayFlashLivePacket(buffer, generation, request, replay=false,
     await drawFlashLive();
 }
 async function refreshFlashHistory() {
-    if(flashLive.renaming)return;
+    if(flashLive.renaming&&liveElement('history-menu').open)return;
+    flashLive.renaming=null;
+    const generation=flashLive.generation;
     const recording=liveElement('recording').value||'recent';
     const data=await liveRequest('history?recording='+encodeURIComponent(recording));
+    if(generation!==flashLive.generation||recording!==liveElement('recording').value)return;
     flashLive.historyUpdated=Date.now();
-    if(recording!==liveElement('recording').value)return;
     flashLive.recordings=data.recordings;
     flashLive.overlayIndices=data.overlay_indices||[];
     flashLive.episodeCamera=data.episode_camera;
@@ -695,7 +582,10 @@ async function refreshFlashHistory() {
         select.textContent=item.frames==null?item.label:`${item.label} · ${item.frames} frames`;
         select.title=select.textContent;
         select.setAttribute('aria-current',String(flashLive.historyActive && item.id===recording));
-        select.onclick=()=>selectFlashHistory(item.id);
+        select.onclick=()=>{
+            liveElement('history-menu').open=false;
+            void selectFlashHistory(item.id);
+        };
         const action=document.createElement('button');action.type='button';
         const remove=document.createElement('button');remove.type='button';remove.className='flash-live-delete';
         if(item.id==='recent'){
@@ -933,16 +823,20 @@ async function selectFlashHistory(recording) {
     closeFlashEpisode();
     flashLive.episodeOverlaySource=undefined;
     flashLive.historyRequest=(flashLive.historyRequest||0)+1;
+    flashLive.renaming=null;
     if(recording)liveElement('recording').value=recording;
     flashLive.historyActive=true;flashLive.historyUpdated=0;flashLive.packet=null;
+    flashLive.historyFrames=[];flashLive.rawFrames=[];
+    liveElement('history-position').disabled=true;
     flashLive.playbackTimeS=null;
     flashLive.bitmap?.close();flashLive.bitmap=null;flashLive.frame=null;flashLive.previewDepth=null;
     flashLive.overlay=null;flashLive.overlayRecording=null;liveElement('objects').textContent='';
     flashLive.depthColorRange=null;
     updateFlashLiveMode();
     liveElement('status').textContent='Recording replay';
+    const request=flashLive.historyRequest;
     await refreshFlashHistory();
-    if(flashLive.playing)return; // The user may start playback while the index loads.
+    if(request!==flashLive.historyRequest||flashLive.playing)return; // The user may start playback while the index loads.
     const last=flashLive.historyFrames.length-1;
     liveElement('history-position').value=last;
     if(last>=0 && recording?.startsWith('rollout-'))await loadFlashHistory(0);
@@ -955,18 +849,30 @@ function followFlashLive() {
     stopFlashHistoryPlayback();
     closeFlashEpisode();
     flashLive.historyRequest=(flashLive.historyRequest||0)+1;
-    flashLive.historyActive=false;flashLive.processed=null;flashLive.depthColorRange=null;
+    flashLive.historyActive=false;flashLive.processed=null;flashLive.processedMode=null;
+    flashLive.depthColorRange=null;
+    liveElement('resolution-overlay').hidden=true;
+    liveElement('group-count').textContent='';
+    liveElement('status').textContent='';
+    // A recorded frame must never be the target of a live pick.
+    flashLive.bitmap?.close();flashLive.bitmap=null;flashLive.frame=null;
+    flashLive.packet=null;flashLive.previewDepth=null;
+    flashLive.viewer?.dispose();flashLive.viewer=null;
+    const canvas=liveElement('image');
+    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
+    canvas.hidden=false;liveElement('scene').hidden=true;liveElement('depth-info').hidden=true;
     flashLive.playbackTimeS=null;
     flashLive.overlay=null;flashLive.overlayRecording=null;liveElement('objects').textContent='';
     liveElement('recording').value='recent';flashLive.historyUpdated=0;
+    setFlashLiveView('2d');
     updateFlashLiveMode();
 }
 function updateFlashLiveMode() {
     liveElement('playback').hidden=!flashLive.historyActive;
-    liveElement('return-camera').hidden=!flashLive.historyActive || !flashLive.running;
+    liveElement('return-camera').hidden=!flashLive.historyActive;
     liveElement('pick').disabled=flashLive.historyActive || !flashLive.running || flashLive.view!=='2d' || flashLive.streamMode==='raw';
-    liveElement('select').disabled=flashLive.historyActive || !flashLive.running;
-    if(flashLive.historyActive && flashLive.picking)toggleFlashLivePicker();
+    liveElement('select').disabled=liveElement('clear').disabled=flashLive.historyActive || !flashLive.running;
+    if((flashLive.historyActive||!flashLive.running)&&flashLive.picking)toggleFlashLivePicker();
 }
 function stopFlashHistoryPlayback() {
     flashLive.playing=false;clearTimeout(flashLive.playTimer);
@@ -1045,22 +951,3 @@ async function saveFlashHistory() {
         await selectFlashHistory(saved.id);
     } catch(error) {liveElement('history-info').textContent=error.message;}
 }
-
-document.addEventListener('DOMContentLoaded', () => {
-    const handle=document.querySelector('.flash-live-section-resize');
-    const setup=liveElement('setup'), sidebar=liveElement('sidebar');
-    if(!handle || !setup || !sidebar)return;
-    const resize=height=>{setup.style.flexBasis=Math.max(150,Math.min(height,sidebar.clientHeight-160))+'px';};
-    handle.addEventListener('pointerdown', event=>{
-        event.preventDefault();handle.setPointerCapture(event.pointerId);
-        const startY=event.clientY, startHeight=setup.getBoundingClientRect().height;
-        const move=e=>resize(startHeight+e.clientY-startY);
-        const finish=()=>{handle.removeEventListener('pointermove',move);handle.removeEventListener('pointerup',finish);};
-        handle.addEventListener('pointermove',move);handle.addEventListener('pointerup',finish);
-    });
-    handle.addEventListener('keydown',event=>{
-        if(event.key==='ArrowUp' || event.key==='ArrowDown'){
-            event.preventDefault();resize(setup.getBoundingClientRect().height+(event.key==='ArrowUp'?-20:20));
-        }
-    });
-});

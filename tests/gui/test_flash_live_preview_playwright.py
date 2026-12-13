@@ -22,7 +22,7 @@ def test_rejected_fit_is_opt_in_for_live_and_recording_replay(gui_page):
         const image = document.createElement('canvas'); image.width = image.height = 32;
         const context = image.getContext('2d'); context.fillStyle = '#153f6a';
         context.fillRect(0, 0, 32, 32);
-        flashLive.visible = true; flashLive.view = '2d'; setFlashSource(true);
+        await showFlashEditor();
         flashLive.bitmap = await createImageBitmap(image);
         const pose = [[1,0,0,0.1],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
         flashLive.overlay = {camera:{intrinsics:[[32,0,16],[0,32,16],[0,0,1]]},
@@ -98,7 +98,7 @@ def test_unselected_camera_recording_displays_raw_rgb_and_depth(gui_page):
     gui_page.evaluate(
         """async data => {
             const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-            await displayFlashLivePacket(bytes.buffer, flashLive.generation, 0);
+            await displayFlashLivePacket(bytes.buffer, flashLive.generation, flashLive.historyRequest||0);
         }""",
         encoded,
     )
@@ -161,10 +161,7 @@ def test_unselected_model_preview_exposes_sensor_and_model_depth(gui_page):
         "**/api/run/flash/tracking/history*",
         lambda route: route.fulfill(json={"recording": "recent", "recordings": [], "frames": [], "bytes": 0}),
     )
-    gui_page.evaluate(
-        "flashLive.visible = true; flashLive.view = '2d'; "
-        "document.getElementById('tab-flash').classList.add('active'); setFlashSource(true); void pollFlashLive()"
-    )
+    gui_page.evaluate("showFlashEditor()")
     gui_page.wait_for_function("flashLive.processedMode === 'preview_model' && flashLive.packet?.frame === 9")
     gui_page.evaluate("setFlashLiveView('depth')")
     assert gui_page.evaluate("flashLive.packet.depth[0]") == pytest.approx(0.437, abs=1e-6)
@@ -246,9 +243,7 @@ def test_live_processed_image_arrives_before_the_pose_result(gui_page):
         "**/api/run/flash/tracking/history*",
         lambda route: route.fulfill(json={"recording": "recent", "recordings": [], "frames": [], "bytes": 0}),
     )
-    gui_page.evaluate(
-        "flashLive.visible=true; flashLive.view='2d'; setFlashSource(true); void pollFlashLive()"
-    )
+    gui_page.evaluate("showFlashEditor()")
     gui_page.wait_for_function("flashLive.processedMode === 'processed' && flashLive.packet?.frame === 4")
     assert gui_page.evaluate("flashLive.packet.masks_rle.part[0]") == [9, 2]
     assert gui_page.evaluate("flashLive.overlay === null")
@@ -280,13 +275,12 @@ def test_filter_created_depth_toggle_marks_only_new_values(gui_page):
         before,
     )
     encoded = base64.b64encode(capture_packet(frame)).decode()
-    gui_page.evaluate(
-        "flashLive.visible = true; flashLive.view = '2d'; document.getElementById('tab-flash').classList.add('active'); setFlashSource(true)"
-    )
+    gui_page.get_by_role("button", name="FLASH", exact=True).click()
+    gui_page.evaluate("showFlashEditor()")
     gui_page.evaluate(
         """async data => {
             const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-            await displayFlashLivePacket(bytes.buffer, flashLive.generation, 0);
+            await displayFlashLivePacket(bytes.buffer, flashLive.generation, flashLive.historyRequest||0);
             setFlashLiveView('depth');
         }""",
         encoded,
@@ -397,13 +391,12 @@ def test_depth_and_3d_preview_keep_a_matched_frame_and_fixed_color_scale(gui_pag
     gui_page.route("**/api/run/flash/tracking/preview-depth", depth)
     gui_page.route("**/api/run/flash/tracking/control", control)
     gui_page.route("**/api/run/flash/tracking/scene", scene)
-    gui_page.route("**/api/run/flash/tracking/cameras", lambda route: route.fulfill(json={"cameras": []}))
     gui_page.route(
         "**/api/run/flash/tracking/history*",
         lambda route: route.fulfill(json={"recording": "recent", "recordings": [], "frames": [], "bytes": 0}),
     )
     gui_page.get_by_role("button", name="FLASH", exact=True).click()
-    gui_page.locator("#flash-source-live").click()
+    gui_page.locator("#flash-source-editor").click()
     gui_page.locator('#flash-live-view-mode button[data-mode="3d"]').click()
     gui_page.wait_for_function("flashLive.viewer !== null && flashLive.frame?.frame_id === 1")
     assert gui_page.evaluate(
@@ -542,17 +535,18 @@ def test_replay_holds_last_processed_overlay_and_recordings_can_be_renamed(gui_p
 
     gui_page.route("**/api/run/flash/experiments", lambda route: route.fulfill(json=[]))
     gui_page.route("**/api/run/flash/tracking/state", lambda route: route.fulfill(json={"running": False}))
-    gui_page.route("**/api/run/flash/tracking/cameras", lambda route: route.fulfill(json={"cameras": []}))
     gui_page.route("**/api/run/flash/tracking/history*", history)
     gui_page.route("**/api/run/flash/tracking/history/**", history)
     gui_page.get_by_role("button", name="FLASH", exact=True).click()
-    gui_page.locator("#flash-source-live").click()
+    gui_page.locator("#flash-source-editor").click()
+    gui_page.locator("#flash-live-history-menu summary").click()
+    gui_page.locator(".flash-live-recording-select").first.click()
     gui_page.wait_for_function("flashLive.packet?.frame === 2 && flashLive.overlay?.frame === 1")
     assert gui_page.locator("#flash-live-play-frame").inner_text() == "Frame 2 · 3 frames"
     preferred = gui_page.evaluate(
         "async () => (await (await fetch('/api/run/flash/tracking/shared-defaults')).json()).default_depth_source"
     )
-    assert gui_page.locator("#flash-live-depth-source").get_attribute("data-mode") == preferred
+    assert gui_page.locator("#flash-editor-depth-source").input_value() == preferred
     assert "part: observed" in gui_page.locator("#flash-live-objects").inner_text()
     assert gui_page.evaluate(
         "Array.from(liveElement('image').getContext('2d').getImageData(6,6,1,1).data)"
@@ -571,6 +565,7 @@ def test_replay_holds_last_processed_overlay_and_recordings_can_be_renamed(gui_p
     gui_page.wait_for_function("flashLive.packet?.frame === 2 && !flashLive.playing", timeout=5000)
     assert gui_page.locator("#flash-live-status").inner_text() == "Recording replay"
 
+    gui_page.locator("#flash-live-history-menu summary").click()
     gui_page.get_by_role("button", name="Rename recording", exact=False).click()
     gui_page.get_by_label("Recording name").fill("Controller turn")
     gui_page.locator(".flash-live-recording-row").last.get_by_role("button", name="Save").click()
@@ -581,16 +576,17 @@ def test_replay_holds_last_processed_overlay_and_recordings_can_be_renamed(gui_p
         )
         == "Clear"
     )
-    gui_page.locator("#flash-live-sidebar").evaluate("e => e.style.width = '200px'")
+    gui_page.locator(".flash-live-recording-panel").evaluate("e => e.style.width = '200px'")
     rows = gui_page.locator(".flash-live-recording-row")
     save_box = rows.nth(0).locator("button").nth(1).bounding_box()
     rename_box = rows.nth(1).locator("button").nth(1).bounding_box()
     assert save_box["x"] == pytest.approx(rename_box["x"], abs=1)
     assert (
-        rows.nth(0).bounding_box()["width"] <= gui_page.locator("#flash-live-sidebar").bounding_box()["width"]
+        rows.nth(0).bounding_box()["width"]
+        <= gui_page.locator(".flash-live-recording-panel").bounding_box()["width"]
     )
-    assert gui_page.locator("#flash-live-start").inner_text() == "Start camera"
-    assert gui_page.locator("#flash-live-stop").inner_text() == "Stop camera"
+    assert gui_page.locator("#flash-editor-start").inner_text() == "Start camera"
+    assert gui_page.locator("#flash-editor-stop").is_hidden()
 
 
 def test_raw_and_processed_timelines_replay_recent_and_saved_clip(gui_page, tmp_path, monkeypatch):
@@ -626,7 +622,9 @@ def test_raw_and_processed_timelines_replay_recent_and_saved_clip(gui_page, tmp_
     monkeypatch.setenv("LEROBOT_FLASH_HISTORY_DIR", str(tmp_path))
 
     gui_page.get_by_role("button", name="FLASH", exact=True).click()
-    gui_page.locator("#flash-source-live").click()
+    gui_page.locator("#flash-source-editor").click()
+    gui_page.locator("#flash-live-history-menu summary").click()
+    gui_page.locator(".flash-live-recording-select").first.click()
     gui_page.wait_for_function("flashLive.historyActive && flashLive.packet?.frame === 2")
     assert gui_page.evaluate("flashLive.historyFrames.map(row=>row.frame)") == [0, 2]
     assert gui_page.evaluate("flashLive.packet.masks_rle.part.length > 0")
@@ -644,6 +642,7 @@ def test_raw_and_processed_timelines_replay_recent_and_saved_clip(gui_page, tmp_
     assert gui_page.evaluate("flashLive.packet.modelDepth === undefined")
 
     gui_page.locator('#flash-live-stream-mode button[data-mode="processed"]').click()
+    gui_page.locator("#flash-live-history-menu summary").click()
     gui_page.locator(".flash-live-recording-row").last.locator(".flash-live-recording-select").click()
     gui_page.wait_for_function(
         "flashLive.episodePlayer && flashLive.packet?.source_frame_id === 2", timeout=15000
@@ -733,14 +732,15 @@ def test_recent_recording_without_completion_timestamps_still_plays(gui_page):
 
     gui_page.route("**/api/run/flash/experiments", lambda route: route.fulfill(json=[]))
     gui_page.route("**/api/run/flash/tracking/state", lambda route: route.fulfill(json={"running": False}))
-    gui_page.route("**/api/run/flash/tracking/cameras", lambda route: route.fulfill(json={"cameras": []}))
     gui_page.route("**/api/run/flash/tracking/history*", history)
     gui_page.route("**/api/run/flash/tracking/history/**", history)
     gui_page.get_by_role("button", name="FLASH", exact=True).click()
-    gui_page.locator("#flash-source-live").click()
+    gui_page.locator("#flash-source-editor").click()
+    gui_page.locator("#flash-live-history-menu summary").click()
+    gui_page.locator(".flash-live-recording-select").first.click()
     gui_page.wait_for_function("flashLive.packet?.frame === 1 && flashLive.historyActive")
     assert gui_page.evaluate("flashLive.historyFrames.map(row=>row.frame)") == [1]
-    assert "completion times unavailable" in gui_page.locator("#flash-live-history-info").inner_text()
+    assert "completion times unavailable" in gui_page.locator("#flash-live-history-info").text_content()
     gui_page.locator("#flash-live-play").click()
     gui_page.wait_for_function("!flashLive.playing && flashLive.packet?.frame === 1")
     assert gui_page.locator("#flash-live-status").inner_text() == "Recording replay"

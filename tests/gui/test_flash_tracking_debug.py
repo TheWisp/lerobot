@@ -301,7 +301,7 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
 
     page.route("**/api/run/flash/tracking/control", control)
     page.evaluate("async () => {switchTab('run'); await runTabInit(); await selectWorkflow('flash');}")
-    page.locator("#flash-source-live").click()
+    page.locator("#flash-source-editor").click()
     page.wait_for_function("flashLive.frame?.frame_id === 42")
     assert page.locator("#flash-live-method").count() == 0
     # A delayed experiment-list response must not replace the live view.
@@ -431,104 +431,55 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
 
 
 @pytest.mark.requires_playwright
-def test_flash_has_its_own_tab_with_video_and_live_subtabs(gui_page):
-    from lerobot.policies.flash.surface_registration import MATCHERS
-    from lerobot.policies.flash.surface_session_config import defaults
+def test_flash_camera_lives_only_in_demo_editor(gui_page):
+    from playwright.sync_api import expect
 
     page = gui_page
     page.route("**/api/run/flash/experiments", lambda r: r.fulfill(json=[]))
-    page.route("**/api/run/flash/tracking/state", lambda r: r.fulfill(json={"running": False}))
-    page.route(
-        "**/api/run/flash/tracking/cameras",
-        lambda r: r.fulfill(
-            json={"cameras": [{"id": "front", "name": "Front camera"}, {"id": "side", "name": "Side camera"}]}
-        ),
-    )
-    page.route(
-        "**/api/run/flash/tracking/shared-defaults",
-        lambda r: r.fulfill(json={"settings": defaults(), "matchers": MATCHERS, "fields": pipeline_fields()}),
-    )
-    page.route("**/api/run/flash/tracking/stop", lambda r: r.fulfill(json={"status": "stopped"}))
-
     page.locator('.tab[data-tab="flash"]').click()
-    page.wait_for_function("document.getElementById('tab-flash').classList.contains('active')")
-    assert page.locator("#flash-experiment-sidebar").is_visible()
-    assert page.locator("#flash-experiment-view").is_visible()
-    assert (
-        page.locator("#flash-source-examples").evaluate("e => e.parentElement.parentElement.id")
-        == "tab-flash"
-    )
-    assert page.locator("#flash-examples-workspace").is_visible()
-    assert not page.locator("#flash-live-workspace").is_visible()
-    assert not page.locator("#run-launch-btn").is_visible()
-    assert page.locator('.workflow-btn[data-workflow="flash"]').count() == 0
-
-    page.locator("#flash-source-live").click()
-    page.wait_for_function("flashLive.visible && flashLive.settings !== null")
-    assert page.locator("#flash-live-panel").is_visible()
-    assert page.locator("#flash-live-sidebar").is_visible()
-    assert not page.locator("#flash-examples-workspace").is_visible()
-    assert not page.locator("#flash-experiment-sidebar").is_visible()
-    for setting in ("camera", "matching", "matcher", "settings", "start", "stop"):
-        assert page.locator(f"#flash-live-{setting}").evaluate("e => !!e.closest('#flash-live-sidebar')")
-    assert page.locator("#flash-live-method").count() == 0
-    page.wait_for_function("document.getElementById('flash-live-camera').options.length === 3")
-    page.locator("#flash-live-camera").select_option("side")
-    assert page.locator("#flash-live-camera").input_value() == "side"
+    expect(page.locator(".flash-source-tabs button")).to_have_text(["Video examples", "Demo editor"])
+    expect(page.locator("#flash-examples-workspace")).to_be_visible()
+    expect(page.locator("#flash-experiment-sidebar")).to_be_visible()
+    expect(page.locator("#flash-experiment-view")).to_be_visible()
+    expect(
+        page.locator("#flash-live-workspace, #flash-live-sidebar, #flash-live-settings-dialog")
+    ).to_have_count(0)
+    expect(page.locator(".workflow-btn[data-workflow=flash]")).to_have_count(0)
+    expect(page.locator("#run-launch-btn")).to_be_hidden()
+    page.locator("#flash-source-editor").click()
+    expect(page.locator("#flash-editor-preview-host #flash-live-panel")).to_be_visible()
+    expect(page.locator("#flash-experiment-sidebar")).to_be_hidden()
+    expect(page.locator("#flash-editor-start")).to_be_visible()
+    expect(page.locator("#flash-live-history-menu summary")).to_be_visible()
+    expect(page.locator(".flash-live-recording-panel")).to_be_hidden()
     page.locator("#flash-source-examples").click()
-    page.wait_for_function("!flashLive.visible")
-    assert page.locator("#flash-experiment-sidebar").is_visible()
-    assert not page.locator("#flash-live-sidebar").is_visible()
-
-    # Saved links to the former Run workflow open the new top-level FLASH tab.
+    expect(page.locator("#flash-experiment-sidebar")).to_be_visible()
+    expect(page.locator("#flash-live-panel")).to_be_hidden()
     page.locator('.tab[data-tab="run"]').click()
     page.evaluate("window.location.hash = '#/run/flash'")
-    page.wait_for_function("document.getElementById('tab-flash').classList.contains('active')")
+    expect(page.locator("#flash-examples-workspace")).to_be_visible()
 
 
 @pytest.mark.requires_playwright
-def test_source_navigation_stops_camera_before_returning_to_examples(gui_page):
-    from lerobot.policies.flash.surface_registration import MATCHERS
-    from lerobot.policies.flash.surface_session_config import defaults
+def test_old_camera_bookmark_opens_editor_without_starting_or_stopping_a_worker(gui_page):
+    from playwright.sync_api import expect
 
     page = gui_page
     errors, calls = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.route("**/api/run/flash/experiments", lambda r: r.fulfill(json=[]))
-    page.route("**/api/run/flash/tracking/state", lambda r: r.fulfill(json={"running": False}))
-    page.route(
-        "**/api/run/flash/tracking/shared-defaults",
-        lambda r: r.fulfill(json={"settings": defaults(), "matchers": MATCHERS, "fields": pipeline_fields()}),
+    page.on(
+        "request",
+        lambda request: calls.append(request.url)
+        if request.method == "POST" and "/flash/" in request.url
+        else None,
     )
-    failure = [True]
-
-    def stop(route):
-        calls.append("stop")
-        route.fulfill(
-            status=500 if failure[0] else 200,
-            json={"detail": "Camera stop failed"} if failure[0] else {"status": "stopped"},
-        )
-
-    page.route("**/api/run/flash/tracking/stop", stop)
-    page.evaluate("async () => { switchTab('run'); await runTabInit(); await selectWorkflow('flash'); }")
-    assert page.locator("#flash-source-examples").get_attribute("aria-pressed") == "true"
-    assert page.get_by_role("button", name="Demo / rollout editor").count() == 0
-    assert not page.get_by_role("button", name="Launch", exact=True).is_visible()
-    page.get_by_role("button", name="Live camera", exact=True).click()
-    page.wait_for_function("flashLive.visible && flashLive.settings !== null")
-    assert page.locator("#flash-live-panel").is_visible()
-    assert not page.locator("#flash-experiment-sidebar").is_visible()
+    page.evaluate("window.location.hash = '#/flash/live'")
+    expect(page.locator("#flash-editor-preview-host #flash-live-panel")).to_be_visible()
+    assert page.url.endswith("#/flash/editor")
     page.get_by_role("button", name="Video examples", exact=True).click()
-    page.wait_for_function(
-        "document.getElementById('flash-source-live').getAttribute('aria-pressed') === 'true'"
-    )
-    assert calls == ["stop"]
-    failure[0] = False
-    page.get_by_role("button", name="Video examples", exact=True).click()
-    page.wait_for_function("!flashLive.visible")
-    assert calls == ["stop", "stop"]
-    assert page.locator("#flash-experiment-sidebar").is_visible()
-    assert not page.locator("#flash-live-panel").is_visible()
+    expect(page.locator("#flash-examples-workspace")).to_be_visible()
+    expect(page.locator("#flash-live-panel")).to_be_hidden()
+    assert not calls
     page.evaluate("async () => { await selectWorkflow('teleop'); }")
     assert page.get_by_role("button", name="Launch", exact=True).is_visible()
     assert errors == []
@@ -633,9 +584,12 @@ def test_history_api_survives_new_session_and_rejects_path_traversal(tmp_path):
 
 
 @pytest.mark.requires_playwright
-def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
+def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, monkeypatch):
+    from lerobot.gui.api import flash_editor, robot as robot_api
+    from lerobot.policies.flash.demo_document import atomic_json
     from lerobot.policies.flash.surface_registration import MATCHERS
     from lerobot.policies.flash.surface_session_config import defaults
+    from tests.mocks.editorrobot import calibrated_profile
 
     page = gui_page
     page.route("**/api/run/flash/experiments", lambda r: r.fulfill(json=[]))
@@ -647,7 +601,7 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
         lambda r: r.fulfill(
             json={
                 "running": running[0],
-                "config": {"engine": "experiment", "depth_processing": applied[0]},
+                "config": {"engine": "experiment", "depth_source": "sensor", "depth_processing": applied[0]},
                 "estimate": {
                     "status": "filters_updated" if command_id[0] else "preview",
                     "command_id": command_id[0],
@@ -660,18 +614,20 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
         "**/api/run/flash/tracking/shared-defaults",
         lambda r: r.fulfill(json={"settings": defaults(), "matchers": MATCHERS, "fields": pipeline_fields()}),
     )
-    page.route(
-        "**/api/run/flash/tracking/cameras",
-        lambda r: r.fulfill(json={"cameras": [{"id": "front", "name": "Front"}]}),
-    )
+    profile = calibrated_profile(tmp_path, stereo=True)
+    profile["cameras"]["scene"].update(width=848, height=480)
+    atomic_json(robot_api.ROBOT_PROFILES_DIR / "front.json", profile)
+    setup = flash_editor.EditorSettings(robot="front", camera="scene", depth_source="sensor")
+    atomic_json(flash_editor.EDITOR_DIR / "settings.json", setup.model_dump())
     submitted = []
 
-    def start(route):
-        submitted.append(flash_tracking.TrackingStart(**route.request.post_data_json))
+    async def start(request):
+        submitted.append(request)
         running[0] = True
-        route.fulfill(json={"status": "started"})
+        return {"status": "started"}
 
-    page.route("**/api/run/flash/tracking/start", start)
+    monkeypatch.setattr(flash_tracking, "start", start)
+    monkeypatch.setattr(flash_editor, "_preview_process", None)
     controls = []
 
     def control(route):
@@ -682,15 +638,13 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
 
     page.route("**/api/run/flash/tracking/control", control)
     page.locator('.tab[data-tab="flash"]').click()
-    page.locator("#flash-source-live").click()
-    page.wait_for_function(
-        "flashLive.settings !== null && !document.getElementById('flash-live-start').disabled"
-    )
-    assert page.locator("#flash-live-matcher").input_value() == "small_gicp"
-    assert page.locator("#flash-live-matching").input_value() == "lk"
-    page.locator("#flash-live-settings").click()
-    dialog = page.locator("#flash-live-settings-dialog")
-    assert dialog.is_visible()
+    page.locator("#flash-source-editor").click()
+    page.locator("#flash-editor-settings").click()
+    dialog = page.locator("#flash-editor-settings-dialog")
+    dialog.wait_for()
+    assert page.locator("#flash-editor-matcher").input_value() == "small_gicp"
+    assert page.locator("#flash-editor-matching").input_value() == "lk"
+    dialog.get_by_text("Advanced tracking settings", exact=True).click()
     assert dialog.locator("textarea").count() == 0
     dialog.get_by_label("Total fitting iteration limit", exact=True).fill("7")
     dialog.get_by_label("Depth agreement tolerance (mm)", exact=True).fill("4")
@@ -705,19 +659,22 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
     motion_noise.fill("12")
     dialog.get_by_label("Use pose uncertainty", exact=True).uncheck()
     assert dialog.get_by_label("Iterations per resolution", exact=True).is_visible()
-    dialog.get_by_role("button", name="Close", exact=True).click()
-    assert page.locator("#flash-live-history-mb").count() == 0
-    page.get_by_label("Recent history (seconds)", exact=True).fill("90")
-    page.get_by_label("Live color resolution").select_option("848x480")
-    page.locator('#flash-live-depth-source button[data-mode="lite_any_stereo_v2_m"]').click()
-    page.locator("#flash-live-start").click()
-    page.wait_for_function("flashLive.starting === null")
-    assert submitted
-    assert submitted[-1].history_seconds == 90
+    page.locator("#flash-editor-depth-source").select_option("lite_any_stereo_v2_m")
+    page.locator("#flash-editor-settings-save").click()
+    dialog.wait_for(state="hidden")
+    page.wait_for_function("flashEditor.setup.depth_source==='lite_any_stereo_v2_m'")
+    page.locator("#flash-editor-start").click()
+    page.wait_for_function("flashLive.running")
+    assert submitted, page.locator("#flash-live-status").inner_text()
+    assert submitted[-1].serial == "test"
+    assert submitted[-1].history_seconds == flash_tracking.TrackingStart().history_seconds
     assert (submitted[-1].width, submitted[-1].height) == (848, 480)
     assert submitted[-1].depth_source == "lite_any_stereo_v2_m"
     assert "history_max_mb" not in submitted[-1].model_dump()
     settings = submitted[-1].pipeline_settings
+    saved = page.request.get(page.url.split("#")[0] + "api/run/flash/editor/settings").json()
+    assert saved["pipeline_settings"] == json.loads(submitted[-1].model_dump_json())["pipeline_settings"]
+    assert saved["depth_source"] == submitted[-1].depth_source
     assert settings["config"]["shape"]["registration"]["backend"] == "small_gicp"
     assert settings["config"]["shape"]["max_evaluations"] == 7
     assert settings["config"]["shape"]["depth_tolerance_m"] == 0.004
@@ -730,6 +687,7 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page):
     page.wait_for_function(
         "flashLive.running && !document.getElementById('flash-live-depth-spatial').disabled"
     )
+    page.locator("#flash-editor-settings").click()
     page.locator(".flash-live-depth-processing summary").click()
     page.locator("#flash-live-depth-spatial").check()
     page.wait_for_function(
@@ -761,11 +719,20 @@ def test_history_scrub_save_and_reload_use_retained_evidence(gui_page):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/api/run/flash/experiments", lambda r: r.fulfill(json=[]))
     page.route("**/api/run/flash/tracking/state", lambda r: r.fulfill(json={"running": False}))
-    page.route("**/api/run/flash/tracking/cameras", lambda r: r.fulfill(json={"cameras": []}))
     page.locator('.tab[data-tab="flash"]').click()
-    page.locator("#flash-source-live").click()
+    page.locator("#flash-source-editor").click()
+    page.locator("#flash-live-history-menu summary").click()
+    page.locator(".flash-live-recording-select").first.click()
     page.wait_for_function("flashLive.packet?.frame === 2")
     assert page.locator("#flash-live-playback").is_visible()
+    assert page.locator(".flash-live-recording-panel").is_hidden()
+    assert page.locator("#flash-live-pick").is_disabled()
+    page.locator("#flash-live-return-camera").click()
+    assert page.locator("#flash-live-playback").is_hidden()
+    assert page.evaluate("flashLive.packet === null && flashLive.frame === null")
+    page.locator("#flash-live-history-menu summary").click()
+    page.locator(".flash-live-recording-select").first.click()
+    page.wait_for_function("flashLive.packet?.frame === 2")
     # Scrubbing must not let an older, slower response repaint the newer selection.
     delayed = []
     page.route("**/history/scene?recording=recent&frame=0", lambda route: delayed.append(route))
@@ -778,13 +745,15 @@ def test_history_scrub_save_and_reload_use_retained_evidence(gui_page):
     page.wait_for_timeout(100)
     assert page.evaluate("flashLive.packet.result.frame") == 1
     assert "test: lost" in page.locator("#flash-live-objects").inner_text()
+    page.locator("#flash-live-history-menu summary").click()
     page.locator("#flash-live-save-history").click()
     page.wait_for_function("document.getElementById('flash-live-recording').value.startsWith('saved-')")
     saved = page.locator("#flash-live-recording").input_value()
     assert (history_root() / saved / "index.json").is_file()
     page.reload()
     page.locator('.tab[data-tab="flash"]').click()
-    page.locator("#flash-source-live").click()
+    page.locator("#flash-source-editor").click()
+    page.locator("#flash-live-history-menu summary").click()
     page.wait_for_function("flashLive.historyFrames?.length === 3")
     page.locator('.flash-live-recording-row button[aria-current="false"]').last.click()
     page.wait_for_function(
@@ -795,6 +764,7 @@ def test_history_scrub_save_and_reload_use_retained_evidence(gui_page):
     page.locator('#flash-live-view-mode button[data-mode="3d"]').click()
     page.wait_for_function("flashLive.viewer !== null")
     assert page.locator("#flash-live-camera-view").is_visible()
+    page.locator("#flash-live-history-menu summary").click()
     page.get_by_role("button", name="Delete recording", exact=False).click()
     page.wait_for_function("document.getElementById('flash-live-recording').value === 'recent'")
     assert not (history_root() / saved).exists()

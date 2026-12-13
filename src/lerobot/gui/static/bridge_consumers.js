@@ -23,8 +23,7 @@
     } else if (view === "local-episode" && params && params.path && params.episode_id != null) {
       _openDatasetThenMaybe(params.path, Number(params.episode_id));
     } else if (view === "flash") {
-      if (params?.source === "live") window.showFlashLive?.();
-      else if (params?.source === "editor") window.showFlashEditor?.();
+      if (params?.source === "editor" || params?.source === "live") window.showFlashEditor?.();
       else window.showFlashExamples?.();
     }
   });

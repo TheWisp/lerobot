@@ -55,21 +55,3 @@ function createFlashPipelineForm(form, fields, values, context) {
         return result;
     }};
 }
-function renderFlashPipelineSettings(fields, values) {
-    flashLive.fields=fields;
-    flashLive.settingsForm=createFlashPipelineForm(liveElement('settings-form'),fields,values,()=>({
-        matcher:liveElement('matcher').value,matching:liveElement('matching').value,live:true,running:flashLive.running
-    }));
-    updateFlashPipelineControls();
-}
-function updateFlashPipelineControls(running=flashLive.running) {
-    flashLive.running=running;
-    flashLive.settingsForm?.update();
-    liveElement('settings-reset').disabled=!!running;
-}
-function readFlashPipelineSettings() {return flashLive.settingsForm.read();}
-function resetFlashPipelineSettings() {
-    liveElement('matcher').value=flashLive.defaults.config.shape.registration.backend;
-    liveElement('matching').value=flashLive.defaults.shared_matching.backend;
-    renderFlashPipelineSettings(flashLive.fields,flashLive.defaults);
-}

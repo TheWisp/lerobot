@@ -19,12 +19,10 @@ async function editFlashDemoProfile(kind){
 function flashDemoSelection(doc){return JSON.stringify([doc.source,doc.camera,doc.reference_frame,doc.objects]);}
 function editorChanged() {flashEditor.dirty=true;editorElement('save-state').textContent='Unsaved';renderFlashEditor();}
 async function showFlashEditor() {
-    if(flashLive.visible && !flashEditor.previewHome && !(await hideFlashLive(false)))return;
     document.getElementById('flash-experiment-video').pause();
     document.getElementById('flash-examples-workspace').hidden=true;
-    document.getElementById('flash-live-workspace').hidden=true;
     editorElement('workspace').hidden=false;
-    for(const id of ['examples','live','editor'])document.getElementById('flash-source-'+id).setAttribute('aria-pressed',String(id==='editor'));
+    for(const id of ['examples','editor'])document.getElementById('flash-source-'+id).setAttribute('aria-pressed',String(id==='editor'));
     flashEditor.visible=true;
     history.replaceState(null,'','#/flash/editor');
     try {
@@ -32,9 +30,10 @@ async function showFlashEditor() {
             editorRequest('/api/run/flash/editor/settings'),liveRequest('shared-defaults')]);
         flashEditor.setup=setup;flashEditor.defaults=defaults;
         await loadFlashEditorSettings();
-        await refreshFlashDemoLibrary();
         await pollFlashDemo();
+        if(!flashEditor.visible)return;
         if(flashEditor.mode==='demo'&&flashEditor.dataset)void pollFlashDemoTracking(true);
+        else if(flashEditor.mode==='live'&&!flashLive.visible&&!flashEditor.recording&&!flashEditor.execution?.running)mountFlashEditorPreview();
     }catch(error){editorStatus(error.message);}
     renderFlashEditor();
 }
@@ -99,38 +98,32 @@ function hideFlashEditor() {
     restoreFlashDemoViewer();detachFlashEditorPreview();
 }
 function detachFlashEditorPreview(){
-    if(!flashEditor.previewHome)return;
+    if(!flashLive.visible)return;
     clearFlashRolloutCameras();
     liveElement('resolution-overlay').hidden=true;
     setFlashLiveTrajectory(null);
     flashLive.visible=false;flashLive.generation++;clearTimeout(flashLive.timer);
     stopFlashHistoryPlayback();closeFlashEpisode();
-    flashEditor.previewHome.replaceWith(liveElement('panel'));flashEditor.previewHome=null;
+    flashLive.historyRequest=(flashLive.historyRequest||0)+1;
+    flashLive.viewer?.dispose();flashLive.viewer=null;
+    flashLive.bitmap?.close();flashLive.bitmap=null;
+    liveElement('history-menu').open=false;
     editorElement('preview-host').hidden=true;
 }
-async function stopFlashEditorPreview(){
-    await editorRequest('/api/run/flash/editor/preview/stop',{});detachFlashEditorPreview();
+async function stopFlashEditorPreview({keepMounted=false}={}){
+    await editorRequest('/api/run/flash/editor/preview/stop',{});
+    flashEditor.previewRunning=false;flashLive.running=false;
+    if(!keepMounted)detachFlashEditorPreview();
+    else if(flashLive.visible)updateFlashLiveMode();
 }
 function mountFlashEditorPreview(){
+    clearTimeout(flashLive.timer);
+    flashLive.generation++;
     clearFlashRolloutCameras();
-    liveElement('resolution-overlay').hidden=true;
-    if(!flashEditor.previewHome){
-        flashEditor.previewHome=document.createComment('shared FLASH live panel');
-        const panel=liveElement('panel');panel.replaceWith(flashEditor.previewHome);
-        editorElement('preview-host').append(panel);
-    }
     setFlashLiveTrajectory(null);
-    flashLive.visible=true;flashLive.historyActive=false;
-    flashLive.bitmap?.close();flashLive.bitmap=null;flashLive.frame=null;
-    flashLive.packet=null;flashLive.overlay=null;flashLive.processed=null;
-    flashLive.processedMode=null;flashLive.previewDepth=null;flashLive.depthColorRange=null;
+    flashLive.visible=true;
     editorElement('preview-host').hidden=false;editorElement('empty').hidden=true;
-    flashLive.settings=flashEditor.setup.pipeline_settings;
-    liveElement('matching').value=flashEditor.setup.pipeline_settings.shared_matching?.backend||'lk';
-    liveElement('matcher').replaceChildren(...Object.entries(flashEditor.defaults.matchers).map(([value,label])=>new Option(label,value)));
-    liveElement('matcher').value=flashEditor.setup.pipeline_settings.config.shape.registration.backend;
-    renderFlashPipelineSettings(flashEditor.defaults.fields,flashEditor.setup.pipeline_settings);
-    stopFlashHistoryPlayback();closeFlashEpisode();
+    followFlashLive();
     void pollFlashLive();
 }
 async function startFlashEditorPreview(){
@@ -147,7 +140,12 @@ async function selectFlashEditorLive(){
     if(flashEditor.dirty && !(await saveFlashDemo()))return;
     flashEditor.player?.pause();flashEditor.mode='live';flashEditor.entry=null;renderFlashEditor();
     if(flashEditor.execution?.running){if(flashEditor.execution.operation!=='rest')mountFlashEditorPreview();}
-    else if(!flashEditor.recording)await startFlashEditorPreview();
+    else if(!flashEditor.recording){
+        // Leave recorded footage before trying the camera. A missing profile or
+        // busy device must still leave the editor's saved clips accessible.
+        if(!flashLive.visible||flashLive.historyActive)mountFlashEditorPreview();
+        await startFlashEditorPreview();
+    }
 }
 async function refreshFlashDemoLibrary(){
     [flashEditor.library,flashEditor.rollouts]=await Promise.all([
@@ -522,8 +520,8 @@ function renderFlashEditor(){
     editorElement('run-log').hidden=!rollout&&!live;
     editorElement('output-divider').hidden=editorElement('run-log').hidden||!editorElement('run-log').open;
     editorElement('live-host').hidden=!live||!flashEditor.recording;
-    editorElement('preview-host').hidden=(!live&&!rollout)||!flashEditor.previewHome||!!flashEditor.recording;
-    editorElement('empty').hidden=!live||!!flashEditor.recording||!!flashEditor.previewHome;
+    editorElement('preview-host').hidden=(!live&&!rollout)||!flashLive.visible||!!flashEditor.recording;
+    editorElement('empty').hidden=!live||!!flashEditor.recording||!!flashLive.visible;
     editorElement('title').textContent=live?'Live':flashEditor.entry?.name||'Demo';
     editorElement('record').disabled=busy||!!flashEditor.recording||(!flashEditor.setup?.robot)||(!flashEditor.setup?.teleop)||!!flashEditor.trackingPid;
     editorElement('start').hidden=!!flashEditor.previewRunning||!!flashEditor.recording||!!flashEditor.execution?.running;
@@ -717,7 +715,7 @@ async function stopFlashDemo(){
         }else if(flashEditor.execution?.running){
             await editorRequest('/api/run/flash/editor/execution/stop',{pid:flashEditor.execution.pid});
             editorStatus('Robot operation stopped.');
-        }else{await stopFlashEditorPreview();editorStatus('Camera stopped.');}
+        }else{await stopFlashEditorPreview({keepMounted:true});editorStatus('Camera stopped.');}
     }catch(error){editorStatus(error.message);}
     await pollFlashDemo();
 }
@@ -771,7 +769,7 @@ async function pollFlashDemo(){
         await refreshFlashDemoLibrary();
         const execution=flashEditor.execution;
         liveElement('panel').classList.toggle('flash-demo-execution',!!execution.running);
-        if(execution.running&&execution.rollout&&flashEditor.mode==='live'&&flashEditor.previewHome)showFlashRunCameras(execution.rollout);
+        if(execution.running&&execution.rollout&&flashEditor.mode==='live'&&flashLive.visible)showFlashRunCameras(execution.rollout);
         else stopFlashRunCameras();
         if(editorElement('status').textContent==='Failed to fetch')editorStatus('Connected.');
         editorElement('execution').hidden=flashEditor.mode!=='live'||(!execution.running&&execution.returncode===undefined);
@@ -783,7 +781,7 @@ async function pollFlashDemo(){
         for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','queue-actions','settings-save'])editorElement(id).disabled=!!status.running;
         flashEditor.settingsForm?.update();
         if(own?.running){flashEditor.mode='live';await showFlashDemoViewer();}
-        else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashEditor.previewHome)mountFlashEditorPreview();
+        else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashLive.visible && !flashEditor.busy)mountFlashEditorPreview();
         if(own && !own.running && flashEditor.completedPid!==own.pid){
             flashEditor.completedPid=own.pid;restoreFlashDemoViewer();
             if(own.returncode===0){await openFlashDemoEntry(flashEditor.library.demos.find(d=>d.id===own.id));}
@@ -851,7 +849,7 @@ async function openFlashRollout(entry){
         const results=await Promise.allSettled([
             editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/trajectory`),
             refreshFlashEditorOutput(),cameras]);
-        if(!flashEditor.visible||!flashEditor.previewHome||flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
+        if(!flashEditor.visible||!flashLive.visible||flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
         if(results[0].status==='fulfilled')setFlashLiveTrajectory(results[0].value);
         else {liveElement('trajectory-tools').hidden=false;liveElement('trajectory').disabled=true;
             liveElement('trajectory-tools').title=results[0].reason.message;}
