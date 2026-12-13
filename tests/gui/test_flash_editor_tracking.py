@@ -58,8 +58,9 @@ def test_tracked_episode_overlay_and_keyframe_edits(gui_page, rgbd_episode, tmp_
                 ink:pixels.some((v,i)=>i%4===3&&v>0)});
         }});
     }""")
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos button").first.click()
-    expect(page.locator("#flash-editor-tracking-status")).to_contain_text("Tracking complete", timeout=30_000)
+    expect(page.locator("#flash-editor-tracking-status")).to_contain_text("Surface playback", timeout=30_000)
     expect(page.locator("#flash-editor-save")).to_be_disabled()
     page.wait_for_function("flashEditor.overlay?.frame === 0")
     page.locator("#flash-editor-position").fill("2")
@@ -212,6 +213,7 @@ def test_untracked_demo_shows_its_recorded_depth(gui_page, rgbd_episode):  # noq
     page.on("pageerror", lambda error: errors.append(str(error)))
     base = page.url.split("#")[0].rstrip("/")
     page.goto(f"{base}/#/flash/editor")
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
     page.locator("#flash-editor-position").fill("2")
@@ -277,6 +279,7 @@ def test_recorded_depth_stays_when_an_object_is_added(gui_page, rgbd_episode):  
     page.on("pageerror", lambda error: errors.append(str(error)))
     base = page.url.split("#")[0].rstrip("/")
     page.goto(f"{base}/#/flash/editor")
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
     page.locator("#flash-editor-view-depth").click()

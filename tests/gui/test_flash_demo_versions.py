@@ -197,9 +197,10 @@ def test_opening_old_demo_rebuilds_and_displays_new_results(gui_page, tracked, m
     page = gui_page
     base = page.url.split("#")[0].rstrip("/")
     page.goto(f"{base}/#/flash/editor")
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos button").first.click()
     expect(page.locator("#flash-editor-tracking-status")).to_contain_text(
-        f"Tracking complete · pipeline v{PIPELINE_VERSION}",
+        f"Surface playback · v{PIPELINE_VERSION}",
         timeout=60_000,
     )
     page.wait_for_function("flashEditor.overlay?.objects?.object_1?.pose != null")
@@ -207,7 +208,7 @@ def test_opening_old_demo_rebuilds_and_displays_new_results(gui_page, tracked, m
     assert page.evaluate("flashEditor.displayResult") == launches[0].name
     # Reopening a current result does not run the tracker again.
     page.locator("#flash-editor-demos button").first.click()
-    expect(page.locator("#flash-editor-tracking-status")).to_contain_text("Tracking complete")
+    expect(page.locator("#flash-editor-tracking-status")).to_contain_text("Surface playback")
     assert len(launches) == 1
 
 
@@ -222,7 +223,7 @@ def test_apply_waits_for_rebuild_and_never_runs_on_failure(gui_page, prepared, o
     page.route("**/api/run/flash/editor/track", lambda route: route.fulfill(json=stage))
     page.route("**/api/run/flash/editor/tracking?*", lambda route: route.fulfill(json=stage))
     page.route(
-        "**/api/run/flash/editor/run-demo", lambda route: (runs.append(True), route.fulfill(json={"pid": 42}))
+        "**/api/run/flash/editor/apply", lambda route: (runs.append(True), route.fulfill(json={"pid": 42}))
     )
     page.goto(f"{base}/#/flash/editor")
     page.locator("#flash-editor-apply-demo").select_option("fixture")

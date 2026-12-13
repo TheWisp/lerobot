@@ -103,6 +103,7 @@ def test_a_demo_replay_shows_the_grippers_state_at_each_frame_on_its_wrist_tile(
     setup(measured())
     page = gui_page
     errors = open_editor(page)
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.player?.state().lastPainted >= 0")
     label = page.locator("#flash-editor-cameras .flash-jaw-label")
@@ -150,7 +151,7 @@ def test_a_demo_run_shows_its_wrist_camera_with_the_grippers_state_as_it_runs(
     errors = open_editor(page)
     page.locator("#flash-editor-apply-demo").select_option("fixture")
     page.locator("#flash-editor-apply").click()
-    expect(page.get_by_role("button", name="Stop run", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Stop robot", exact=True)).to_be_visible()
     directory = flash_editor._execution_directory
     assert directory.parent == flash_editor.EDITOR_DIR / "rollouts"
     journal = RunJournal(directory)
@@ -208,7 +209,8 @@ def test_a_saved_run_shows_the_grippers_state_at_the_time_of_the_shown_image(gui
     )
     page = gui_page
     errors = open_editor(page)
-    page.locator("#flash-editor-rollouts button").click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-rollouts .flash-demo-nav").click()
     page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
     expect(page.locator("#flash-live-history-position")).to_have_attribute("max", "3")
     label = page.locator("#flash-live-cameras .flash-jaw-label")

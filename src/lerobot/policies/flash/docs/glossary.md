@@ -429,8 +429,8 @@ object motion; it does not establish the model prediction's physical accuracy.
 **RGB-D fit** is a separate postprocessor: tracked pixels, current segmentation and
 selected external depth supply 3D correspondences and a common rigid pose. If the
 fit is unavailable, it can publish model motion with a prediction label. It never
-changes the native output retained for comparison. The camera inspector exposes all three choices. Native output has no calibrated
-robot pose. Demo application is supplied by the separate execution integration.
+changes the native output retained for comparison. Preview and robot Apply use the same selected postprocessor. Native output has no
+calibrated robot pose and cannot be applied.
 
 Code: [`tracking_graph`](../tracking_graph.py),
 [`prediction_geometry`](../mose3_prediction.py),

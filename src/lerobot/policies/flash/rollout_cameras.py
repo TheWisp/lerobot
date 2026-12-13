@@ -1,7 +1,8 @@
 """The robot profile's other cameras, recorded beside a demo run.
 
-Objects are tracked on one camera. A run also opens every other OpenCV camera of the
-robot profile (a wrist camera) and keeps each new image as a JPEG together with the
+Objects are tracked on one camera. The editor previews the profile's other OpenCV
+cameras using bounded latest-image files. Apply attaches recording to those same
+capture threads; a standalone run opens them itself. Each recording keeps a JPEG with the
 time it arrived and the camera's own image number. The time is ``time.perf_counter()``
 in this process, the clock of the tracked camera's frames and of the run journal, so
 the rollout view can show the image each camera had when the tracked image arrived.
@@ -19,7 +20,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 import cv2
 
@@ -59,19 +60,28 @@ def other_cameras(profile, tracked):
 
 
 class CameraRecording:
-    """Saves every new image of one connected camera until closed.
+    """Capture once for bounded preview and an optional durable rollout writer.
 
+    Preview cameras remain connected when ``end_recording`` detaches a rollout.
     Pre: ``camera`` is connected and has ``async_read`` and ``read_latest_timed``.
     Post of ``close``: the thread has ended, the camera is disconnected and the
     journal holds ``camera.recording_finished``; ``close`` never raises.
     """
 
-    def __init__(self, name, camera, directory, journal=None, *, log=print):
+    def __init__(self, name, camera, directory, journal=None, *, log=print, preview=False):
         self.name, self.camera, self.journal, self.log = name, camera, journal, log
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=False)
         self.images = self.skipped = 0
         self.error = None
+        self.preview = preview
+        self._lock = Lock()
+        self._index = None
+        self._recording_directory = None
+        self._last_recorded = None
+        if not preview:
+            self._recording_directory = self.directory
+            self._index = (self.directory / "images.jsonl").open("a", encoding="utf-8")
         self._last = None
         self._stop = Event()
         self._thread = Thread(target=self._run, name=f"flash-camera-{name}", daemon=True)
@@ -79,40 +89,86 @@ class CameraRecording:
     def start(self):
         self._thread.start()
 
+    def begin_recording(self, directory, journal):
+        """Attach a rollout writer without reopening this preview camera."""
+        with self._lock:
+            if self._index is not None:
+                raise RuntimeError(f"Camera {self.name} is already recording")
+            if self.error or not self._thread.is_alive():
+                raise RuntimeError(f"Camera {self.name} is unavailable: {self.error or 'capture stopped'}")
+            self._recording_directory = Path(directory)
+            self._recording_directory.mkdir(parents=True, exist_ok=False)
+            self._index = (self._recording_directory / "images.jsonl").open("a", encoding="utf-8")
+            self.images = self.skipped = 0
+            self._last_recorded = None
+            self.journal = journal
+            self._emit(
+                "camera.recording_started",
+                width=self.camera.width,
+                height=self.camera.height,
+                fps=self.camera.fps,
+            )
+
+    def end_recording(self):
+        with self._lock:
+            if self._index is None:
+                return
+            self._index.close()
+            self._index = None
+            self._emit(
+                "camera.recording_finished",
+                images=self.images,
+                skipped_images=self.skipped,
+                reason=self.error,
+            )
+            self.journal = None
+
     def _run(self):
         from lerobot.cameras.configs import ColorMode
 
+        from .demo_document import atomic_json
+
         bgr = self.camera.config.color_mode == ColorMode.BGR
         try:
-            with (self.directory / "images.jsonl").open("a", encoding="utf-8") as index:
-                while not self._stop.is_set():
-                    try:
-                        self.camera.async_read(timeout_ms=1000)  # waits for an image this loop has not seen
-                    except TimeoutError:
-                        continue
-                    # The image carries its own arrival time, so a late read here (this process stalled) is
-                    # still a true record. A camera that stops delivering shows as async_read timing out.
-                    image, time_s, number = self.camera.read_latest_timed(max_age_ms=_ANY_AGE_MS)
-                    if number == self._last:
-                        continue
-                    if self._last is not None:
-                        self.skipped += number - self._last - 1
-                    encoded, jpeg = cv2.imencode(
-                        ".jpg",
-                        image if bgr else cv2.cvtColor(image, cv2.COLOR_RGB2BGR),
-                        [cv2.IMWRITE_JPEG_QUALITY, 90],
-                    )
-                    if not encoded:
-                        raise RuntimeError(f"image {number} could not be encoded")
-                    (self.directory / f"{number:08d}.jpg").write_bytes(jpeg.tobytes())
-                    index.write(json.dumps({"image": number, "time_s": time_s}) + "\n")
-                    index.flush()
-                    self._last = number
-                    self.images += 1
+            while not self._stop.is_set():
+                try:
+                    self.camera.async_read(timeout_ms=1000)
+                except TimeoutError:
+                    continue
+                image, time_s, number = self.camera.read_latest_timed(max_age_ms=_ANY_AGE_MS)
+                if number == self._last:
+                    continue
+                encoded, jpeg = cv2.imencode(
+                    ".jpg",
+                    image if bgr else cv2.cvtColor(image, cv2.COLOR_RGB2BGR),
+                    [cv2.IMWRITE_JPEG_QUALITY, 90],
+                )
+                if not encoded:
+                    raise RuntimeError(f"image {number} could not be encoded")
+                payload = jpeg.tobytes()
+                row = {"image": number, "time_s": time_s}
+                with self._lock:
+                    if self._index is not None:
+                        (self._recording_directory / f"{number:08d}.jpg").write_bytes(payload)
+                        self._index.write(json.dumps(row) + "\n")
+                        self._index.flush()
+                        if self._last_recorded is not None:
+                            self.skipped += number - self._last_recorded - 1
+                        self._last_recorded = number
+                        self.images += 1
+                if self.preview:
+                    # Bounded preview storage: replace one JPEG, never accumulate idle recordings.
+                    pending = self.directory / "latest.tmp"
+                    pending.write_bytes(payload)
+                    pending.replace(self.directory / "latest.jpg")
+                    atomic_json(self.directory / "latest.json", row)
+                self._last = number
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             self.log(f"Camera {self.name} stopped recording: {self.error}", flush=True)
             self._emit("camera.recording_failed", reason=self.error)
+            if self.preview:
+                atomic_json(self.directory / "latest.json", {"image": None, "reason": self.error})
 
     def _emit(self, kind, **data):
         # A failed journal already fails the run; the camera's own message still reaches the output.
@@ -131,12 +187,10 @@ class CameraRecording:
             self.camera.disconnect()
         except Exception as exc:
             self.error = self.error or f"{type(exc).__name__}: {exc}"
-        self._emit(
-            "camera.recording_finished", images=self.images, skipped_images=self.skipped, reason=self.error
-        )
+        self.end_recording()
 
 
-def open_other_cameras(profile, tracked, directory, journal=None, *, log=print):
+def open_other_cameras(profile, tracked, directory, journal=None, *, log=print, preview=False):
     """Connect and start recording the profile's other cameras; see :func:`other_cameras`.
 
     Pre: the robot has not moved yet, so a camera that cannot open fails the run first.
@@ -159,13 +213,15 @@ def open_other_cameras(profile, tracked, directory, journal=None, *, log=print):
             except Exception as exc:
                 raise RuntimeError(f"Camera {name} could not be opened: {exc}") from exc
             try:
-                recording = CameraRecording(name, camera, Path(directory) / FOLDER / name, journal, log=log)
+                recording = CameraRecording(
+                    name, camera, Path(directory) / FOLDER / name, journal, log=log, preview=preview
+                )
             except BaseException:
                 camera.disconnect()
                 raise
             recordings.append(recording)
             recording.start()
-            log(f"Recording camera {name} beside {tracked}", flush=True)
+            log(f"{'Previewing' if preview else 'Recording'} camera {name} beside {tracked}", flush=True)
             if journal:
                 journal.emit(
                     "camera.recording_started",

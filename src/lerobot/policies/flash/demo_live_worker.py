@@ -18,7 +18,13 @@ from lerobot.robots.gripper_calibration import GripperCalibration
 
 from .appearance import Sam3MaskSource
 from .demo_document import atomic_json
-from .demo_execution import POSE_AVAILABLE, DemoRunTracker, PreparedDemoPlan, load_reference, plan_demo_range
+from .demo_execution import (
+    DemoRunTracker,
+    PreparedDemoPlan,
+    load_reference,
+    plan_demo_range,
+    reference_available,
+)
 from .demo_rest import move_to_rest_position
 from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
 from .geometry import transform
@@ -27,6 +33,18 @@ from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
 from .rollout_cameras import open_other_cameras
 from .rollout_recording import RecordedRobot, RunJournal, finish_run
+
+
+def pose_residual(actual, target):
+    """Kinematic residual, not physical object/grasp error; base-frame metres."""
+    target = np.asarray(target)
+    xyz = actual[:3, 3] - target[:3, 3]
+    cosine = np.clip((np.trace(actual[:3, :3] @ target[:3, :3].T) - 1) / 2, -1, 1)
+    return {
+        "position_m": float(np.linalg.norm(xyz)),
+        "base_xyz_m": xyz.tolist(),
+        "rotation_deg": float(np.rad2deg(np.arccos(cosine))),
+    }
 
 
 class ExecutionLoop:
@@ -48,7 +66,10 @@ class ExecutionLoop:
         journal=None,
         queue_actions=DEFAULT_QUEUE_ACTIONS,
         gripper_calibration=None,
+        kinematic_models=None,
     ):
+        if plan.get("tracking_method") == "mose3" and not plan.get("demo_motion_resolved"):
+            raise ValueError("Resolve recorded MoSE3 motion before constructing robot actions")
         # Six commands cover 200 ms at 30 Hz; start a refill with half left.
         if not isinstance(queue_actions, int) or queue_actions < 2:
             raise ValueError("The action queue must hold at least two commands")
@@ -67,10 +88,11 @@ class ExecutionLoop:
         self.jaw_states = {}
         self.simulate = simulate
         self.rest_position = dict(rest_position or {})
-        self.model = robot.cartesian_model()
-        # FK and IK mutate Pinocchio data. Status must not touch the planner's
-        # model while a continuation is being solved in the other thread.
-        self._status_model = robot.cartesian_model()
+        # FK and IK mutate Pinocchio data: planner and status need separate models.
+        self.model, self._status_model = kinematic_models or (
+            robot.cartesian_model(),
+            robot.cartesian_model(),
+        )
         if (
             robot.geometry.to_dict() != plan["robot_geometry"]
             or self.model.description() != plan["robot_cartesian"]
@@ -100,6 +122,7 @@ class ExecutionLoop:
         self._awaiting_final_read = False
         self._measurements = deque(maxlen=30)
         self._completed_ranges = []
+        self._completed_at = None
         self._range_first_command_s = None
         self._demo_first_command_s = None
         self._demo_last_command_s = None
@@ -136,7 +159,11 @@ class ExecutionLoop:
         available = time.perf_counter()
         values = {
             role: {
-                **object_evidence(value, LIVE_METHOD),
+                **(
+                    value
+                    if self.plan.get("tracking_method") == "mose3"
+                    else object_evidence(value, LIVE_METHOD)
+                ),
                 "source_time_s": frame.source_time_s,
                 "available_time_s": available,
                 "source_frame_id": frame.frame_id,
@@ -145,6 +172,12 @@ class ExecutionLoop:
         }
         with self.lock:
             self.observations = values
+
+    def current_keyframe(self):
+        with self.lock:
+            return (
+                dict(self.plan["keyframes"][self.index]) if self.index < len(self.plan["keyframes"]) else None
+            )
 
     def start(self):
         # A robot that does not say where its grippers open and shut cannot be measured: nothing to journal.
@@ -233,7 +266,7 @@ class ExecutionLoop:
             return False
         first = self.plan["keyframes"][self.index]
         observed = observations.get(first["reference"])
-        if not observed or observed.get("pose") is None or observed["status"] not in POSE_AVAILABLE:
+        if not reference_available(self.plan, first, observed, now=time.perf_counter()):
             return False
         return not np.array_equal(
             np.asarray(self.plan["base_from_camera"]) @ transform(observed["pose"]),
@@ -248,7 +281,7 @@ class ExecutionLoop:
         first = self.plan["keyframes"][self.index]
         if first["reference"] != "world":
             observed = observations.get(first["reference"])
-            if not observed or observed.get("pose") is None or observed["status"] not in POSE_AVAILABLE:
+            if not reference_available(self.plan, first, observed, now=time.perf_counter()):
                 if self._planned is None:
                     self.status = f"waiting: {first['reference']} needs a pose"
                 return
@@ -301,6 +334,24 @@ class ExecutionLoop:
             return
         if self.index >= planned.next_index:
             return  # The motor finished this range during planning.
+        first = self.plan["keyframes"][self.index]
+        if (
+            self.plan.get("tracking_method") == "mose3"
+            and (self._planned is None or not self._reference_locked())
+            and not reference_available(
+                self.plan,
+                first,
+                self._current_observations().get(first["reference"]),
+                now=time.perf_counter(),
+            )
+        ):
+            # A refill has already consumed the lazy continuation. Keep its
+            # solved actions until current evidence allows publication; dropping
+            # it here would silently skip those demo samples on the next refill.
+            if self._future_append:
+                self._future = future
+            self.status = f"waiting: {first['reference']} needs a current metric match"
+            return
         append = self._future_append
         if (
             not append
@@ -330,7 +381,9 @@ class ExecutionLoop:
             entry_ticks = self._entry_remaining
             bridge = iter(())
             if entry_ticks:
-                # Continue from the command already sent, not lagging feedback.
+                # Replace the command trajectory at the last issued command.
+                # Restarting from lagging feedback sends the arm backwards on
+                # each camera update, just as it used to release a held grip.
                 # Initial stage entry still uses measured arm positions.
                 start = {
                     name: float((queued.last_issued or self.state)[name]) for name in remaining[0].action
@@ -366,6 +419,15 @@ class ExecutionLoop:
                 actions=published,
                 replaces_revision=None if append else self._revision - 1,
                 append=append,
+                ik_feasibility=[
+                    {
+                        "tick": action.tick,
+                        "interval": action.interval,
+                        **pose_residual(self._status_model.forward(action.action), action.tool_target),
+                    }
+                    for action in published
+                    if action.tool_target is not None
+                ],
             )
         self._revision += 1
         if self._range_start_index is None:
@@ -477,6 +539,14 @@ class ExecutionLoop:
                     self.state = self._motor.last_observed
                 if self._awaiting_final_read and receipt is None:
                     self._finish_range()
+                if self.status == "complete":
+                    # Keep a short final scene in the recording, then finalize
+                    # the same worker that owns the robot and all cameras.
+                    now = time.perf_counter()
+                    if self._completed_at is None:
+                        self._completed_at = now
+                    elif now - self._completed_at >= 1.0:
+                        self.stop_event.set()
                 if time.perf_counter() - last_status_write >= 0.2:
                     self._record_status(time.perf_counter())
                     last_status_write = time.perf_counter()
@@ -528,6 +598,33 @@ class ExecutionLoop:
             self.robot.disconnect()
 
 
+def make_demo_tracker(plan, folder, source, model, kernels, pool, current_keyframe, *, prepare_bundle=None):
+    """Consume the prepared provider in both simulation and physical execution."""
+    if plan.get("tracking_method", "surface") not in ("surface", "mose3"):
+        raise ValueError("Unknown demo tracking provider")
+    if plan.get("tracking_method") == "mose3":
+        from .mose3_execution import MoSE3RunTracker
+
+        tracker = MoSE3RunTracker(
+            plan, folder, source, model, current_keyframe, prepare_bundle=prepare_bundle
+        )
+        tracker.validate_demo_images()
+        return tracker
+    objects = plan["document"]["objects"]
+    source = Sam3MaskSource(
+        {obj["id"]: obj["name"] for obj in objects},
+        camera_id=plan["document"]["camera"],
+        resolution=source.resolution,
+        adapter_factory=source.adapter_factory,
+        seed_points_by_role={obj["id"]: obj["point"] for obj in objects if obj["point"] is not None},
+        detection_correction=source.detection_correction,
+        click_sequence_start=source.next_click_sequence,
+    )
+    return DemoRunTracker(
+        plan, folder / "reference.npz", source, model=model, kernels=kernels, search_pool=pool
+    )
+
+
 def main():
     from lerobot.gui.api.robot import _make_robot_from_profile
 
@@ -536,38 +633,28 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     journal = RunJournal(directory)
-    motor = None
+    motor = tracker = None
     recordings = []
     failure = None
 
-    def session_factory(settings, source, model, kernels, pool):
-        objects = plan["document"]["objects"]
-        source = Sam3MaskSource(
-            {obj["id"]: obj["name"] for obj in objects},
-            camera_id=plan["document"]["camera"],
-            resolution=source.resolution,
-            adapter_factory=source.adapter_factory,
-            seed_points_by_role={obj["id"]: obj["point"] for obj in objects if obj["point"] is not None},
-            detection_correction=source.detection_correction,
-            click_sequence_start=source.next_click_sequence,
+    def session_factory(settings, source, model, kernels, pool, *, prepare_bundle=None):
+        nonlocal motor, tracker
+        tracker = make_demo_tracker(
+            plan,
+            folder,
+            source,
+            model,
+            kernels,
+            pool,
+            lambda: motor.current_keyframe() if motor else None,
+            prepare_bundle=prepare_bundle,
         )
-        return DemoRunTracker(
-            plan, folder / "reference.npz", source, model=model, kernels=kernels, search_pool=pool
-        )
+        if motor is None:
+            motor = make_motor()
+        return tracker
 
-    try:
-        config = json.loads((directory / "config.json").read_text())
-        setup = config["demo_execution"]
-        journal.emit(
-            "run.started", mode="simulation" if setup["simulate"] else "robot", wall_time_s=time.time()
-        )
-        folder = Path(setup["plan_directory"])
-        plan = json.loads((folder / "plan.json").read_text())
-        load_reference(folder / "reference.npz", [obj["id"] for obj in plan["document"]["objects"]])
-        robot = _make_robot_from_profile(setup["robot"])
-        # Before anything can move the robot: a profile camera that cannot open fails the run here.
-        recordings = open_other_cameras(setup["robot"], setup["camera"], directory, journal)
-        motor = ExecutionLoop(
+    def make_motor():
+        return ExecutionLoop(
             plan,
             robot,
             directory,
@@ -578,19 +665,57 @@ def main():
             queue_actions=setup.get("queue_actions", DEFAULT_QUEUE_ACTIONS),
             gripper_calibration=setup["robot"].get("gripper_calibration"),
         )
+
+    def observe(frame, row):
+        motor.observe(frame, row)
+        # Initialize every required identity before the arm can cover one of
+        # them. Keep their histories running across all subsequent stages.
+        if plan.get("tracking_method") == "mose3" and motor.thread is None and row["execution_ready"]:
+            tracker.save_identities(directory)
+            motor.start()
+
+    try:
+        config = json.loads((directory / "config.json").read_text())
+        setup = config["demo_execution"]
+        journal.emit(
+            "run.started", mode="simulation" if setup["simulate"] else "robot", wall_time_s=time.time()
+        )
+        folder = Path(setup["plan_directory"])
+        plan = json.loads((folder / "plan.json").read_text())
+        if plan.get("tracking_method") == "mose3":
+            from .mose3_execution import validate_references
+            from .tracking_graph import pose_mode_from_options
+
+            validate_references(plan, folder)
+            if pose_mode_from_options(config) != pose_mode_from_options(plan):
+                raise ValueError("Execution geometry differs from the prepared demo")
+        else:
+            load_reference(folder / "reference.npz", [obj["id"] for obj in plan["document"]["objects"]])
+        if config.get("tracking_method", "surface") != plan.get("tracking_method", "surface"):
+            raise ValueError("Execution tracker differs from the prepared demo")
+        robot = _make_robot_from_profile(setup["robot"])
+        # Before anything can move the robot: a profile camera that cannot open fails the run here.
+        recordings = open_other_cameras(setup["robot"], setup["camera"], directory, journal)
+        if plan.get("tracking_method", "surface") == "surface":
+            motor = make_motor()
         run(
             directory,
             config,
             session_factory=session_factory,
-            on_observation=motor.observe,
+            on_observation=observe,
             stop_event=stop,
             journal=journal,
-            on_camera_ready=motor.start,
+            on_camera_ready=motor.start if plan.get("tracking_method", "surface") == "surface" else None,
         )
-        if motor.error:
+        if motor and motor.error:
             raise motor.error
     except BaseException as exc:
         failure = exc
+        if motor is None or motor.thread is None:
+            atomic_json(
+                directory / "execution.json",
+                {"state": "failed", "reason": str(exc), "commands": 0, "keyframe": 0},
+            )
         raise
     finally:
         try:
