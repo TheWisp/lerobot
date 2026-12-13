@@ -5,7 +5,9 @@ fusion or persisted display evidence. Settings are compared separately. Missing
 versions are legacy results, never evidence that the current code produced them.
 """
 
-PIPELINE_VERSION = 2  # 2: with the filter on, the fallback pose is the group's, never the prediction.
+# Surface demos and prepared plans from main remain valid when only MoSE3 changes.
+PIPELINE_VERSION = 2
+MOSE3_PIPELINE_VERSION = 23
 
 
 def is_current(result):

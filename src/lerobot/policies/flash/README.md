@@ -73,3 +73,9 @@ Known limits:
 Saved playback keeps the solver and settings it ran with and never reruns
 inference. Rerunning an old SciPy configuration selects the maintained fitter
 and records that change; the previous result is unchanged.
+
+## MoSE3 live camera
+
+The live inspector can use [MoSE3 tracking](docs/mose3_live_camera.md) alongside
+the established surface provider. Pose processing and depth are explicit choices;
+native predictions remain available without metric fitting.

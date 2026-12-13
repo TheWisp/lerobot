@@ -237,6 +237,17 @@ def test_untracked_demo_shows_its_recorded_depth(gui_page, rgbd_episode):  # noq
     # Nothing was tracked, so nothing pretends to be.
     assert page.evaluate("Object.keys(flashEditor.overlay.objects).length") == 0
 
+    # Surface settings must stay editable here without opening the live camera.
+    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-matching").select_option("ufm")
+    page.locator("#flash-editor-depth-source").select_option("foundation_stereo")
+    page.locator("#flash-editor-settings-save").click()
+    expect(page.locator("#flash-editor-settings-dialog")).to_be_hidden()
+    settings = page.request.get(f"{base}/api/run/flash/editor/settings").json()
+    assert settings["pipeline_settings"]["shared_matching"]["backend"] == "ufm"
+    assert settings["depth_source"] == "foundation_stereo"
+    assert page.evaluate("flashEditor.mode === 'demo' && !flashEditor.previewRunning")
+
     # The saved camera clips remain available without configuring hardware.
     page.locator("#flash-editor-live").click()
     page.get_by_role("button", name="Close demo settings").click()

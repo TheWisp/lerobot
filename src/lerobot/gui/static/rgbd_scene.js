@@ -124,13 +124,18 @@ function disposeLayer(group) {
     group.clear();
 }
 
-export function createPoseAxes(points) {
+export function createPoseAxes(points, dashed = false) {
     const [origin, ...ends] = points;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(ends.flatMap(end => [...origin, ...end]), 3));
     const colors = [0xff6969, 0x6fe08a, 0x75a8ff].map(value => new THREE.Color(value));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors.flatMap(color => [...color.toArray(), ...color.toArray()]), 3));
-    const axes = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({vertexColors: true, depthTest: false}));
+    const length = Math.hypot(...ends[0].map((v,i)=>v-origin[i]));
+    const material = dashed
+        ? new THREE.LineDashedMaterial({vertexColors:true,depthTest:false,dashSize:length/6,gapSize:length/9})
+        : new THREE.LineBasicMaterial({vertexColors:true,depthTest:false});
+    const axes = new THREE.LineSegments(geometry, material);
+    if(dashed)axes.computeLineDistances();
     axes.userData.axis = true;
     return axes;
 }
@@ -151,6 +156,38 @@ export function createRgbdScene(canvas) {
     const rulerLabel = ruler.querySelector('.rgbd-metric-label');
     const cloud = createRgbdCloud();
     scene.add(cloud.points);
+    // Pick on the GPU using exactly the displayed unprojection and depth test.
+    // Read one encoded source-pixel ID, not a CPU copy of the point cloud.
+    const pickMaterial = new THREE.ShaderMaterial({
+        uniforms: cloud.uniforms, vertexShader: cloud.points.material.vertexShader,
+        fragmentShader: `uniform vec2 size; varying vec2 vUv; varying float valid;
+            void main() {
+                if (valid < 0.5) discard;
+                float id = floor(vUv.y*size.y)*size.x + floor(vUv.x*size.x) + 1.0;
+                gl_FragColor = vec4(mod(id,256.0),mod(floor(id/256.0),256.0),floor(id/65536.0),255.0)/255.0;
+            }`,
+        toneMapped: false,
+    });
+    const pickScene = new THREE.Scene(), pickPoints = new THREE.Points(cloud.points.geometry, pickMaterial);
+    pickPoints.frustumCulled = false; pickScene.add(pickPoints);
+    let pickTarget = null;
+    function pickPixel(x, y) {
+        if (!calibration || !options.scene) return null;
+        const w = canvas.width, h = canvas.height;
+        const px = Math.floor(x*w/canvas.clientWidth), py = h-1-Math.floor(y*h/canvas.clientHeight);
+        if (px<0 || py<0 || px>=w || py>=h) return null;
+        pickTarget ||= new THREE.WebGLRenderTarget(w,h);
+        pickTarget.setSize(w,h);
+        const target = renderer.getRenderTarget(), color = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+        const value = new Uint8Array(4);
+        try {
+            renderer.setRenderTarget(pickTarget); renderer.setClearColor(0,0);
+            renderer.render(pickScene,camera);
+            renderer.readRenderTargetPixels(pickTarget,px,py,1,1,value);
+        } finally { renderer.setRenderTarget(target); renderer.setClearColor(color,alpha); }
+        const id = value[0]+256*value[1]+65536*value[2]-1;
+        return id<0 || id>=calibration.width*calibration.height ? null : [id%calibration.width,Math.floor(id/calibration.width)];
+    }
     const layers = new Map();
     const labels = [];
     let calibration = null, aligned = true, bounds = new THREE.Box3(), sceneDepth = 1, overlayRenderer = null;
@@ -172,6 +209,8 @@ export function createRgbdScene(canvas) {
         const lengthCm = pxPerCm * 5 <= maxBarPx ? 5 : pxPerCm <= maxBarPx ? 1 : 0.1;
         rulerBar.style.width = `${Math.max(1, pxPerCm * lengthCm).toFixed(1)}px`;
         rulerLabel.textContent = lengthCm === 0.1 ? '1 mm' : `${lengthCm} cm`;
+        rulerBar.hidden=options.metric===false;
+        if(options.metric===false)rulerLabel.textContent='Model coordinates · uncalibrated scale';
         cloud.uniforms.pointSize.value = Math.max(1, Math.min(w / (calibration?.width || w), h / (calibration?.height || h))) * renderer.getPixelRatio() * 1.3;
         renderer.render(scene, camera);
         for (const label of labels) {
@@ -253,7 +292,7 @@ export function createRgbdScene(canvas) {
             object.add(surface);
             geometry.computeBoundingSphere();
             if (description.axes !== false && description.axisPoints) {
-                const axes = createPoseAxes(description.axisPoints);
+                const axes = createPoseAxes(description.axisPoints, description.dashed);
                 axes.visible = options.axes;
                 object.add(axes);
             }
@@ -282,7 +321,8 @@ export function createRgbdScene(canvas) {
     controls.addEventListener('change', draw);
     const resize = new ResizeObserver(draw); resize.observe(canvas);
     reset();
-    return {update, draw, reset, focus, setOptions,
+    return {update, draw, reset, focus, setOptions, pickPixel,
+        setPicking(enabled) { controls.enabled = !enabled; },
         setOverlayRenderer(callback) { overlayRenderer = callback; },
         project(points) {
             return points.map(([x,y,z]) => {
@@ -295,6 +335,7 @@ export function createRgbdScene(canvas) {
             ruler.remove();
             for (const label of labels) label.element.remove();
             resize.disconnect(); controls.dispose(); cloud.dispose();
+            pickTarget?.dispose(); pickMaterial.dispose();
             for (const group of layers.values()) disposeLayer(group);
             renderer.dispose();
             // The player reuses this canvas for the next recording. Dispose

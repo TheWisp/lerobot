@@ -45,14 +45,25 @@ async function loadFlashEditorSettings(){
             ...profiles.map(p=>new Option(`${p.name} (${p.type})`,p.name)));
         editorElement(id).value=setup[id]||'';
     }
-    editorElement('depth-source').value=setup.depth_source;
+    editorElement('tracking-method').value=setup.live_tracking_method||'surface';
     editorElement('queue-actions').value=setup.queue_actions;
     editorElement('queue-actions').disabled=!!flashEditor.runActive;
     editorElement('matcher').replaceChildren(...Object.entries(flashEditor.defaults.matchers).map(([value,label])=>new Option(label,value)));
     editorElement('matcher').value=setup.pipeline_settings.config.shape.registration.backend;
-    editorElement('matching').value=setup.pipeline_settings.shared_matching?.backend||'lk';
+    // During playback the live toolbar is hidden. Keep both inputs available
+    // for preparing a surface demo without switching to Live or opening a camera.
+    const playback=flashEditor.mode!=='live'||flashLive.historyActive;
+    editorElement('surface-options').hidden=!playback;
+    if(playback){
+        for(const [id,source] of [['matching','matching'],['depth-source','geometry-source']]){
+            editorElement(id).replaceChildren(...Array.from(liveElement(source).options,o=>o.cloneNode(true)));
+        }
+        editorElement('depth-source').value=setup.depth_source;
+    }
+    const matching=playback?editorElement('matching'):liveElement('matching');
+    matching.value=setup.pipeline_settings.shared_matching?.backend||'lk';
     flashEditor.settingsForm=createFlashPipelineForm(editorElement('settings-form'),flashEditor.defaults.fields,setup.pipeline_settings,()=>({
-        matcher:editorElement('matcher').value,matching:editorElement('matching').value,live:true,running:!!flashEditor.runActive
+        matcher:editorElement('matcher').value,matching:matching.value,live:true,running:!!flashEditor.runActive
     }));
     await checkFlashDemoGeometry();
 }
@@ -63,12 +74,16 @@ async function openFlashEditorSettings(){
 async function saveFlashEditorSettings(){
     try{
         if(!editorElement('queue-actions').reportValidity())return;
-        const setup={robot:editorElement('robot').value,teleop:editorElement('teleop').value,
+        if(flashEditor.runActive||flashEditor.previewRunning)return;
+        const setup={...flashEditor.setup,robot:editorElement('robot').value,teleop:editorElement('teleop').value,
+            live_tracking_method:editorElement('tracking-method').value,
             camera:editorElement('setup-camera').value,
             queue_actions:Number(editorElement('queue-actions').value),
-            depth_source:editorElement('depth-source').value,pipeline_settings:flashEditor.settingsForm.read()};
+            pipeline_settings:flashEditor.settingsForm.read()};
+        if(!editorElement('surface-options').hidden)setup.depth_source=editorElement('depth-source').value;
         flashEditor.setup=await editorRequest('/api/run/flash/editor/settings',setup,'PUT');
         editorElement('settings-dialog').close();
+        if(flashLive.visible)loadFlashTrackingControls();
         editorStatus('Setup saved.');renderFlashEditor();
         if(flashEditor.mode==='demo')void pollFlashDemoTracking(true);
     }catch(error){editorElement('settings-status').textContent=error.message;}
@@ -116,6 +131,15 @@ async function stopFlashEditorPreview({keepMounted=false}={}){
     if(!keepMounted)detachFlashEditorPreview();
     else if(flashLive.visible)updateFlashLiveMode();
 }
+function loadFlashTrackingControls(){
+    const setup=flashEditor.setup;
+    liveElement('depth-assistance').value=flashMoSE3PoseMode(setup);
+    liveElement('geometry-source').value=setup.depth_source;
+    liveElement('mose3-window').value=String(setup.mose3_window_images||4);
+    liveElement('context-strategy').value=setup.retain_visible_frame?'visible_memory':'recent';
+    liveElement('matching').value=setup.pipeline_settings.shared_matching?.backend||'lk';
+    updateFlashLiveMode();
+}
 function mountFlashEditorPreview(){
     clearTimeout(flashLive.timer);
     flashLive.generation++;
@@ -123,11 +147,13 @@ function mountFlashEditorPreview(){
     setFlashLiveTrajectory(null);
     flashLive.visible=true;
     editorElement('preview-host').hidden=false;editorElement('empty').hidden=true;
+    flashLive.capabilities=null;
     followFlashLive();
+    loadFlashTrackingControls();
     void pollFlashLive();
 }
 async function startFlashEditorPreview(){
-    if(flashEditor.busy||flashEditor.recording)return;
+    if(flashEditor.busy||flashEditor.recording||flashLive.optionsPending)return;
     if(!flashEditor.setup.robot||!flashEditor.setup.camera){await openFlashEditorSettings();return;}
     flashEditor.busy=true;renderFlashEditor();
     try{
@@ -431,7 +457,7 @@ async function setFlashDemoView(view){
     if(view!=='2d'&&!flashDemoHasDepth())return;
     flashEditor.player?.pause();editorElement('play').textContent='Play';
     if(view==='3d'&&!flashEditor.viewer){
-        const module=await import('/static/rgbd_scene.js?v=12');
+        const module=await import('/static/rgbd_scene.js?v=14');
         flashEditor.viewer=module.createRgbdScene(editorElement('scene'));
         flashEditor.viewer.setOverlayRenderer(drawFlashDemoTrajectory);
     }
@@ -525,7 +551,7 @@ function renderFlashEditor(){
     editorElement('title').textContent=live?'Live':flashEditor.entry?.name||'Demo';
     editorElement('record').disabled=busy||!!flashEditor.recording||(!flashEditor.setup?.robot)||(!flashEditor.setup?.teleop)||!!flashEditor.trackingPid;
     editorElement('start').hidden=!!flashEditor.previewRunning||!!flashEditor.recording||!!flashEditor.execution?.running;
-    editorElement('start').disabled=busy||!!flashEditor.trackingPid;
+    editorElement('start').disabled=busy||!!flashEditor.trackingPid||!!flashLive.optionsPending;
     editorElement('apply').disabled=busy||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
     editorElement('rest').disabled=busy||!flashEditor.setup?.robot||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running|| (!!flashEditor.runActive&&!flashEditor.previewRunning);
     const stopLabel=flashEditor.rebuildPid?'Cancel tracking':flashEditor.recording?'Finish recording':
@@ -778,7 +804,7 @@ async function pollFlashDemo(){
         editorElement('execution').textContent=execution.reason||`${rest?'Reset robot':execution.mode==='robot'?'Robot':execution.mode==='simulation'?'Test run · no motion':'Run'} · ${executionState||'idle'}${execution.total?` · ${Math.min((execution.keyframe||0)+1,execution.total)} / ${execution.total}`:''}${execution.running&&execution.state==='complete'&&!rest?' · Choose End run to finish':''}`;
         if(wasExecuting&&!execution.running&&flashEditor.mode==='live')editorStatus(execution.reason||(rest?'Robot reset ended.': 'Rollout saved. Check placement in the recorded frames.'));
         await refreshFlashEditorOutput();
-        for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','queue-actions','settings-save'])editorElement(id).disabled=!!status.running;
+        for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','tracking-method','queue-actions','settings-save'])editorElement(id).disabled=!!status.running||!!data.preview_running;
         flashEditor.settingsForm?.update();
         if(own?.running){flashEditor.mode='live';await showFlashDemoViewer();}
         else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashLive.visible && !flashEditor.busy)mountFlashEditorPreview();

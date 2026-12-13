@@ -1,4 +1,4 @@
-/* Live acquisition/display only. The worker uses SurfaceFrameSession, as experiments do. */
+/* Live acquisition/display. Saved result capabilities determine available overlays. */
 const flashLive = {visible: false, timer: null, generation: 0, packet: null, overlay: null, bitmap: null,
     viewer: null, view: '2d', frame: null, previewDepth: null, depthColorRange: null,
     processed: null,
@@ -10,15 +10,57 @@ async function liveRequest(path, body) {
     if (!response.ok) { const error = await response.json(); throw new Error(typeof error.detail === 'string' ? error.detail : JSON.stringify(error.detail)); }
     return response.json();
 }
-async function controlFlashLive(action, point) {
+function flashMoSE3PoseMode(options){
+    return options?.mose3_pose_mode||(options?.rgbd_assistance===false?'native':'rgbd');
+}
+async function controlFlashLive(action, point, frameId=flashLive.frame?.frame_id) {
     try {
-        if(point && (flashLive.historyActive || flashLive.frame?.frame_id == null))
+        if(point && (flashLive.historyActive || frameId == null))
             throw new Error('Pick an object in the live camera image');
         const command = {id: crypto.randomUUID(), action, prompt:point ? '' : liveElement('name').value,
-            ...(point ? {point, frame_id:flashLive.frame.frame_id} : {})};
+            ...(point ? {point, frame_id:frameId} : {})};
         await liveRequest('control', command);
         liveElement('status').textContent = action === 'clear' ? 'Clearing object…' : 'Selecting object…';
     } catch(error) { liveElement('status').textContent = error.message; }
+}
+async function saveFlashLiveTrackingDefaults(){
+    const options={
+        mose3_pose_mode:liveElement('depth-assistance').value,
+        depth_source:liveElement('geometry-source').value,
+        mose3_window_images:Number(liveElement('mose3-window').value),
+        retain_visible_frame:liveElement('context-strategy').value==='visible_memory'};
+    const setup=await editorRequest('/api/run/flash/editor/settings');
+    const pipeline=structuredClone(setup.pipeline_settings);
+    if(pipeline.shared_matching)pipeline.shared_matching.backend=liveElement('matching').value;
+    const updated={...setup,...options,pipeline_settings:pipeline};
+    const saved=await editorRequest('/api/run/flash/editor/settings',updated,'PUT');
+    flashEditor.setup=saved;
+    return saved;
+}
+async function setFlashLiveGeometry(){
+    if(flashLive.running||flashLive.optionsPending||flashLive.historyActive||flashEditor.execution?.running)return;
+    flashLive.optionsPending=true;flashLive.assistanceError='';syncFlashLiveControls();
+    if(flashEditor.visible)renderFlashEditor();
+    try{await saveFlashLiveTrackingDefaults();}
+    catch(error){flashLive.assistanceError=error.message;}
+    finally{flashLive.optionsPending=false;syncFlashLiveControls();if(flashEditor.visible)renderFlashEditor();}
+}
+async function setFlashLiveContextStrategy(strategy){
+    if(flashLive.memoryPending||flashLive.optionsPending||flashLive.historyActive||flashEditor.execution?.running)return;
+    flashLive.optionsPending=true;syncFlashLiveControls();
+    try{await saveFlashLiveTrackingDefaults();}
+    catch(error){flashLive.memoryError=error.message;return;}
+    finally{flashLive.optionsPending=false;syncFlashLiveControls();}
+    if(!flashLive.running)return;
+    const enabled=strategy==='visible_memory';
+    const id=crypto.randomUUID();
+    flashLive.memoryPending={id,enabled};flashLive.memoryError='';
+    syncFlashLiveControls();
+    try{await liveRequest('control',{id,action:'retain_visible_frame',enabled});}
+    catch(error){
+        flashLive.memoryPending=null;flashLive.memoryError=error.message;
+        syncFlashLiveControls();
+    }
 }
 function updateFlashDepthFilterSummary() {
     const enabled=['spatial','temporal','hole-filling'].filter(key=>liveElement('depth-'+key).checked);
@@ -40,8 +82,7 @@ async function setFlashLiveStream(mode) {
     flashLive.episodeModelDepth=null;
     flashLive.episodeOverlaySource=undefined;
     if(flashLive.historyActive){
-        const request=(flashLive.historyRequest||0)+1;
-        flashLive.historyRequest=request;
+        const request=flashLive.historyRequest=(flashLive.historyRequest||0)+1;
         flashLive.switchingStream=true;
         try {await refreshFlashHistory();}
         finally {flashLive.switchingStream=false;}
@@ -85,20 +126,22 @@ async function controlFlashDepthFilters() {
 }
 function setFlashLiveView(mode) {
     if(!['2d','3d','depth'].includes(mode))return;
+    const caps=flashLiveCapabilities();
+    if((mode==='3d'&&caps.scene_3d===false)||(mode==='depth'&&caps.depth===false))return;
     flashLive.view = mode;
     if(flashLive.episodePlayer && mode!=='2d')void loadFlashEpisodeDepth(flashLive.episodePlayer.frame());
-    if(mode!=='2d' && flashLive.picking) toggleFlashLivePicker();
+    if(flashLive.picking) toggleFlashLivePicker();
     const control=liveElement('view-mode');
     control.dataset.mode=mode;
     for(const button of control.querySelectorAll('button'))
         button.setAttribute('aria-pressed', String(button.dataset.mode===mode));
     liveElement('camera-view').hidden=mode!=='3d';
     liveElement('mask').closest('label').hidden=mode!=='2d';
-    liveElement('surface').closest('label').hidden=mode==='depth';
-    liveElement('pose').closest('label').hidden=mode==='depth';
+    liveElement('surface').closest('label').hidden=mode==='depth'||!flashLiveCapabilities().surface;
+    liveElement('pose').closest('label').hidden=mode==='depth'||!flashLiveCapabilities().pose;
     liveElement('filled-control').hidden=mode==='2d';
-    liveElement('groups').closest('.flash-group-control').hidden=mode==='depth';
-    liveElement('pick').disabled=mode!=='2d' || flashLive.streamMode==='raw' || !flashLive.running || flashLive.historyActive;
+    liveElement('groups').closest('.flash-group-control').hidden=mode==='depth'||!flashLiveCapabilities().groups;
+    liveElement('pick').disabled=mode==='depth' || flashLive.streamMode==='raw' || !flashLive.running || flashLive.historyActive;
     if((mode==='depth'||mode==='3d') && !flashLive.packet && flashLive.frame?.frame_id!=null &&
         !flashLive.previewDepth && (flashLive.streamMode==='raw' ||
             flashLive.activeDepthSource==='sensor')) {
@@ -116,6 +159,90 @@ function syncFlashLiveControls(){
         const control=liveElement(id);control.dataset.mode=mode;
         for(const button of control.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
     }
+    const caps=flashLiveCapabilities();
+    if(caps.anchors&&typeof caps.metric_pose==='boolean'&&caps.metric_pose!==flashLive.displayAssistance){
+        flashLive.displayAssistance=caps.metric_pose;
+        liveElement('pose-source').value=caps.metric_pose?'rgbd':'prediction';
+    }
+    if(caps.metric_pose===false)liveElement('pose-source').value='prediction';
+    liveElement('pose-source').querySelector('[value="rgbd"]').disabled=caps.metric_pose===false;
+    for(const [mode,enabled] of [['3d',caps.scene_3d],['depth',caps.depth]]){
+        const button=liveElement('view-mode').querySelector(`[data-mode="${mode}"]`);
+        button.disabled=enabled===false;
+        button.title=enabled===false?'Choose sensor or estimated depth to use this view':'';
+    }
+    if((flashLive.view==='3d'&&caps.scene_3d===false)||(flashLive.view==='depth'&&caps.depth===false)){
+        setFlashLiveView('2d');return;
+    }
+    const mose3=flashEditor.setup?.live_tracking_method==='mose3';
+    liveElement('tracking-controls').hidden=flashLive.historyActive||flashEditor.mode!=='live';
+    liveElement('history-menu').hidden=flashEditor.mode!=='live'||!!flashEditor.execution?.running;
+    liveElement('assistance-control').hidden=!mose3;
+    liveElement('matching-control').hidden=mose3;
+    const locked=!!(flashLive.running||flashEditor.previewRunning||flashLive.optionsPending||flashLive.historyActive||flashEditor.execution?.running);
+    liveElement('depth-assistance').disabled=locked;
+    liveElement('matching').disabled=locked;
+    liveElement('depth-model-control').hidden=mose3&&liveElement('depth-assistance').value!=='rgbd';
+    liveElement('initial-depth').hidden=!mose3||liveElement('depth-assistance').value!=='model';
+    liveElement('geometry-source').disabled=locked||(mose3&&liveElement('depth-assistance').value!=='rgbd');
+    liveElement('depth-model-control').title=mose3?'Used by RGB-D fit. Robot scale uses only the initial sensor depth.':'';
+    liveElement('window-control').hidden=!mose3;
+    liveElement('mose3-window').disabled=locked;
+    for(const id of ['depth-assistance','geometry-source','mose3-window'])liveElement(id).title=locked?'Stop the camera or run to change this option':'';
+    const poseMode=liveElement('depth-assistance');
+    poseMode.title=(poseMode.selectedOptions[0]?.title||'')+(locked?' Stop the camera or run to change.':'');
+    liveElement('pose-source').querySelector('[value="rgbd"]').textContent=poseMode.value==='model'?'Robot-scale pose':'Depth-assisted pose';
+    liveElement('assistance-status').textContent=flashLive.optionsPending?'Saving…':flashLive.assistancePending||flashLive.assistance?.pending?'Applying…':flashLive.assistanceError||'';
+    liveElement('memory-control').hidden=!mose3;
+    liveElement('context-strategy').disabled=!!flashLive.memoryPending||!!flashLive.optionsPending||flashLive.historyActive||!!flashEditor.execution?.running||!mose3;
+    if(flashLive.memoryPending)liveElement('context-strategy').value=flashLive.memoryPending.enabled?'visible_memory':'recent';
+    else if(flashLive.running&&flashLive.contextMemory&&!flashLive.optionsPending)liveElement('context-strategy').value=flashLive.contextMemory.enabled?'visible_memory':'recent';
+    liveElement('memory-status').textContent=flashLive.memoryPending?'Applying…':flashLive.memoryError||'';
+    liveElement('pose-source-control').hidden=!caps.anchors||caps.metric_pose===false;
+    const predictions=Object.values(flashLive.overlay?.objects||{}).some(obj=>
+        obj.anchors?.some(a=>Object.hasOwn(a,'prediction_axes_xy')));
+    liveElement('pose-source').querySelector('[value="prediction"]').disabled=!predictions;
+    const native3d=flashLive.view==='3d'&&flashPoseSource()==='prediction';
+    liveElement('pick').disabled=flashLive.view==='depth'||native3d||flashLive.streamMode==='raw'||!flashLive.running||flashLive.historyActive;
+    liveElement('pick').title=native3d?'Pick in 2D or the calibrated RGB-D view':'';
+    for(const [id,capability] of [['surface','surface'],['rejected','rejected_poses'],['pose','pose']]){
+        liveElement(id).disabled=!caps[capability];
+        liveElement(id).closest('label').hidden=!caps[capability]||flashLive.view==='depth';
+        liveElement(id).closest('label').title=caps[capability]?'':'Unavailable with this tracking method';
+    }
+    liveElement('groups').closest('.flash-group-control').hidden=!caps.groups||flashLive.view==='depth';
+    for(const button of liveElement('groups').querySelectorAll('button'))button.disabled=!caps.groups;
+    liveElement('groups').title=caps.groups?'Group wireframe: solid links have measured endpoints; faint links include hidden members.':'MoSE3 does not run scene-group tracking';
+    liveElement('pose-label').textContent=caps.anchors?'Anchors + axes':'Pose + axes';
+}
+function flashPoseSource(){
+    if(flashLiveCapabilities().metric_pose===false)return 'prediction';
+    return flashLiveCapabilities().anchors?liveElement('pose-source').value:'rgbd';
+}
+function setFlashPoseSource(source){
+    if(!['rgbd','prediction'].includes(source))return;
+    if(flashLive.picking)toggleFlashLivePicker();
+    liveElement('pose-source').value=source;
+    drawFlashLive();syncFlashLiveControls();
+}
+function flashDisplayAnchors(obj){
+    if(flashPoseSource()==='prediction')return (obj.anchors||[]).map(a=>({...a,camera_pose:null,
+        axes_xy:a.prediction_axes_xy,visible:!!a.prediction_visible}));
+    return obj.status==='lost'?[]:(obj.anchors||[]).filter(a=>a.camera_pose);
+}
+function flashLiveCapabilities(){
+    const saved=flashLive.overlay?.capabilities||flashLive.packet?.capabilities;
+    if(saved)return saved;
+    if(!flashLive.historyActive){
+        if(flashLive.running&&flashLive.capabilities)return flashLive.capabilities;
+        if(flashEditor.setup?.live_tracking_method==='mose3'){
+            const mode=liveElement('depth-assistance').value;
+            return {groups:false,surface:false,rejected_poses:false,pose:true,anchors:true,
+                depth:mode==='rgbd',scene_3d:mode==='rgbd',metric_pose:mode!=='native'};
+        }
+    }
+    // Legacy recordings predate the capability flags and use surface tracking.
+    return {groups:true,surface:true,rejected_poses:true,pose:true,depth:true,anchors:false};
 }
 function flashHistoryOrigin(fallback=0){return flashLive.trajectoryOriginS??flashLive.rawFrames?.[0]?.time_s??fallback;}
 function setFlashLiveTrajectory(data){
@@ -242,6 +369,8 @@ function toggleFlashLivePicker() {
     flashLive.picking=!flashLive.picking;
     liveElement('pick').setAttribute('aria-pressed', String(flashLive.picking));
     liveElement('image').classList.toggle('flash-live-picking',flashLive.picking);
+    liveElement('scene').classList.toggle('flash-live-picking',flashLive.picking);
+    flashLive.viewer?.setPicking(flashLive.picking);
 }
 function projectLive(points, pose, k) {
     return points.map(p => {
@@ -318,6 +447,62 @@ function drawFlashObjectPose(ctx,obj,intrinsics,name,{surface=true,pose=true,col
         drawFlashPointTag(ctx,axes[0],name,color,-23);
     }
 }
+function flashAnchorAxes(anchor,intrinsics){
+    if(anchor.camera_pose&&intrinsics){
+        const axes=projectLive([[0,0,0],[0.025,0,0],[0,0.025,0],[0,0,0.025]],anchor.camera_pose,intrinsics);
+        if(axes.every(p=>p&&p.every(Number.isFinite)))return axes;
+    }
+    return anchor.axes_xy;
+}
+function drawFlashAnchors(ctx,anchors,name,{pixelSize=1,intrinsics=null,width=ctx.canvas.width,height=ctx.canvas.height}={}){
+    const labels=[],unit=pixelSize;
+    for(const anchor of anchors||[]){
+        if(!anchor.xy)continue;
+        const axes=flashAnchorAxes(anchor,intrinsics),origin=axes?.[0]||anchor.xy;
+        ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+        ctx.setLineDash(anchor.visible?[]:[3*unit,3*unit]);
+        for(const [i,color] of ['#ff7777','#72e59a','#7daeff'].entries()){
+            if(!axes?.[0]||!axes[i+1])continue;
+            const end=axes[i+1],dx=end[0]-origin[0],dy=end[1]-origin[1],length=Math.hypot(dx,dy);
+            ctx.beginPath();ctx.moveTo(...origin);ctx.lineTo(...end);
+            ctx.strokeStyle='#101923a0';ctx.lineWidth=3*unit;ctx.stroke();
+            ctx.strokeStyle=color;ctx.lineWidth=1.3*unit;ctx.stroke();
+            if(length>5*unit){
+                const ux=dx/length,uy=dy/length,head=4*unit;
+                ctx.beginPath();ctx.moveTo(...end);
+                ctx.lineTo(end[0]-head*ux+head*.55*uy,end[1]-head*uy-head*.55*ux);
+                ctx.lineTo(end[0]-head*ux-head*.55*uy,end[1]-head*uy+head*.55*ux);
+                ctx.closePath();ctx.fillStyle=color;ctx.fill();
+            }
+        }
+        ctx.setLineDash([]);ctx.strokeStyle='#101923';ctx.lineWidth=unit;ctx.fillStyle='#ffe1a0';
+        ctx.beginPath();ctx.arc(...origin,2.5*unit,0,2*Math.PI);ctx.fill();ctx.stroke();
+        ctx.font=`500 ${11*unit}px system-ui, sans-serif`;
+        const label=String(anchor.label),w=Math.max(17*unit,ctx.measureText(label).width+8*unit),h=17*unit;
+        const choices=[[7,-24],[7,7],[-w/unit-7,-24],[-w/unit-7,7]].map(([x,y])=>({
+            x:Math.max(unit,Math.min(width-w-unit,origin[0]+x*unit)),
+            y:Math.max(unit,Math.min(height-h-unit,origin[1]+y*unit)),w,h}));
+        const box=choices.find(b=>labels.every(a=>b.x+b.w<a.x||b.x>a.x+a.w||b.y+b.h<a.y||b.y>a.y+a.h))||choices[0];
+        labels.push(box);ctx.beginPath();ctx.roundRect(box.x,box.y,w,h,4*unit);ctx.fillStyle='#101923dd';ctx.fill();
+        ctx.fillStyle='#f3f6fb';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,box.x+w/2,box.y+h/2);
+        ctx.restore();
+    }
+}
+function drawFlashAnchorOverlay(){
+    const canvas=liveElement('anchors'),image=flashLive.episodePlayer?flashLive.episodeImage:flashLive.bitmap;
+    const overlay=flashLive.streamMode==='processed'?flashLive.overlay:null;
+    canvas.hidden=!flashLive.visible||flashLive.view!=='2d'||!image||!overlay||!liveElement('pose').checked;
+    if(canvas.hidden)return;
+    const rect=liveElement('image').getBoundingClientRect(),ratio=window.devicePixelRatio||1;
+    if(!rect.width||!rect.height)return;
+    canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);
+    const scale=Math.min(rect.width/image.width,rect.height/image.height),ctx=canvas.getContext('2d');
+    ctx.setTransform(ratio*scale,0,0,ratio*scale,(rect.width-image.width*scale)*ratio/2,(rect.height-image.height*scale)*ratio/2);
+    for(const [role,obj] of Object.entries(overlay.objects))if(obj.anchors)
+        drawFlashAnchors(ctx,flashDisplayAnchors(obj),flashObjectDisplayName(role,obj),
+            {pixelSize:1/scale,intrinsics:overlay.camera?.intrinsics,width:image.width,height:image.height});
+}
+new ResizeObserver(drawFlashAnchorOverlay).observe(liveElement('image'));
 function drawFlashMeasuredMasks(ctx, packet, width, height) {
     const masks=packet?.masks_rle;
     if(!masks || !liveElement('mask').checked)return;
@@ -340,6 +525,8 @@ async function drawFlashLive() {
     const state=flashLive, packet=state.packet,
         overlay=state.streamMode==='processed'?state.overlay:null,
         image=state.episodePlayer ? state.episodeImage : state.bitmap;
+    syncFlashLiveControls();
+    drawFlashAnchorOverlay();
     if(!image || !state.visible) return;
     liveElement('play-frame').textContent=state.historyActive && state.rawFrames?.length
         ? `Frame ${state.frame.frame_id} · ${state.rawFrames.length} frames` : '';
@@ -347,12 +534,10 @@ async function drawFlashLive() {
     const rollout=flashEditor.mode==='rollout';
     resolution.textContent=rollout?`${image.width} × ${image.height}`:'';
     resolution.hidden=!resolution.textContent;
-    syncFlashLiveControls();
     const shownGroups = overlay ? flashSceneGroups(overlay.scene_group_tracks, overlay.objects,
         flashGroupMode('flash-live-groups')) : [];
-    liveElement('group-count').textContent = overlay
+    liveElement('group-count').textContent = overlay && flashLiveCapabilities().groups
         ? `${overlay.scene_group_tracks?.length || 0} groups · ${shownGroups.length} shown` : '';
-    liveElement('groups').title = 'Group wireframe: solid links have measured endpoints; faint links include hidden members.';
     // Saved episodes decode RGB and depth separately. An older live packet
     // must never override the depth for the episode frame on screen.
     const {captured:capturedDepthPacket,displayed:depthPacket}=flashDepthPackets(state);
@@ -377,13 +562,38 @@ async function drawFlashLive() {
         return;
     }
     if(three) {
-        const module=await import('/static/rgbd_scene.js?v=12');
+        const source=flashPoseSource(),prediction=source==='prediction';
+        const module=await import('/static/rgbd_scene.js?v=14');
         if(!state.visible || (state.episodePlayer?state.previewDepth:state.packet||state.previewDepth)!==capturedDepthPacket) return;
+        if(source!==flashPoseSource())return;
         state.viewer ||= module.createRgbdScene(liveElement('scene'));
+        state.viewer.setPicking(state.picking);
         state.viewer.setOverlayRenderer(drawFlashLiveTrajectory);
         const descriptions=[];
+        let predictionCamera=null;
         for(const [role,obj] of Object.entries(overlay?.objects||{})) {
             const name=flashObjectDisplayName(role,obj);
+            if(obj.anchors){
+                if(prediction){
+                    predictionCamera ||= obj.prediction_camera;
+                    descriptions.push({layer:'estimate',points:obj.prediction_surface||[],
+                        pose:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],color:0xffd166,axes:false,opacity:0.5});
+                    for(const a of obj.anchors)if(a.prediction_pose){
+                        const length=a.prediction_axis_length;
+                        descriptions.push({layer:'estimate',points:[[0,0,0]],pose:a.prediction_pose,
+                            axisPoints:[[0,0,0],[length,0,0],[0,length,0],[0,0,length]],
+                            dashed:!a.prediction_visible,color:0xffd166,
+                            label:liveElement('pose').checked?`${name} ${a.label} (prediction)`:null,surface:false});
+                    }
+                    continue;
+                }
+                if(obj.status==='lost')continue;
+                for(const anchor of obj.anchors)if(anchor.camera_pose)descriptions.push({
+                    layer:'estimate',points:[[0,0,0]],pose:anchor.camera_pose,
+                    axisPoints:[[0,0,0],[0.025,0,0],[0,0.025,0],[0,0,0.025]],
+                    color:0xffd166,label:liveElement('pose').checked?`${name} ${anchor.label}`:null,surface:false});
+                continue;
+            }
             descriptions.push({layer:'estimate', points:obj.surface, pose:obj.pose, axisPoints:obj.axis_points,
                 color:0xffa343,label:liveElement('pose').checked?name:null,surface:liveElement('surface').checked});
             const rejected=flashRejectedPoses(obj);
@@ -397,12 +607,24 @@ async function drawFlashLive() {
         }
         const displayGroups=overlay?flashSceneGroups(overlay.scene_group_tracks, overlay.objects, flashGroupMode('flash-live-groups')):[];
         descriptions.push(...flashGroupSceneDescriptions(displayGroups));
-        state.viewer.update(depthPacket.depth,image,depthPacket.camera,descriptions,
+        let camera=depthPacket.camera;
+        if(predictionCamera){
+            const k=predictionCamera.intrinsics,sx=camera.width/predictionCamera.width,sy=camera.height/predictionCamera.height;
+            camera={...camera,intrinsics:[[k[0][0]*sx,0,(k[0][2]+0.5)*sx-0.5],
+                [0,k[1][1]*sy,(k[1][2]+0.5)*sy-0.5],[0,0,1]]};
+        }
+        state.viewer.setOptions({scene:!prediction,metric:!prediction});
+        state.viewer.update(depthPacket.depth,image,camera,descriptions,
             depthPacket.depthBeforeFilters);
+        if(state.viewerSource!==source){
+            state.viewerSource=source;
+            if(prediction)state.viewer.focus();else state.viewer.reset();
+        }
+        state.viewerFrameId=depthPacket.frame??state.frame?.frame_id;
         state.viewer.setOptions({estimate:liveElement('surface').checked||liveElement('pose').checked,
             rejectedFit:liveElement('rejected').checked,
             rejectedPrediction:liveElement('rejected').checked,
-            groups:flashGroupMode('flash-live-groups') !== 'none',axes:liveElement('pose').checked,
+            groups:!prediction&&flashGroupMode('flash-live-groups') !== 'none',axes:liveElement('pose').checked,
             highlightFilled:liveElement('filled').checked});
         return;
     }
@@ -427,18 +649,53 @@ async function drawFlashLive() {
     }
     drawFlashGroups2D(ctx,shownGroups);
 }
+function flashTrackingLabel(estimate){
+    const statuses=Object.values(estimate.object_statuses||{});
+    if(statuses.length&&statuses.every(s=>s==='lost'))return 'Object lost';
+    if(statuses.some(s=>s==='lost'))return 'Partly tracked';
+    if(statuses.length&&statuses.every(s=>s==='rgb_prediction'))return 'RGB prediction';
+    return 'Tracking';
+}
 async function pollFlashLive() {
     clearTimeout(flashLive.timer);
     if(!flashLive.visible) return;
-    const generation=flashLive.generation;
+    let generation=flashLive.generation;
     try {
         const data=await liveRequest('state');
         if(!flashLive.visible || generation!==flashLive.generation)return;
+        if(data.session_id&&data.session_id!==flashLive.sessionId){
+            flashLive.sessionId=data.session_id;flashLive.assistancePending=null;flashLive.assistanceError='';
+            flashLive.memoryPending=null;flashLive.memoryError='';
+            flashLive.processed=null;flashLive.processedMode=null;flashLive.historyUpdated=0;
+            if(!flashLive.historyActive){
+                // Frame numbers restart with the camera. Invalidate pending
+                // decodes and every image/overlay belonging to its predecessor.
+                generation=++flashLive.generation;
+                flashLive.historyRequest=(flashLive.historyRequest||0)+1;
+                if(flashLive.picking)toggleFlashLivePicker();
+                flashLive.bitmap?.close();flashLive.bitmap=null;flashLive.frame=null;
+                flashLive.packet=null;flashLive.overlay=null;flashLive.previewDepth=null;
+                flashLive.depthColorRange=null;flashLive.viewerFrameId=null;
+                flashLive.viewer?.dispose();flashLive.viewer=null;
+                liveElement('objects').textContent='';
+            }
+        }
         const estimate=data.estimate || {}, running=data.running && data.config?.engine==='experiment';
+        flashLive.contextMemory=estimate.context_memory||{enabled:data.config?.retain_visible_frame===true};
+        if(!running||flashLive.memoryPending?.id===estimate.context_memory?.request_id)flashLive.memoryPending=null;
+        flashLive.assistance=estimate.assistance||{enabled:data.config?.rgbd_assistance!==false,pending:false};
+        if(!running)flashLive.assistancePending=null;
+        if(flashLive.assistancePending&&flashLive.assistancePending.id===estimate.assistance?.request_id&&!estimate.assistance.pending){
+            flashLive.assistancePending=null;
+            flashLive.assistanceError=estimate.assistance.error||'';
+        }
+        flashLive.capabilities=estimate.capabilities||data.config?.capabilities||null;
         if(estimate.camera_streams)showFlashCameraStreams(estimate.camera_streams);
         flashLive.previewDepthProcessing=estimate.depth_processing||data.config?.depth_processing;
         flashLive.running=running;
-        flashLive.activeDepthSource=running?(data.config?.depth_source||'sensor'):null;
+        flashLive.activeDepthSource=running?(estimate.depth_source||data.config?.depth_source||'sensor'):null;
+        if(running)liveElement('depth-assistance').value=flashLive.assistance.pose_mode||flashMoSE3PoseMode(data.config);
+        flashLive.onState?.(data);
         document.querySelector('.flash-live-depth-processing').hidden=!running||flashLive.historyActive||
             !!flashEditor.execution?.running||flashLive.activeDepthSource!=='sensor';
         if(estimate.depth_processing && (!flashLive.depthFilterPendingId ||
@@ -452,22 +709,30 @@ async function pollFlashLive() {
         const timing=estimate.timings;
         const modelTime=estimate.depth_source && estimate.depth_source!=='sensor'
             ?`model depth ${(timing?.depth_ms||0).toFixed(0)} ms · `:'';
-        if(running&&!flashLive.historyActive)liveElement('status').textContent=estimate.message || (
+        const loading=estimate.status==='loading_models';
+        const loadingSeconds=Math.max(0,(data.server_time_s||0)-(estimate.updated_s||0));
+        if(running&&!flashLive.historyActive)liveElement('status').textContent=loading
+            ? `${estimate.message||'Loading models…'} · ${Math.floor(loadingSeconds)}s`
+            : estimate.message || (
             estimate.status==='preview_model' ? `${modelTime}Pick an object to track` : timing?.processed_fps ?
-            `${timing.processed_fps.toFixed(1)} fps · ${modelTime}mask ${timing.mask_ms.toFixed(0)} ms · tracking ${(timing.processing_ms-timing.mask_ms).toFixed(0)} ms · frame age ${timing.age_ms.toFixed(0)} ms` : estimate.status);
+            `${flashTrackingLabel(estimate)} · ${timing.processed_fps.toFixed(1)} fps · ${modelTime}mask ${timing.mask_ms.toFixed(0)} ms · tracking ${(timing.processing_ms-timing.mask_ms).toFixed(0)} ms · frame age ${timing.age_ms.toFixed(0)} ms` : estimate.status);
         else if(!flashLive.historyActive) liveElement('status').textContent=data.estimate?.status==='error' ? data.estimate.message : 'Camera stopped. Press Start for a new tracking session.';
+        let rejectedPacket=false;
         if(!flashLive.historyActive && running && flashLive.streamMode==='processed' &&
-            ['tracking','processed','preview_model'].includes(estimate.status) &&
+            (['tracking','processed','preview_model'].includes(estimate.status)||estimate.preview_model) &&
             (estimate.frame_id!==flashLive.processed || estimate.status!==flashLive.processedMode)) {
             const request=flashLive.historyRequest||0;
             const response=await fetch('/api/run/flash/tracking/scene');
             if(!response.ok) throw new Error('Processed scene unavailable');
-            await displayFlashLivePacket(await response.arrayBuffer(), generation, request);
+            rejectedPacket=await displayFlashLivePacket(await response.arrayBuffer(), generation, request)===false;
         }
+        const cameraFallback=estimate.status==='reconfiguring'||(flashLive.keepCameraLive&&
+            (rejectedPacket||(!estimate.preview_model&&['loading_models','error','waiting_for_frame'].includes(estimate.status))));
         if(!flashLive.historyActive && running &&
             (flashLive.streamMode==='raw' ||
+                cameraFallback ||
                 (flashLive.activeDepthSource==='sensor' && estimate.status==='preview'))) {
-            const frame=estimate.status==='frozen' || estimate.status==='loading_models' ? estimate.frame : data.preview;
+            const frame=estimate.status==='frozen' || (estimate.status==='loading_models'&&!cameraFallback) ? estimate.frame : data.preview;
             if(frame && frame.frame_id>(flashLive.frame?.frame_id ?? -1)) {
                 const request=flashLive.historyRequest||0;
                 const image=new Image();image.src=frame.image;await image.decode();
@@ -481,6 +746,7 @@ async function pollFlashLive() {
                 if(!flashLive.visible || generation!==flashLive.generation || request!==(flashLive.historyRequest||0)
                     || flashLive.historyActive || (needsDepth && !depth)){bitmap.close();return;}
                 flashLive.bitmap?.close();flashLive.bitmap=bitmap;flashLive.packet=null;flashLive.previewDepth=depth;
+                if(cameraFallback){flashLive.overlay=null;liveElement('objects').textContent='';}
                 flashLive.frame={...frame,frozen:estimate.status==='frozen'};
                 await drawFlashLive();
             } else if(frame)flashLive.frame.frozen=estimate.status==='frozen';
@@ -506,18 +772,32 @@ function clickFlashLive(event) {
         controlFlashLive('select',[x,y]);
     }
 }
+function clickFlashLive3D(event) {
+    if(!flashLive.picking || flashLive.historyActive || flashLive.view!=='3d')return;
+    const rect=liveElement('scene').getBoundingClientRect();
+    const point=flashLive.viewer?.pickPixel(event.clientX-rect.left,event.clientY-rect.top);
+    if(!point){liveElement('status').textContent='Pick a visible surface with depth';return;}
+    toggleFlashLivePicker();
+    void controlFlashLive('select',point,flashLive.viewerFrameId);
+}
 
 function rememberFlashOverlay(packet, recording) {
     flashLive.overlay={frame:packet.frame, camera:packet.camera, objects:packet.objects||{},
+        capabilities:packet.capabilities, tracking_method:packet.tracking_method,
+        demo_preview:packet.demo_preview, mose3:packet.mose3, mose3_by_object:packet.mose3_by_object,
         scene_group_tracks:packet.scene_group_tracks||[]};
     flashLive.overlayRecording=recording;
     liveElement('objects').textContent=Object.values(flashLive.overlay.objects).map(o=>
-        `${o.name}: ${o.status}${flashLossReason(o) ? ` — ${flashLossReason(o)}` : ''}`).join(' · ');
+        `${o.name}: ${{depth_supported:'RGB-D anchors',rgb_prediction:'RGB prediction only'}[o.status]||o.status}${flashLossReason(o) ? ` — ${flashLossReason(o)}` : ''}`).join(' · ');
 }
 async function displayFlashLivePacket(buffer, generation, request, replay=false, asOf=null) {
     const n=new DataView(buffer).getUint32(0,true);
     const packet=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,n))), start=4+n;
     if(!flashLive.visible || generation!==flashLive.generation || request!==(flashLive.historyRequest||0))return;
+    // Reject another view's tracking result without freezing the editor camera.
+    // The poller falls back to the current camera snapshot, without its overlay.
+    if(!replay&&flashLive.acceptPacket&&!flashLive.acceptPacket(packet))return false;
+    if(!replay)flashLive.onPacket?.(packet);
     if((!replay || asOf==null || (packet.tracking_ready_time_s??packet.time_s)<=asOf) &&
         (packet.result!=null || Object.keys(packet.objects||{}).length || packet.scene_group_tracks?.length))
         rememberFlashOverlay(packet,replay?liveElement('recording').value:'live');
@@ -557,6 +837,7 @@ async function displayFlashLivePacket(buffer, generation, request, replay=false,
         bitmap=await createImageBitmap(new ImageData(rgba,packet.camera.width,packet.camera.height));
     }else bitmap=await createImageBitmap(new Blob([rgb],{type:packet.rgb_format==='jpeg'?'image/jpeg':'image/png'}));
     if(!flashLive.visible || generation!==flashLive.generation || request!==(flashLive.historyRequest||0)){bitmap.close();return;}
+    if(!replay&&flashLive.acceptPacket&&!flashLive.acceptPacket(packet)){bitmap.close();return false;}
     flashLive.bitmap?.close();flashLive.bitmap=bitmap;flashLive.packet=packet;flashLive.previewDepth=null;
     flashLive.frame={frame_id:packet.frame, frozen:false};
     await drawFlashLive();
@@ -870,7 +1151,7 @@ function followFlashLive() {
 function updateFlashLiveMode() {
     liveElement('playback').hidden=!flashLive.historyActive;
     liveElement('return-camera').hidden=!flashLive.historyActive;
-    liveElement('pick').disabled=flashLive.historyActive || !flashLive.running || flashLive.view!=='2d' || flashLive.streamMode==='raw';
+    syncFlashLiveControls();
     liveElement('select').disabled=liveElement('clear').disabled=flashLive.historyActive || !flashLive.running;
     if((flashLive.historyActive||!flashLive.running)&&flashLive.picking)toggleFlashLivePicker();
 }

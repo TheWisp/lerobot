@@ -428,6 +428,97 @@ def test_retention_expires_by_time_through_long_sessions(tmp_path):
     assert index["bytes"] == sum(p.stat().st_size for p in history.directory.glob("*.bin.z"))
 
 
+@pytest.mark.parametrize("with_summary", [True, False])
+def test_capture_history_pins_model_dependencies_without_retaining_a_chain(tmp_path, with_summary):
+    history = new_history(tmp_path / "recent", seconds=2)
+    try:
+        for i in range(30):
+            captured = replace(frame(i), source_time_s=float(i), available_time_s=float(i))
+            history.submit_frame(captured)
+            reference = 0 if i < 20 else 20
+            inputs = [reference, *range(max(reference + 1, i - 2), i + 1)]
+            header = {
+                "frame": i,
+                "time_s": float(i),
+                "objects": {},
+                "mose3": {
+                    "input_frame_ids": inputs,
+                    "reference_frame": reference,
+                    "initialization_frame": reference,
+                },
+            }
+            payload = encode_rgbd_scene(captured, header)
+            history.attach_result(payload, result_summary(header, None) if with_summary else None)
+            history.queue.join()
+            assert not history.error
+            rows = read_index(history.directory)["frames"]
+            assert len(rows) <= 9, "Old overlapping windows must not recursively retain the whole stream"
+            for fid in inputs:
+                restored, _, _, _ = decode_record(read_packet(history.directory, fid))
+                np.testing.assert_array_equal(restored.rgb, frame(fid).rgb)
+            # Context-only records provide input pixels; their own earlier
+            # inference windows are intentionally allowed to expire.
+            assert not any(r.get("missing_dependencies") for r in rows if not r.get("context_only"))
+            if i == 19:
+                saved = tmp_path / save_window(history.directory, tmp_path)
+                assert rows[0]["frame"] == 0 and rows[0]["context_only"]
+            if i >= 23:
+                assert 0 not in [r["frame"] for r in rows], (
+                    "Replaced selection expires with its last dependent result"
+                )
+        # The current model's query/context still exist if camera capture
+        # continues while inference is paused longer than the normal window.
+        history.submit_frame(replace(frame(100), source_time_s=100.0, available_time_s=100.0))
+        history.queue.join()
+        assert [r["frame"] for r in read_index(history.directory)["frames"]] == [20, 27, 28, 29, 100]
+        assert read_packet(saved, 0), "Saving history includes references outside the time window"
+        history.clear()
+        history.submit_frame(replace(frame(101), source_time_s=101.0, available_time_s=101.0))
+        history.queue.join()
+        assert not history.active_dependencies
+        assert [r["frame"] for r in read_index(history.directory)["frames"]] == [101]
+    finally:
+        history.close()
+
+
+def test_camera_capture_dependency_checks_do_not_rescan_all_frames_for_each_row(tmp_path):
+    class CountedFrameId(int):
+        hash_calls = 0
+
+        def __hash__(self):
+            CountedFrameId.hash_calls += 1
+            return super().__hash__()
+
+    history = new_history(tmp_path / "recent", seconds=1000)
+    try:
+        for i in range(128):
+            history.submit_frame(replace(frame(i), source_time_s=float(i), available_time_s=float(i)))
+            history.queue.join()
+        history.attach_result(
+            encode_rgbd_scene(
+                frame(127),
+                {"frame": 127, "objects": {}, "mose3": {"input_frame_ids": [0, 999, 127]}},
+            )
+        )
+        history.queue.join()
+        history.by_frame = {CountedFrameId(key): row for key, row in history.by_frame.items()}
+        CountedFrameId.hash_calls = 0
+        history.submit_frame(replace(frame(128), source_time_s=128.0, available_time_s=128.0))
+        history.queue.join()
+        assert not history.error
+        assert CountedFrameId.hash_calls <= 2 * len(history.by_frame), (
+            "Recording one camera frame must not enumerate the full history once per retained row"
+        )
+        rows = read_index(history.directory)["frames"]
+        assert len(rows) == 129
+        assert rows[127]["missing_dependencies"] == [999]
+        assert not rows[128]["missing_dependencies"]
+        restored, _, _, _ = decode_record(read_packet(history.directory, 128))
+        np.testing.assert_array_equal(restored.rgb, frame(128).rgb)
+    finally:
+        history.close()
+
+
 def test_slow_writer_drops_logs_instead_of_blocking_tracker(tmp_path, monkeypatch):
     started, release = Event(), Event()
     original = RollingHistory._write

@@ -240,6 +240,7 @@ quest-vr = ["aiohttp>=3.9,<4.0"]
 flash = [
     "lerobot[dataset]",
     "lerobot[scipy-dep]",
+    "lerobot[accelerate-dep]",  # MoSE3 loads checkpoints without unused CPU weight initialization
     "numba>=0.65.0,<1.0.0",  # compiled surface fitting; NumPy fallback without it
     "orjson>=3.10.0,<4.0.0",  # live display packet header
     "small-gicp>=1.0.1,<2.0.0",
@@ -647,6 +648,8 @@ exclude_dirs = [
 skips = ["B101", "B311", "B404", "B603", "B607", "B614", "B110", "B615"]
 
 [tool.typos]
+# MoSE3's package name and identifiers are split at the digit by the spellchecker.
+default.extend-words = { mose = "mose" }
 # Content hashes are not words. A sha256 prefix will eventually contain any
 # short letter sequence you care to name — this file tripped on "…70caf6…" —
 # and the file is machine-generated, so there is nothing in it to spell.

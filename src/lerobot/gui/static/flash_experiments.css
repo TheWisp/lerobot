@@ -124,7 +124,7 @@
 .flash-live-recording-panel button { white-space: nowrap; }
 #flash-live-history-info { font-size: 11px; line-height: 1.4; margin: 0; color: #aebfd0; }
 #flash-live-pick[aria-pressed="true"] { background: #245579; border-color: #72b7ff; }
-#flash-live-image.flash-live-picking { cursor: crosshair; }
+#flash-live-image.flash-live-picking, #flash-live-scene.flash-live-picking { cursor: crosshair; }
 .flash-live-depth-processing { border: 1px solid #31516c; border-radius: 5px; padding: 7px; }
 .flash-live-depth-processing summary { cursor: pointer; }
 .flash-live-depth-processing label { display: block; margin: 7px 0; }
@@ -148,6 +148,7 @@
 #flash-live-scene[hidden] ~ .rgbd-point-label, #flash-experiment-scene[hidden] ~ .rgbd-point-label { display: none; }
 #flash-live-image, #flash-live-scene { width: 100%; height: 100%; }
 #flash-live-image { object-fit: contain; }
+#flash-live-anchors {position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
 
 .flash-pipeline-form section { border-top: 1px solid #415268; padding: 4px 0 14px; }
 .flash-pipeline-form .training-field-row { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }

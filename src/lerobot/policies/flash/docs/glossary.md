@@ -410,3 +410,29 @@ same live and on replay.
 Code: [`Robot.gripper_travel`](../../../robots/robot.py#L79),
 [`measure_grippers`](../../../robots/gripper_calibration.py#L99) and
 [`JawContact.update`](../jaw_contact.py#L67).
+
+## MoSE3 output and pose processing
+
+**Native MoSE3 output** consists of predicted 3D tracks in model camera coordinates
+with uncalibrated scale, projected 2D tracks in model-image pixels, visibility
+logits and rigidity embeddings. FLASH resizes 2D coordinates to the displayed
+camera image and derives local axis rotations from rigidity-weighted predicted
+3D support. It does not shift these points using measured depth or the reference
+reconstruction error. Native local axes are not a calibrated robot pose.
+
+**Robot scale** is an explicit postprocessor. Initial sensor depth sets metres;
+calibrated camera rays express the predicted 3D clouds in camera coordinates, and
+a rigid fit between predicted reference/current clouds supplies one object motion.
+No current depth or ongoing segmentation enters this path. This assumes rigid
+object motion; it does not establish the model prediction's physical accuracy.
+
+**RGB-D fit** is a separate postprocessor: tracked pixels, current segmentation and
+selected external depth supply 3D correspondences and a common rigid pose. If the
+fit is unavailable, it can publish model motion with a prediction label. It never
+changes the native output retained for comparison. The camera inspector exposes all three choices. Native output has no calibrated
+robot pose. Demo application is supplied by the separate execution integration.
+
+Code: [`tracking_graph`](../tracking_graph.py),
+[`prediction_geometry`](../mose3_prediction.py),
+[`metric_prediction`](../mose3_metric_motion.py),
+[`measured_motion`](../mose3_geometry.py).

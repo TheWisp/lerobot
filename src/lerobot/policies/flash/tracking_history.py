@@ -531,6 +531,7 @@ class RollingHistory:
         self.queue = Queue(maxsize=64)
         self.rows = []
         self.by_frame = {}
+        self.active_dependencies = set()
         self._last_index_write = 0.0
         self._row_text = {}  # frame -> (row, its JSON); see _index_text
         self.dropped = 0
@@ -676,6 +677,7 @@ class RollingHistory:
         header = json.loads(packet[4 : 4 + n])
         encoded = zlib.compress(packet, 1)
         dependencies = set()
+        dependencies.update(result_summary(header, None)["dependencies"])
         for value in header["objects"].values():
             detail = value.get("diagnostics", {})
             dependencies.update(detail.get("surface_frames_used", []))
@@ -743,9 +745,18 @@ class RollingHistory:
         }
         with locked(self.directory, exclusive=True):
             cutoff = row["time_s"] - self.seconds if self.seconds is not None else float("-inf")
-            expired = [r for r in self.rows if r["time_s"] < cutoff] if self.seconds is not None else []
-            if expired:
-                self.rows = [r for r in self.rows if r["time_s"] >= cutoff]
+            # Only results inside the rolling window contribute dependencies.
+            # Following context-only rows recursively would retain the entire
+            # stream through overlapping temporal windows. The latest result's
+            # inputs also survive pauses until the tracker publishes new inputs.
+            expired = []
+            if self.seconds is not None:
+                needed = self.active_dependencies | {
+                    dep for r in self.rows if r["time_s"] >= cutoff for dep in r["dependencies"]
+                }
+                expired = [r for r in self.rows if r["time_s"] < cutoff and r["frame"] not in needed]
+                if expired:
+                    self.rows = [r for r in self.rows if r["time_s"] >= cutoff or r["frame"] in needed]
             for old in expired:
                 self._remove_frame(old["frame"])
                 self.by_frame.pop(old["frame"], None)
@@ -760,6 +771,18 @@ class RollingHistory:
             temporary.replace(path)
             self.rows.append(row)
             self.by_frame[row["frame"]] = row
+            for retained in self.rows if self.seconds is not None else ():
+                context_only = retained["time_s"] < cutoff
+                # Subtracting dict_keys rebuilds the entire retained-frame set
+                # for each row. Check the handful of dependencies directly so
+                # this per-capture pass stays linear in history size.
+                missing = sorted({dep for dep in retained["dependencies"] if dep not in self.by_frame})
+                if (
+                    retained.get("context_only") != context_only
+                    or retained.get("missing_dependencies") != missing
+                ):
+                    retained.update(context_only=context_only, missing_dependencies=missing)
+                    self._row_text.pop(retained["frame"], None)
             if not self.journal:
                 self.error = None
             self._publish_index()
@@ -838,6 +861,11 @@ class RollingHistory:
                     row["bytes"] += model_path.stat().st_size
                 row["tracking_depth_source"] = summary["depth_source"]
             row["objects"] = summary["objects"]
+            row["dependencies"] = summary.get("dependencies", [])
+            row["missing_dependencies"] = sorted(
+                {dep for dep in row["dependencies"] if dep not in self.by_frame}
+            )
+            self.active_dependencies = set(row["dependencies"])
             row["tracking_ready_time_s"] = ready_time_s
             row["bytes"] += path.stat().st_size - before
             self._publish_index()
@@ -895,6 +923,7 @@ class RollingHistory:
                 self._remove_frame(row["frame"])
             self.rows = []
             self.by_frame = {}
+            self.active_dependencies.clear()
             self.dropped = 0
             self.error = None
             write_snapshot(self.directory / "index.json", self._index())
