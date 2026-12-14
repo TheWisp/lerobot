@@ -211,7 +211,9 @@ def test_a_saved_run_shows_the_grippers_state_at_the_time_of_the_shown_image(gui
     errors = open_editor(page)
     page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-rollouts .flash-demo-nav").click()
+    page.locator("#flash-editor-view-options > summary").click()
     page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    page.locator("#flash-editor-view-options > summary").click()
     expect(page.locator("#flash-live-history-position")).to_have_attribute("max", "3")
     label = page.locator("#flash-live-cameras .flash-jaw-label")
     for index, text in enumerate(("gripper: –", "gripper: moving", "gripper: free", "gripper: touching")):

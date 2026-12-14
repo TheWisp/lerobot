@@ -179,6 +179,54 @@ async def test_rollout_serves_the_other_camera_images_it_lists_and_nothing_else(
 
 
 @pytest.mark.asyncio
+async def test_rollout_delete_measures_storage_preserves_demo_and_keeps_warm_camera(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+
+    identity = "rollout-" + "d" * 32
+    directory = flash_editor.EDITOR_DIR / "rollouts" / identity
+    manifest = {"id": identity, "state": "running", "created_at": 1, "warm_camera": True}
+    atomic_json(directory / "run.json", manifest)
+    demo = tmp_path / "original-demo"
+    demo.mkdir()
+    (demo / "recording").write_bytes(b"keep demo")
+    (directory / "camera").mkdir()
+    (directory / "camera" / "image").write_bytes(b"camera evidence")
+    # Apply is still matching and has not yet attached a motor loop.
+    with monkeypatch.context() as pending:
+        pending.setattr(flash_editor, "_pending_rollout", identity)
+        pending.setattr(flash_editor, "_execution_directory", None)
+        with pytest.raises(HTTPException, match="End this robot run"):
+            await flash_editor.delete_rollout(identity)
+        assert directory.is_dir()
+    camera = SimpleNamespace(pid=981, returncode=None)
+    monkeypatch.setattr(flash_editor, "_execution_directory", directory)
+    monkeypatch.setattr(flash_editor, "_execution_process", camera)
+    monkeypatch.setattr(flash_editor, "_preview_process", camera)
+    monkeypatch.setattr(run, "_active_process", camera)
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(run, "_active_command", flash_tracking.DEMO_RUN_COMMAND)
+    listing = await flash_editor.rollouts()
+    assert listing[0]["size_bytes"] == sum(p.stat().st_size for p in directory.rglob("*") if p.is_file())
+    with pytest.raises(HTTPException, match="End this robot run"):
+        await flash_editor.delete_rollout(identity)
+    atomic_json(directory / "run.json", {**manifest, "state": "complete"})
+    await flash_editor.delete_rollout(identity)
+    assert not directory.exists()
+    assert (demo / "recording").read_bytes() == b"keep demo"
+    assert (await flash_editor.execution()) == {"running": False}
+    assert flash_editor._preview_process is run._active_process is camera
+    assert run._active_command == flash_tracking.LIVE_COMMAND
+    assert await flash_editor.rollouts() == []
+    link = flash_editor.EDITOR_DIR / "rollouts" / identity
+    link.symlink_to(demo, target_is_directory=True)
+    with pytest.raises(HTTPException, match="Invalid rollout"):
+        await flash_editor.delete_rollout(identity)
+    with pytest.raises(HTTPException):
+        await flash_editor.delete_rollout("../original-demo")
+    assert (demo / "recording").exists()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("active", [False, True])
 async def test_reset_releases_idle_warm_camera_but_never_interrupts_execution(tmp_path, monkeypatch, active):
     from fastapi import HTTPException

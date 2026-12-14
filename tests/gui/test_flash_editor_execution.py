@@ -526,7 +526,9 @@ def test_rollout_shows_each_other_camera_as_it_was_when_the_main_image_arrived(g
     page.locator("#flash-editor-rollouts .flash-demo-nav").click()
     wrist, side = page.get_by_role("img", name="wrist camera"), page.get_by_role("img", name="side camera")
     # These history frames are camera captures without tracking results, so they play as the raw stream.
+    page.locator("#flash-editor-view-options > summary").click()
     page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    page.locator("#flash-editor-view-options > summary").click()
     expect(page.locator("#flash-live-history-position")).to_have_attribute("max", "3")
     expect(page.locator("#flash-live-cameras")).to_be_visible()
     expect(page.locator("#flash-live-cameras-divider")).to_be_visible()
@@ -559,6 +561,7 @@ def test_rollout_shows_each_other_camera_as_it_was_when_the_main_image_arrived(g
             status=409, content_type="application/json", body='{"detail": "Camera busy"}'
         ),
     )
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-live").click()
     expect(page.locator("#flash-editor-status")).to_have_text("Camera busy")
     expect(page.locator("#flash-live-history-menu summary")).to_be_visible()

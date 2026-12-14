@@ -927,3 +927,73 @@ def test_processed_playback_uses_ready_times_and_delays_tracking_result(gui_page
     assert [call["index"] for call in calls] == [1]
     assert calls[0]["clock"] - started == pytest.approx(200, abs=80)
     assert calls[0]["asOf"] >= 10.23
+
+
+def test_rollout_waits_for_missing_frame_before_showing_prefetched_frames(gui_page):
+    from dataclasses import replace
+
+    from lerobot.gui.flash_live_scene import encode_rgbd_scene
+    from tests.policies.flash.test_shared_image_tracking import frame
+
+    frames = [replace(frame(i), source_time_s=10 + i * 0.3, available_time_s=10 + i * 0.3) for i in range(8)]
+    packets = [
+        encode_rgbd_scene(
+            f,
+            {
+                "frame": f.frame_id,
+                "time_s": f.source_time_s,
+                "processed_ready_time_s": f.source_time_s + 0.03,
+                "objects": {},
+            },
+        )
+        for f in frames
+    ]
+
+    def scene(route):
+        index = int(parse_qs(urlparse(route.request.url).query)["frame"][0])
+        route.fulfill(body=packets[index], content_type="application/octet-stream")
+
+    gui_page.route("**/api/run/flash/tracking/history/scene?*", scene)
+    # Only the virtual clock advances. Real fetch and image decoding finish at
+    # their own pace, with no deadline or sleep in the test.
+    gui_page.clock.install(time="2026-01-01T00:00:00Z")
+    gui_page.clock.pause_at("2026-01-01T00:05:00Z")
+    gui_page.evaluate("""() => {
+        flashLive.visible=true;flashLive.historyActive=true;flashLive.streamMode='processed';flashLive.view='2d';
+        liveElement('recording').replaceChildren(new Option('Saved rollout','saved-test'));
+        liveElement('recording').value='saved-test';
+        flashLive.rawFrames=Array.from({length:8},(_,i)=>({frame:i,time_s:10+i*.3,processed_ready_time_s:10+i*.3+.03,objects:{}}));
+        flashLive.historyFrames=flashLive.rawFrames;
+        liveElement('history-position').max='7';liveElement('history-position').value='7';
+        flashLive.shown=[];flashLive.onShownImage=row=>flashLive.shown.push(row.frame);
+        const gate=new Promise(resolve=>{flashLive.releaseFrame4=resolve;});
+        const original=window.fetch;
+        window.fetch=async (...args)=>{
+            const response=await original(...args);
+            if(new URL(args[0],location.href).searchParams.get('frame')==='4')await gate;
+            return response;
+        };
+        // Observe completion without replacing the production packet loader.
+        const load=window.loadFlashHistory;
+        window.loadFlashHistory=(...args)=>flashLive.displayed=load(...args);
+    }""")
+    gui_page.evaluate("playFlashHistory()")
+    gui_page.evaluate("flashLive.displayed")
+    for _ in range(3):
+        gui_page.clock.run_for(301)
+        gui_page.evaluate("flashLive.displayed")
+    # The next image is withheld. Frame 5 has already arrived. Advance beyond
+    # the whole clip to prove the clock cannot overtake that unresolved image.
+    assert gui_page.evaluate("flashScenePackets.has('saved-test/processed/5')")
+    gui_page.evaluate("flashHistoryPacket('saved-test',5).then(()=>true)")
+    gui_page.clock.run_for(3000)
+    assert gui_page.evaluate("flashLive.shown") == [0, 1, 2, 3]
+    assert gui_page.locator("#flash-live-history-position").input_value() == "4"
+    gui_page.evaluate("flashLive.releaseFrame4()")
+    gui_page.evaluate("flashLive.displayed")
+    for _ in range(3):
+        gui_page.clock.run_for(301)
+        gui_page.evaluate("flashLive.displayed")
+    assert gui_page.evaluate("flashLive.shown") == list(range(8))
+    assert not gui_page.evaluate("flashLive.playing")
+    assert gui_page.evaluate("flashScenePackets.size") <= 8

@@ -183,3 +183,24 @@ def test_slow_encoding_is_bounded_and_cannot_publish_after_selection_changes(deb
     capture(output, [torch.ones(3, 8, 8)], [2])
     output.pending.result(timeout=5)
     assert json.loads(output.path.read_text())["request_id"] == "new-view"
+
+
+def test_rollout_inputs_survive_close_and_playback_never_uses_future_frames(tmp_path):
+    from lerobot.policies.flash.mose3_playback import inputs
+
+    recorder = mose3_input_debug.MoSE3InputDebug(tmp_path, record=True)
+    images = [torch.full((3, 14, 28), i / 10) for i in (1, 2, 3, 4)]
+    recorder.stage_index = 2
+    # Recording must work with no open debug UI and no live lease.
+    capture(recorder, images, [10, 20, 30, 40], memory=20)
+    recorder.pending.result(timeout=5)
+    recorder.close()
+    assert not recorder.path.exists()
+    assert inputs(tmp_path, 39)["snapshot"] is None
+    saved = inputs(tmp_path, 40)
+    assert saved["exact_frame"]
+    assert saved["snapshot"]["frame_ids"] == [10, 20, 30, 40]
+    assert saved["snapshot"]["stage_index"] == 2
+    assert saved["snapshot"]["images"][1]["role"] == "Retained"
+    later = inputs(tmp_path, 45)
+    assert not later["exact_frame"] and later["snapshot"]["frame_id"] == 40

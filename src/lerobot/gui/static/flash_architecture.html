@@ -709,6 +709,16 @@ Draggable reference/debug preview                  Apply attaches motor executio
           independently from surface tracking; surface results remain available. Initialization,
           fitting, IK and command feedback diagnostics are captured as distinct evidence.</p>
       </section>
+      <section>
+        <h2>Saved rollout inspection</h2>
+        <pre>Camera packets + model input snapshots → recorded capture clock → buffered playback
+Controller execution events → intended stage timeline → saved reference widget
+Fit / initialization / IK / command feedback → separate diagnostic distributions</pre>
+        <p>Recorded playback never controls a live tracker. Its input window is the last saved
+          model call at or before the displayed capture. Controller intent selects the stage,
+          independently of perception success. Saved capabilities govern overlays; current live
+          performance is hidden. These diagnostics measure consistency, not physical grasp error.</p>
+      </section>
       <p class="time-key">
         <strong>Time key:</strong> <code>t</code> is the frame being processed;
         <code>t−1</code> is the previous processed frame;

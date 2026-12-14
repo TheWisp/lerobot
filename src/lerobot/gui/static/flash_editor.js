@@ -35,6 +35,7 @@ async function selectFlashPreviewDemo(){
 async function stepFlashPreviewStage(delta){
     const match=flashEditor.match;if(!match.data)return;
     match.index=Math.max(0,Math.min(match.data.stages.length-1,match.index+delta));
+    if(flashEditor.mode==='rollout'){await window.FlashStagePreview?.selectRecordedStage();return;}
     const clear=clearFlashDemoMatch({keepTracking:flashEditor.setup?.live_tracking_method==='mose3'}),generation=match.generation;await clear;
     if(generation===match.generation)scheduleFlashDemoMatch();
 }
@@ -347,11 +348,15 @@ function renderFlashDemoLibrary(){
     if(!library.demos.length){const hint=document.createElement('p');hint.textContent='Record with teleop, then choose Finish recording to save your demo here.';editorElement('demos').append(hint);}
     editorElement('rollouts').replaceChildren();
     for(const entry of flashEditor.rollouts){
+        const row=document.createElement('div');row.className='flash-demo-row';
         const button=editorButton(entry.name,()=>openFlashRollout(entry));button.className='flash-demo-nav';
         button.setAttribute('aria-current',flashEditor.entry?.id===entry.id&&flashEditor.mode==='rollout'?'page':'false');
         button.disabled=!!flashEditor.recording;
-        const date=document.createElement('small');date.textContent=`${new Date(entry.created_at*1000).toLocaleString()}`;
-        button.append(date);editorElement('rollouts').append(button);
+        const date=document.createElement('small');date.textContent=`${new Date(entry.created_at*1000).toLocaleString()}${entry.size_bytes!=null?' · '+formatFlashRolloutSize(entry.size_bytes):''}`;
+        const remove=editorButton('×',()=>deleteFlashRollout(entry));remove.className='flash-demo-delete';
+        remove.setAttribute('aria-label','Delete rollout '+entry.name);remove.title='Delete rollout';
+        remove.disabled=flashEditor.busy||entry.state==='running';
+        button.append(date);row.append(button,remove);editorElement('rollouts').append(row);
     }
     if(!flashEditor.rollouts.length){const hint=document.createElement('p');hint.textContent='Applied runs are saved here automatically.';editorElement('rollouts').append(hint);}
     const selected=editorElement('apply-demo').value;
@@ -415,8 +420,24 @@ async function showFlashDemoViewer(){
     editorElement('live-host').append(viewer);editorElement('live-host').hidden=false;editorElement('image-host').hidden=true;
     startObsStreamViewer();void pollFlashRecordingJaws();
 }
-
-
+function formatFlashRolloutSize(bytes){
+    return bytes>=1e9?`${(bytes/1e9).toFixed(2)} GB`:`${(bytes/1e6).toFixed(1)} MB`;
+}
+async function deleteFlashRollout(entry){
+    if(!entry||flashEditor.busy||entry.state==='running')return;
+    if(!await Dialogs.confirm(`Delete this rollout and its camera recordings${entry.size_bytes!=null?' ('+formatFlashRolloutSize(entry.size_bytes)+')':''}? The source demo stays.`,{
+        title:'Delete rollout?',confirmLabel:'Delete',danger:true}))return;
+    flashEditor.busy=true;renderFlashEditor();
+    try{
+        await editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/delete`,{});
+        if(flashEditor.mode==='rollout'&&flashEditor.entry?.id===entry.id){
+            stopFlashHistoryPlayback();detachFlashEditorPreview();
+            flashEditor.mode='live';flashEditor.entry=null;
+        }
+        await refreshFlashDemoLibrary();editorStatus('Rollout deleted.');
+    }catch(error){editorStatus(error.message);}
+    finally{flashEditor.busy=false;renderFlashEditor();}
+}
 async function deleteFlashDemo(entry){
     if(!entry||flashEditor.busy||flashEditor.recording)return;
     if(!await Dialogs.confirm(`"${entry.name}" and its tracking are deleted from disk. Rollouts made from it stay.`,{
@@ -695,6 +716,7 @@ function renderFlashEditor(){
     editorElement('live-actions').hidden=!live;editorElement('demo-actions').hidden=live||rollout;
     editorElement('edit-view').hidden=live||rollout||!doc;
     editorElement('run-log').hidden=!rollout&&!live;
+    editorElement('diagnostics').hidden=!rollout;
     editorElement('output-divider').hidden=editorElement('run-log').hidden||!editorElement('run-log').open;
     editorElement('live-host').hidden=!live||!flashEditor.recording;
     editorElement('preview-host').hidden=(!live&&!rollout)||!flashLive.visible||!!flashEditor.recording;
@@ -904,8 +926,10 @@ async function returnFlashRobotToRest(){
     flashEditor.busy=true;renderFlashEditor();
     try{
         await editorRequest('/api/run/flash/editor/return-to-rest',{});
-        flashEditor.player?.pause();detachFlashEditorPreview();
-        flashEditor.mode='live';flashEditor.entry=null;
+        if(flashEditor.mode!=='rollout'){
+            flashEditor.player?.pause();detachFlashEditorPreview();
+            flashEditor.mode='live';flashEditor.entry=null;
+        }
         editorStatus('Resetting robot to its saved starting position. Stop robot cancels the move.');
     }catch(error){editorStatus(error.message);}
     finally{flashEditor.busy=false;await pollFlashDemo();}
@@ -1026,22 +1050,27 @@ async function applyFlashDemo(id=editorElement('apply-demo').value){
 }
 
 async function openFlashRollout(entry){
-    if(flashEditor.busy||flashEditor.recording)return;
+    if(flashEditor.busy||flashEditor.recording||flashLive.optionsPending)return;
     if(flashEditor.dirty&&!(await saveFlashDemo()))return;
     flashEditor.busy=true;
     try{
-        if(!flashEditor.execution?.running)await stopFlashEditorPreview();
+        if(!flashEditor.execution?.running&&flashEditor.setup?.live_tracking_method!=='mose3')await stopFlashEditorPreview();
         flashEditor.player?.pause();
         flashEditor.mode='rollout';flashEditor.entry=entry;
+        editorElement('diagnostics-content').textContent='Reading recorded diagnostics…';
         mountFlashEditorPreview();renderFlashEditor();
         flashLive.streamMode='processed';setFlashLiveView('2d');syncFlashLiveControls();
         const cameras=showFlashRolloutCameras(entry);
         await selectFlashHistory(entry.id);
+        await window.FlashStagePreview?.rollout(entry.id);
         editorStatus(`${entry.state==='complete'?'Path complete — check placement':entry.state} · ${new Date(entry.created_at*1000).toLocaleString()}${entry.reason?' · '+entry.reason:''}`);
         const results=await Promise.allSettled([
             editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/trajectory`),
-            refreshFlashEditorOutput(),cameras]);
+            refreshFlashEditorOutput(),cameras,
+            editorRequest(`/api/run/flash/editor/rollouts/${entry.id}/diagnostics`)]);
         if(!flashEditor.visible||!flashLive.visible||flashEditor.mode!=='rollout'||flashEditor.entry?.id!==entry.id)return;
+        if(results[3].status==='fulfilled')renderFlashRunDiagnostics(results[3].value);
+        else editorElement('diagnostics-content').textContent=results[3].reason.message;
         if(results[0].status==='fulfilled')setFlashLiveTrajectory(results[0].value);
         else {liveElement('trajectory-tools').hidden=false;liveElement('trajectory').disabled=true;
             liveElement('trajectory-tools').title=results[0].reason.message;}
@@ -1049,7 +1078,22 @@ async function openFlashRollout(entry){
     finally{flashEditor.busy=false;renderFlashEditor();}
 }
 
-
+function renderFlashRunDiagnostics(data) {
+    const root=editorElement('diagnostics-content');root.replaceChildren();
+    const mm=value=>value==null?'Unavailable':`${value.toFixed(1)} mm`;
+    const add=(label,text)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=label+' ';p.append(b,document.createTextNode(text));root.append(p);};
+    for(const obj of Object.values(data.objects||{})){
+        const a=obj.initial_alignment;
+        add(obj.name,`${obj.mapped_landmarks??'—'}/${obj.landmarks} landmarks matched at initialization · ${Object.entries(obj.statuses).map(([k,v])=>`${k}: ${v} frames`).join(' · ')}`);
+        add('Initial alignment',a?`${mm(a.position_median_m==null?null:a.position_median_m*1000)} median disagreement with live depth; signed camera depth ${mm(a.camera_z_median_m==null?null:a.camera_z_median_m*1000)} (${a.depth_source}, ${a.points} points).`:'No initialization depth check recorded.');
+        add('Tracking',`Fit residual median: accepted RGB-D ${mm(obj.fit_residual_mm?.median)}, model ${mm(obj.model_fit_residual_mm?.median)} · pose change from initial, max ${mm(obj.pose_change_mm?.max)} (includes object motion).`);
+    }
+    const e=data.execution||{};
+    add('Execution',`IK residual median ${mm(e.ik_residual_mm?.median)} · feedback vs command in force: horizontal ${mm(e.feedback_horizontal_mm?.median)}, vertical ${mm(e.feedback_vertical_abs_mm?.median)} median.`);
+    add('Timing',`${data.tracking_fps?.toFixed(2)??'—'} tracking FPS · ${e.startup_s?.toFixed(2)??'—'} s to first trajectory command.`);
+    if(data.timings?.processing_ms)add('Frame durations',`Tracking ${data.timings.processing_ms.median.toFixed(0)} ms · depth ${data.timings.depth_ms?.median.toFixed(0)??'—'} ms · segmentation ${data.timings.mask_ms?.median.toFixed(0)??'—'} ms median (overlapping stages).`);
+    const note=document.createElement('p');note.textContent=data.limitations;root.append(note);
+}
 
 // A run also records the robot profile's other cameras (a wrist camera). Each tile shows the newest image its
 // camera had when the main view's image arrived; the rollout keeps both times on one clock.

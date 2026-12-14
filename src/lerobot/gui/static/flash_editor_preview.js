@@ -3,9 +3,9 @@ window.FlashStagePreview = (() => {
     const el = id => editorElement(id);
     const state = {open:false,pinned:false,loop:false,mode:'reference',frame:null,player:null,
         pending:null,source:null,generation:0,position:null,drag:null,moved:[],mounted:false,error:false,liveReference:null,
-        debug:null,debugAvailable:false,densePoints:false,session:null};
+        debug:null,debugAvailable:false,densePoints:false,session:null,playback:null};
     const stage = () => flashEditor.match.data?.stages[flashEditor.match.index];
-    const liveReference = () => !el('apply-demo').value?state.liveReference:null;
+    const liveReference = () => !state.playback&&!el('apply-demo').value?state.liveReference:null;
     const panel = () => el('match-reference');
     const widget = () => el('reference-widget');
     const overlay = () => el('preview-overlay');
@@ -25,14 +25,14 @@ window.FlashStagePreview = (() => {
         const debug=state.debug;if(!debug)return;
         state.debug=null;clearTimeout(debug.timer);debug.controller.abort();
         el('match-inputs').replaceChildren();state.mode='reference';
-        void debugControl(debug.id,false).catch(()=>{}); // The worker lease also expires if the camera stops.
+        if(!debug.playback)void debugControl(debug.id,false).catch(()=>{}); // The worker lease also expires if the camera stops.
     }
     function toggleDebug(){
         if(state.debug){stopDebug();render();return;}
         if(!state.debugAvailable)return;
         releasePlayer();state.mode='debug';state.pinned=state.open=true;
         const debug={id:crypto.randomUUID(),session:state.session,controller:new AbortController(),
-            snapshot:null,error:null,nextLease:0,timer:null};
+            snapshot:null,error:null,nextLease:0,timer:null,playback:state.playback};
         state.debug=debug;render();void pollDebug(debug);
     }
     function toggleDensePoints(){
@@ -81,18 +81,19 @@ window.FlashStagePreview = (() => {
     async function pollDebug(debug){
         if(state.debug!==debug)return;
         try{
-            if(performance.now()>=debug.nextLease){
+            if(!debug.playback&&performance.now()>=debug.nextLease){
                 await debugControl(debug.id,true);debug.nextLease=performance.now()+3000;
             }
             if(state.debug!==debug)return;
-            const endpoint='/api/run/flash/tracking/mose3-inputs';
+            const endpoint=debug.playback?`/api/run/flash/editor/rollouts/${debug.playback.id}/mose3-inputs?frame=${debug.playback.frame??0}`:'/api/run/flash/tracking/mose3-inputs';
             const response=await fetch(endpoint,{
                 cache:'no-store',signal:AbortSignal.any([debug.controller.signal,AbortSignal.timeout(4000)])});
             if(!response.ok)throw new Error('Could not load model inputs');
-            const snapshot=await response.json();
+            const payload=await response.json(),snapshot=debug.playback?payload.snapshot:payload;
+            if(debug.playback)debug.note=payload.reason||(!payload.exact_frame&&snapshot?`Saved model call #${snapshot.frame_id} · playback #${payload.requested_frame}`:'');
             if(state.debug!==debug)return;
             debug.error=null;
-            if(snapshot&&snapshot.request_id===debug.id&&snapshot.frame_id!==debug.snapshot?.frame_id){
+            if(snapshot&&(debug.playback||snapshot.request_id===debug.id)&&snapshot.frame_id!==debug.snapshot?.frame_id){
                 const tiles=await Promise.all(snapshot.images.map(async(frame,index)=>{
                     const tile=document.createElement('figure'),image=new Image(),label=document.createElement('figcaption');
                     const picture=document.createElement('div'),canvas=document.createElement('canvas'),count=document.createElement('div');
@@ -110,7 +111,7 @@ window.FlashStagePreview = (() => {
                 const strip=el('match-inputs'),scroll=strip.scrollLeft;
                 strip.replaceChildren(...tiles);strip.scrollLeft=scroll;
                 drawDebugPoints();
-            }else if(!snapshot||snapshot.request_id!==debug.id){
+            }else if(!snapshot||(!debug.playback&&snapshot.request_id!==debug.id)){
                 debug.snapshot=null;el('match-inputs').replaceChildren();
             }
         }catch(error){if(state.debug===debug)debug.error=error.message;}
@@ -119,10 +120,50 @@ window.FlashStagePreview = (() => {
         }
     }
 
-
-
-
-
+    async function rollout(id){
+        reset();
+        const playback={id,frame:flashLive.frame?.frame_id??0,data:null};state.playback=playback;
+        try{
+            const data=await editorRequest(`/api/run/flash/editor/rollouts/${id}/mose3-reference`);
+            if(state.playback!==playback||flashEditor.mode!=='rollout')return;
+            if(!data){state.playback=null;state.debugAvailable=false;render();return;}
+            playback.data=data;state.debugAvailable=true;state.session=id;
+            liveElement('geometry-source').value=data.depth_source;
+            liveElement('depth-assistance').value=data.mose3_pose_mode;
+            liveElement('mose3-window').value=String(data.tracking_options?.mose3_window_images||4);
+            liveElement('context-strategy').value=data.tracking_options?.retain_visible_frame?'visible_memory':'recent';
+            flashEditor.match.data=data;
+            flashEditor.match.index=recordedStage(flashLive.playbackTimeS??flashLive.frame?.time_s);
+            await selectRecordedStage();
+            state.open=state.pinned=true;renderFlashPreviewStage();render();
+        }catch(error){if(state.playback===playback){el('match-status').textContent=error.message;render();}}
+    }
+    async function selectRecordedStage(){
+        const playback=state.playback;if(!playback?.data)return;
+        const saved=playback.data.references[flashEditor.match.index];
+        const debug=state.debug;releasePlayer();
+        flashEditor.match.image=null;flashEditor.match.landmarks=[];flashEditor.match.bounds=null;
+        if(saved){
+            const image=new Image();image.src=saved.snapshot.image;await image.decode();
+            if(state.playback!==playback||playback.data.references[flashEditor.match.index]!==saved)return;
+            Object.assign(flashEditor.match,{image,landmarks:saved.landmarks,bounds:saved.bounds_xyxy,
+                referenceFrame:saved.reference_frame});
+        }
+        if(!debug)state.mode='reference';
+        renderFlashPreviewStage();render();
+    }
+    function recordedStage(time){
+        const timeline=state.playback?.data?.stage_timeline||[];
+        return timeline.findLast(event=>event.time_s<=time)?.stage_index??0;
+    }
+    function playbackFrame(row){
+        if(!state.playback)return;
+        state.playback.frame=row.frame;
+        const index=recordedStage(row.time_s??flashLive.playbackTimeS??flashLive.frame?.time_s);
+        if(Number.isInteger(index)&&index!==flashEditor.match.index&&state.playback.data?.stages[index]){
+            flashEditor.match.index=index;void selectRecordedStage();
+        }
+    }
 
     function releasePlayer(){
         state.generation++;state.player?.close();state.player=null;state.pending=null;
@@ -139,7 +180,7 @@ window.FlashStagePreview = (() => {
         reset();render();if(focus)el('stage-label').focus();
     }
     function show(pin=false){
-        if(!state.mounted||(!stage()&&!liveReference())||flashEditor.mode!=='live')return;
+        if(!state.mounted||(!stage()&&!liveReference())||!['live','rollout'].includes(flashEditor.mode))return;
         clearTimeout(leaveTimer);state.open=true;if(pin)state.pinned=true;render();
     }
     function leave(){
@@ -178,7 +219,7 @@ window.FlashStagePreview = (() => {
         parent.append(node);state.moved.push([node,home]);
     }
     function mount(){
-        if(state.mounted||flashEditor.mode!=='live'||flashEditor.recording)return;
+        if(state.mounted||!['live','rollout'].includes(flashEditor.mode)||flashEditor.recording)return;
         state.mounted=true;
         const viewer=liveElement('image').closest('.flash-live-viewer');
         viewer.append(overlay());overlay().hidden=false;
@@ -197,7 +238,7 @@ window.FlashStagePreview = (() => {
     }
     function unmount(){
         state.mounted=false;portal.hidden=true;
-        state.liveReference=null;
+        state.liveReference=null;state.playback=null;
         close();observer?.disconnect();observer=null;
         for(const [node,home] of state.moved.reverse())home.replaceWith(node);
         state.moved=[];el('preview-layout').append(overlay());overlay().hidden=true;
@@ -206,6 +247,7 @@ window.FlashStagePreview = (() => {
         render();
     }
     function status(data){
+        if(state.playback)return;
         const estimate=data.estimate||{},camera=flashEditor.setup?.camera||'Camera';
         const available=!!data.running&&(estimate.tracking_method||data.config?.tracking_method||flashEditor.setup?.live_tracking_method)==='mose3';
         const debugChanged=available!==state.debugAvailable||state.session!==data.session_id;
@@ -240,17 +282,17 @@ window.FlashStagePreview = (() => {
         }
     }
     function render(){
-        const compact=state.mounted&&flashEditor.mode==='live'&&!flashEditor.recording;
+        const compact=state.mounted&&['live','rollout'].includes(flashEditor.mode)&&!flashEditor.recording;
         if(state.mounted&&!compact){unmount();return;}
         if(!compact&&state.open){close();return;}
         el('workspace').classList.toggle('flash-editor-camera',compact);
-        el('camera-state').hidden=false;
-        el('library-toggle').hidden=!compact;el('camera-settings').hidden=!compact;
+        el('camera-state').hidden=flashEditor.mode==='rollout';
+        el('library-toggle').hidden=!compact;el('camera-settings').hidden=!compact||!!state.playback;
         if(!compact)library(false);
         const current=stage(),match=flashEditor.match,reference=liveReference();
         const visible=state.mounted&&compact&&!!(current||reference)&&state.open;
         panel().hidden=!visible;
-        el('preview-stage').hidden=!compact||(!el('apply-demo').value&&!reference);
+        el('preview-stage').hidden=!compact||(!state.playback&&!el('apply-demo').value&&!reference);
         widget().hidden=el('preview-stage').hidden;
         widget().classList.toggle('is-expanded',visible);
         widget().classList.toggle('is-live-reference',!!reference);
@@ -368,7 +410,7 @@ window.FlashStagePreview = (() => {
         if(state.player)return state.player;
         if(state.pending)return state.pending;
         const data=flashEditor.match.data,current=stage(),generation=state.generation;
-        const entry=flashEditor.library.demos.find(d=>d.id===data?.demo_id);
+        const entry=state.playback?.data.entry||flashEditor.library.demos.find(d=>d.id===data?.demo_id);
         if(!entry||!current||!data.length)return null;
         state.error=false;
         const pending=(async()=>{
@@ -449,5 +491,5 @@ window.FlashStagePreview = (() => {
         event.preventDefault();const box=widget().getBoundingClientRect(),bounds=portal.getBoundingClientRect(),step=event.shiftKey?40:10;
         moveTo(box.left-bounds.left+direction[0]*step,box.top-bounds.top+direction[1]*step);
     });
-    return {mount,unmount,reset,render,drawReference,status,toggle,pin,close,play,seek,reference,loop,library,toggleDebug,toggleDensePoints};
+    return {mount,unmount,reset,render,drawReference,status,toggle,pin,close,play,seek,reference,loop,library,toggleDebug,toggleDensePoints,rollout,playbackFrame,selectRecordedStage};
 })();

@@ -1050,8 +1050,30 @@ async function loadFlashEpisodeProcessed(index,recording) {
         void drawFlashLive();
     }catch(error){liveElement('history-info').textContent=error.message;}
 }
+// Keep a small window of immutable scene packets ahead of playback. Fetching
+// only at the display deadline turned ordinary request latency into skipped images.
+const flashScenePackets=new Map();
+function flashHistoryPacket(recording,frame) {
+    const key=`${recording}/${flashLive.streamMode}/${frame}`;
+    if(flashScenePackets.has(key))return flashScenePackets.get(key);
+    const pending=fetch(`/api/run/flash/tracking/history/scene?recording=${encodeURIComponent(recording)}&frame=${frame}`)
+        .then(response=>{if(!response.ok)throw new Error('Frame expired; refresh recent history.');return response.arrayBuffer();});
+    if(recording==='recent')return pending;
+    flashScenePackets.set(key,pending);
+    pending.catch(()=>{if(flashScenePackets.get(key)===pending)flashScenePackets.delete(key);});
+    while(flashScenePackets.size>8)flashScenePackets.delete(flashScenePackets.keys().next().value);
+    return pending;
+}
+function prefetchFlashHistory(index) {
+    if(flashLive.episodePlayer)return;
+    const recording=liveElement('recording').value;
+    if(!recording||recording==='recent')return;
+    for(const row of flashLive.historyFrames.slice(index,index+4))
+        void flashHistoryPacket(recording,row.frame).catch(()=>{});
+}
 async function loadFlashHistory(index,asOf=null) {
     const frames=flashLive.historyFrames, row=frames?.[index];if(!row)return;
+    if(asOf==null&&flashLive.playing)stopFlashHistoryPlayback(); // A manual seek owns the timeline.
     if(flashLive.episodePlayer){
         const rawIndex=flashLive.rawIndexByFrame.get(row.frame);
         if(flashLive.frame?.frame_id===row.frame){
@@ -1075,9 +1097,7 @@ async function loadFlashHistory(index,asOf=null) {
     const generation=flashLive.generation;
     const recording=liveElement('recording').value;
     try {
-        const response=await fetch(`/api/run/flash/tracking/history/scene?recording=${encodeURIComponent(recording)}&frame=${row.frame}`);
-        if(!response.ok)throw new Error('Frame expired; refresh recent history.');
-        const buffer=await response.arrayBuffer();
+        const buffer=await flashHistoryPacket(recording,row.frame);
         if(token!==flashLive.historyRequest || !flashLive.historyActive)return;
         const n=new DataView(buffer).getUint32(0,true);
         const header=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,n)));
@@ -1085,17 +1105,20 @@ async function loadFlashHistory(index,asOf=null) {
             const prior=frames.slice(0,index+1).reverse().find(item=>Object.keys(item.objects||{}).length &&
                 (asOf==null || (item.tracking_ready_time_s??item.time_s)<=asOf));
             if(prior && (flashLive.overlayRecording!==recording || flashLive.overlay?.frame!==prior.frame)){
-                const source=await fetch(`/api/run/flash/tracking/history/scene?recording=${encodeURIComponent(recording)}&frame=${prior.frame}`);
-                if(!source.ok)throw new Error('Earlier tracking result is unavailable.');
-                const earlier=await source.arrayBuffer(), length=new DataView(earlier).getUint32(0,true);
+                const earlier=await flashHistoryPacket(recording,prior.frame), length=new DataView(earlier).getUint32(0,true);
                 if(token!==flashLive.historyRequest || !flashLive.historyActive)return;
                 rememberFlashOverlay(JSON.parse(new TextDecoder().decode(new Uint8Array(earlier,4,length))),recording);
             }else if(!prior){flashLive.overlay=null;liveElement('objects').textContent='';}
         }
         await displayFlashLivePacket(buffer,generation,token,true,asOf);
         // A rollout's other cameras follow the image now on screen.
-        if(token===flashLive.historyRequest && flashLive.historyActive)flashLive.onShownImage?.(row);
-    } catch(error) {liveElement('history-info').textContent=error.message;}
+        if(token===flashLive.historyRequest && flashLive.historyActive){
+            flashLive.onShownImage?.(row);window.FlashStagePreview?.playbackFrame(row);
+        }
+    } catch(error) {
+        if(token===flashLive.historyRequest)liveElement('history-info').textContent=error.message;
+        return false;
+    }
 }
 async function selectFlashHistory(recording) {
     setFlashLiveTrajectory(null);
@@ -1106,6 +1129,7 @@ async function selectFlashHistory(recording) {
     flashLive.historyRequest=(flashLive.historyRequest||0)+1;
     flashLive.renaming=null;
     if(recording)liveElement('recording').value=recording;
+    flashScenePackets.clear();
     flashLive.historyActive=true;flashLive.historyUpdated=0;flashLive.packet=null;
     flashLive.historyFrames=[];flashLive.rawFrames=[];
     liveElement('history-position').disabled=true;
@@ -1156,7 +1180,7 @@ function updateFlashLiveMode() {
     if((flashLive.historyActive||!flashLive.running)&&flashLive.picking)toggleFlashLivePicker();
 }
 function stopFlashHistoryPlayback() {
-    flashLive.playing=false;clearTimeout(flashLive.playTimer);
+    flashLive.playing=false;flashLive.playSession=null;clearTimeout(flashLive.playTimer);
     flashLive.episodePlayer?.pause();
     if(liveElement('play'))liveElement('play').textContent='Play';
 }
@@ -1164,6 +1188,8 @@ async function playFlashHistory() {
     if(flashLive.playing){stopFlashHistoryPlayback();return;}
     if(!flashLive.historyFrames?.length)return;
     flashLive.playing=true;liveElement('play').textContent='Pause';
+    const session=flashLive.playSession={};
+    const current=()=>flashLive.playSession===session&&flashLive.playing&&flashLive.historyActive;
     const frames=flashLive.historyFrames;
     const shownAt=row=>flashHistoryTime(row,flashLive.streamMode);
     const origin=flashHistoryOrigin();
@@ -1189,10 +1215,16 @@ async function playFlashHistory() {
     events.sort((a,b)=>a.time-b.time || (a.type==='frame'?-1:1));
     const selectedTime=flashLive.playbackTimeS??(index<0?shownAt(frames[0]):shownAt(frames[index]));
     let cursor=index<0?-1:events.findLastIndex(event=>event.time<=selectedTime);
-    const startedAt=performance.now()-(selectedTime-origin)*1000;
-    const advance=()=>{
-        if(!flashLive.playing || !flashLive.historyActive)return;
-        const due=origin+(performance.now()-startedAt)/1000;
+    const recording=liveElement('recording').value;
+    const ordered=!flashLive.episodePlayer&&recording&&recording!=='recent'&&flashLive.streamMode==='processed';
+    prefetchFlashHistory(Math.max(0,index));
+    let startedAt=performance.now()-(selectedTime-origin)*1000;
+    const advance=async ()=>{
+        if(!current())return;
+        const clock=origin+(performance.now()-startedAt)/1000;
+        // A saved scene can arrive later than the whole prefetch window. Consume
+        // one timestamp at a time so a later request cannot supersede that scene.
+        const due=ordered&&cursor+1<events.length?Math.min(clock,events[cursor+1].time):clock;
         flashLive.playbackTimeS=due;
         flashLive.trajectory?.updateTime(due);
         liveElement('play-time').textContent=`${Math.max(0,due-origin).toFixed(2)} s`;
@@ -1203,8 +1235,22 @@ async function playFlashHistory() {
             else resultDue=true;
         }
         flashLive.playbackCutoff=due;
-        if(frameIndex!==index || resultDue){index=frameIndex;void loadFlashHistory(index,due);}
         cursor=next;
+        if(frameIndex!==index || resultDue){
+            index=frameIndex;
+            const displayed=loadFlashHistory(index,due);
+            prefetchFlashHistory(index+1);
+            if(ordered){
+                const ok=await displayed;
+                if(!current())return;
+                if(ok===false){stopFlashHistoryPlayback();return;}
+                // Resume from the image actually shown after a stall. Keep the
+                // original clock when decoding finishes before the next frame.
+                const now=performance.now();
+                if(cursor+1<events.length&&now>=startedAt+(events[cursor+1].time-origin)*1000)
+                    startedAt=now-(due-origin)*1000;
+            }
+        }
         if(cursor>=events.length-1){stopFlashHistoryPlayback();return;}
         flashLive.playTimer=setTimeout(advance,Math.max(1,Math.min(50,
             startedAt+(events[cursor+1].time-origin)*1000-performance.now())));

@@ -190,6 +190,158 @@ async def test_native_apply_is_rejected_before_worker_or_robot(prepared_mose3, m
         )
 
 
+@pytest.mark.parametrize("mose3_episode", [True], indirect=True)
+def test_rollout_reuses_reference_clip_and_recorded_model_window(gui_page, prepared_mose3, tmp_path):
+    import re
+    import shutil
+    from dataclasses import replace
+    from urllib.parse import parse_qs, urlparse
+
+    from lerobot.gui.flash_live_scene import live_scene_result
+    from lerobot.policies.flash.demo_tracking import DemoFrames
+    from lerobot.policies.flash.mose3_input_debug import MoSE3InputDebug
+
+    ds, doc = prepared_mose3
+    from lerobot.policies.flash.demo_document import save_document
+
+    doc.keyframes[2].reference = "object_1"
+    doc = save_document(ds, 0, doc)
+    prepared = gui_page.request.post(
+        gui_page.url.rstrip("/") + "/api/run/flash/editor/prepare", data={"id": "mose3"}
+    ).json()
+    identity = "rollout-" + "a" * 32
+    directory = flash_editor.EDITOR_DIR / "rollouts" / identity
+    shutil.copytree(flash_editor.EDITOR_DIR / "plans" / prepared["plan"], directory)
+    atomic_json(
+        directory / "run.json",
+        {
+            "id": identity,
+            "name": "Saved model window",
+            "state": "complete",
+            "created_at": 1,
+            "demo_id": "mose3",
+            "mode": "simulation",
+        },
+    )
+    plan = json.loads((directory / "plan.json").read_text())
+    # Execution advances to the later stage while perception keeps reporting its first object reference.
+    (directory / "events.jsonl").write_text(
+        "".join(
+            json.dumps(event) + "\n"
+            for event in [
+                {"kind": "execution.state", "state": "moving", "keyframe": 1, "time_s": 99},
+                {"kind": "execution.state", "state": "moving", "keyframe": 3, "time_s": 102},
+            ]
+        )
+    )
+    tracker = make_tracker(plan, directory, lambda: plan["keyframes"][1])
+    debug = MoSE3InputDebug(directory, record=True)
+    tracker.input_debug = debug
+    recorded = next(iter(DemoFrames(ds, 0, doc)))
+    packets, rows = {}, []
+    try:
+        for frame_id in range(100, 104):
+            debug.last_capture = 0  # Independent deterministic calls, not a live-rate assertion.
+            frame = replace(
+                recorded, frame_id=frame_id, source_time_s=float(frame_id), available_time_s=float(frame_id)
+            )
+            result, matches, masks = tracker.step(frame)
+            packets[frame_id], _ = live_scene_result(frame, tracker, result, masks, matches)
+            debug.pending.result(timeout=5)
+            rows.append(
+                {
+                    "frame": frame_id,
+                    "time_s": float(frame_id),
+                    "tracking_ready_time_s": float(frame_id),
+                    "processed_ready_time_s": float(frame_id),
+                    "objects": {"object_1": {"status": "depth_supported"}},
+                }
+            )
+    finally:
+        tracker.close()
+        debug.close()
+    page = gui_page
+    commands, errors = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route(
+        "**/api/run/flash/tracking/control",
+        lambda route: (commands.append(route.request.post_data_json), route.fulfill(json={})),
+    )
+    page.route(
+        re.compile(r"/api/run/flash/tracking/history(?:\?.*)?$"),
+        lambda route: route.fulfill(
+            json={
+                "recording": identity,
+                "recordings": [{"id": identity, "name": "Saved model window", "frames": 4}],
+                "frames": rows,
+                "bytes": 0,
+            }
+        ),
+    )
+    page.route(
+        "**/api/run/flash/tracking/history/scene?*",
+        lambda route: route.fulfill(
+            body=packets[int(parse_qs(urlparse(route.request.url).query)["frame"][0])],
+            content_type="application/octet-stream",
+        ),
+    )
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-rollouts button").filter(has_text="Saved model window").click()
+    expect(page.locator("#flash-editor-match-reference")).to_be_visible()
+    expect(page.locator("#flash-editor-match-image")).to_be_visible()
+    assert page.locator("#flash-editor-match-image").evaluate(
+        "c=>c.width>0&&c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v>0)"
+    )
+    assert page.locator("#flash-editor-camera-state").is_hidden()
+    page.locator("#flash-editor-view-options").evaluate("el=>el.open=true")
+    assert page.locator("#flash-live-pose").is_visible()
+    for control in ["surface", "rejected", "groups"]:
+        assert page.locator("#flash-live-" + control).is_hidden()
+    page.locator("#flash-editor-view-options").evaluate("el=>el.open=false")
+    # Stage clipping uses the existing player and never controls rollout playback.
+    page.locator("#flash-editor-match-play").click()
+    page.wait_for_function("document.querySelector('#flash-editor-match-image').width===120")
+    assert page.evaluate("flashLive.frame.frame_id") == 100
+    page.locator("#flash-editor-match-debug").click()
+    page.locator("#flash-live-history-position").evaluate("el=>el.value=3")
+    page.locator("#flash-live-history-position").dispatch_event("input")
+    page.wait_for_function("document.querySelectorAll('#flash-editor-match-inputs figure').length===4")
+    expect(page.locator("#flash-editor-match-inputs")).to_contain_text("#103")
+    assert page.evaluate("flashEditor.match.index") == 2
+    page.locator("#flash-live-history-position").evaluate(
+        "el=>{el.value=0;el.dispatchEvent(new Event('input'));}"
+    )
+    page.wait_for_function("flashEditor.match.index===1")
+    assert page.evaluate("flashLive.overlay.demo_preview.stage_index") == 1
+    page.locator("#flash-editor-match-dense").click()
+    expect(page.locator("#flash-editor-match-heading")).to_contain_text("All object queries")
+    widget = page.locator("#flash-editor-reference-widget")
+    before = widget.bounding_box()
+    handle = page.locator("#flash-editor-match-drag")
+    box = handle.bounding_box()
+    page.mouse.move(box["x"] + 20, box["y"] + 12)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 100, box["y"] - 40, steps=5)
+    page.mouse.up()
+    assert widget.bounding_box()["x"] > before["x"] + 30
+    page.screenshot(path=str(tmp_path / "rollout-reference.png"))
+    assert not commands, "Saved debug playback must never send controls to a live worker"
+    # Delete through the real UI/API, but only this test's isolated rollout. Cancel keeps both copies.
+    page.locator("#flash-editor-library-toggle").click()
+    page.get_by_role("button", name="Delete rollout Saved model window", exact=True).click()
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    assert directory.is_dir()
+    page.get_by_role("button", name="Delete rollout Saved model window", exact=True).click()
+    page.get_by_role("button", name="Delete", exact=True).click()
+    page.wait_for_function("flashEditor.mode==='live'&&!flashEditor.busy")
+    assert not directory.exists()
+    assert ds.root.is_dir()
+    assert page.locator("#flash-editor-reference-widget").is_hidden()
+    assert not errors
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["native", "model", "rgbd"])
 async def test_warm_preview_apply_retains_point_identity_and_finishes_without_closing_tracker(
