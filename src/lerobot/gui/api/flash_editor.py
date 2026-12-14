@@ -11,7 +11,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Literal
 
@@ -1205,6 +1205,49 @@ def _rollout_directory(identity):
     return directory
 
 
+@lru_cache(maxsize=128)
+def _rollout_size(directory, manifest_mtime, refresh):
+    # Finished runs are immutable; active recordings refresh at most every 30 s.
+    total = 0
+    for path in directory.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except FileNotFoundError:
+            pass  # An active writer atomically renamed its temporary file.
+    return total
+
+
+@router.post("/rollouts/{identity}/delete")
+async def delete_rollout(identity: str):
+    def remove():
+        global _execution_process, _execution_directory
+        directory = _rollout_directory(identity)
+        value = json.loads((directory / "run.json").read_text())
+        owned = (
+            _execution_directory == directory
+            and _execution_process is not None
+            and _execution_process.returncode is None
+        )
+        if identity == _pending_rollout or (
+            owned and (value["state"] == "running" or not value.get("warm_camera"))
+        ):
+            raise HTTPException(409, "End this robot run before deleting its recording")
+        # safe-destruct: explicit rollout deletion, validated direct child of editor/rollouts; never its demo
+        shutil.rmtree(directory)
+        if _execution_directory == directory:
+            if owned:
+                from .flash_tracking import LIVE_COMMAND
+
+                run._active_command = LIVE_COMMAND
+            _execution_process = _execution_directory = None
+        _rollout_size.cache_clear()
+
+    async with run._launch_lock:
+        await asyncio.get_running_loop().run_in_executor(_io, remove)
+    return {"status": "deleted", "id": identity}
+
+
 @router.get("/rollouts")
 async def rollouts():
     def read():
@@ -1221,6 +1264,11 @@ async def rollouts():
                 )
             ):
                 value["state"] = "interrupted"
+            value["size_bytes"] = _rollout_size(
+                path.parent,
+                path.stat().st_mtime_ns,
+                int(time.time() // 30) if value["state"] == "running" else 0,
+            )
             rows.append(value)
         return sorted(rows, key=lambda row: row["created_at"], reverse=True)
 
@@ -1249,6 +1297,32 @@ def _journal_page(directory, cursor, kind, limit=None):
         next_cursor = stream.tell()
         more = bool(stream.read(1))
     return {"events": rows, "cursor": next_cursor, "more": more}
+
+
+@router.get("/rollouts/{identity}/mose3-reference")
+async def rollout_mose3_reference(identity: str):
+    def read():
+        from lerobot.policies.flash.mose3_playback import references
+
+        directory = _rollout_directory(identity)
+        if not (directory / "plan.json").is_file():
+            return None  # Older recordings can have camera data without a saved plan.
+        try:
+            return references(directory)
+        except (ValueError, KeyError, FileNotFoundError) as exc:
+            raise HTTPException(422, "This recording has an incomplete MoSE3 reference") from exc
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/rollouts/{identity}/mose3-inputs")
+async def rollout_mose3_inputs(identity: str, frame: int = Query(ge=0)):
+    def read():
+        from lerobot.policies.flash.mose3_playback import inputs
+
+        return inputs(_rollout_directory(identity), frame)
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
 
 
 @router.get("/rollouts/{identity}/events")
@@ -1289,6 +1363,19 @@ async def rollout_jaws(identity: str, cursor: int = Query(default=0, ge=0)):
             "changes": changes,
             "cursor": page["cursor"],
         }
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/rollouts/{identity}/diagnostics")
+async def rollout_diagnostics(identity: str):
+    def read():
+        from lerobot.policies.flash.rollout_diagnostics import read_diagnostics
+
+        try:
+            return read_diagnostics(_rollout_directory(identity))
+        except (ValueError, KeyError, FileNotFoundError) as exc:
+            raise HTTPException(422, "This recording lacks the data needed for run diagnostics") from exc
 
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 

@@ -136,3 +136,30 @@ Known limits remain: initially rejected landmarks stay rejected for that session
 model visibility can accept an occluder; and metric consistency is not a measured
 physical grasp error. The regression clip and experimental appearance comparison
 live under `tests/policies/flash`; the appearance gate is not enabled in production.
+
+## Saved rollout inspection
+
+A rollout reuses the reference widget without sending commands to a live camera.
+The selected stage follows the controller's intended keyframe on its recorded
+clock, independently of which object the tracker can currently observe. Clip
+playback remains independent; scrubbing the rollout selects its recorded stage
+and latest saved model input window at or before that capture.
+
+Playback prefetches recorded processed images and holds at an unavailable image
+rather than skipping it because of network delay. It cannot manufacture camera
+frames that were never recorded. The live performance overlay is hidden during
+rollout playback; saved tracking capabilities determine which view controls exist.
+Only landmarks accepted at initialization appear as tracked gizmos. An older
+recording without saved reference axes is shown without invented axes.
+
+The diagnostics panel separates initial alignment, accepted RGB-D fitting,
+model-motion consistency, pose change, IK residual and feedback-versus-command
+error. Pose change includes real object motion; these quantities do not establish
+physical grasp or placement error. Timing includes recorded tracking throughput
+and startup delay, with overlapping processing durations labelled separately.
+
+The library shows each rollout's stored size and a confirmed Delete action.
+Deletion removes that rollout and its camera data, preserving the source demo;
+an executing rollout cannot be deleted. Reset robot stays in the rollout view,
+releasing an idle warm camera if necessary before reset. The reference widget can
+be dragged across the application viewport.

@@ -170,3 +170,18 @@ test('browsing an idle demo or a saved run has no Stop operation', () => {
         assert.equal(h.el('stop').disabled, true);
     }
 });
+
+test('Reset from rollout preserves its playback and exposes cancellation', async () => {
+    const h=editor();
+    const entry={id:'saved-run'};
+    Object.assign(h.state,{mode:'rollout',entry,setup:{robot:'fixture'},execution:{running:false}});
+    h.context.pollFlashDemo=async()=>{
+        h.state.execution={running:true,operation:'rest',mode:'robot',pid:42};
+        h.context.renderFlashEditor();
+    };
+    await h.context.returnFlashRobotToRest();
+    assert.equal(h.state.mode,'rollout');assert.equal(h.state.entry,entry);
+    assert.equal(h.el('execution').hidden,false);
+    assert.equal(h.el('stop').textContent,'Stop robot');
+    assert.deepEqual(h.requests.map(r=>r.url),['/api/run/flash/editor/return-to-rest']);
+});

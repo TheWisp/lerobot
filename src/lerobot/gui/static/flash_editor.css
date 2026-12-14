@@ -212,6 +212,7 @@
 
 .flash-editor-rollout .flash-viewer-actions, .flash-demo-execution .flash-viewer-actions {display:none;}
 
+#flash-editor-diagnostics{margin:0 1rem .5rem;padding:.5rem .75rem;border:1px solid var(--border-color,#444);border-radius:6px;font-size:12px;max-height:230px;overflow:auto}#flash-editor-diagnostics summary{cursor:pointer}#flash-editor-diagnostics p{margin:.45rem 0}
 
 #flash-editor-reference-portal {position:fixed;inset:0;z-index:20;pointer-events:none;container-type:size;}
 #flash-editor-reference-portal > * {pointer-events:auto;}
