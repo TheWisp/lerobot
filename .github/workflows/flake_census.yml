@@ -106,7 +106,7 @@ jobs:
           HUGGING_FACE_HUB_TOKEN: ""
         run: |
           uv run --with playwright python -m pytest tests --ignore=tests/policies \
-            -q -m "not hub_live and not timing" -n auto --dist loadfile --max-worker-restart=0 \
+            -q -m "not hub_live and not timing" -n logical --dist loadfile --max-worker-restart=0 \
             --durations=15 -p no:cacheprovider --junitxml=junit-parallel.xml
 
       - name: Run the timing pass alone (as Fork Tests, plus a JUnit report)
