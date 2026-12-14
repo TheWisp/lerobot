@@ -48,6 +48,8 @@ pytest_plugins = [
     # Suite-wide too: a test's shared-memory segments are swept by any GUI app
     # started in another xdist worker unless every test process names its own.
     "tests.fixtures.shm_namespace",
+    # `--shard=I/N`: CI splits a pass across runners by whole files.
+    "tests.fixtures.ci_shard",
 ]
 
 if is_package_available("datasets"):

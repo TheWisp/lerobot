@@ -53,36 +53,35 @@ env:
 jobs:
   fork-pytest:
     if: github.repository == 'TheWisp/lerobot'
-    name: Fork Pytest (cpu, test+gui extras, ${{ matrix.pass.name }})
+    name: Fork Pytest (cpu, test+gui extras, ${{ matrix.pass }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 75
-    # Three passes, each on a runner of its own. Tests marked `timing` assert on
-    # the wall clock, so they run alone: with three test workers beside them
+    # Three passes, each on runners of their own. Tests marked `timing` assert
+    # on the wall clock, so they run alone: with three test workers beside them
     # they measure the neighbours. Everything else outside tests/policies runs
     # in parallel, and tests/policies/flash runs in the third pass. xdist
     # cannot make some tests exclusive within one run -- an xdist_group only
     # keeps a group on one worker while the others carry on -- so the split is
     # separate invocations, and separate runners rather than steps so that the
     # timing pass does not add its length to the parallel one's.
+    #
+    # Each pass is further split by whole test files across runners
+    # (`--shard=I/N`, tests/fixtures/ci_shard.py): on one 4-vCPU runner the
+    # parallel pass alone took over 20 minutes. The shards of a pass partition
+    # it, so every test still runs exactly once -- provided rows 1/N..N/N are
+    # all listed. A missing row drops that shard's files without an error.
     strategy:
       fail-fast: false
       matrix:
-        pass:
-          - name: parallel
-            select: "not hub_live and not timing"
-            workers: "-n auto --dist loadfile --max-worker-restart=0"
-            test_path: tests
-            exclusions: "--ignore=tests/policies"
-          - name: timing
-            select: "timing and not hub_live"
-            workers: ""
-            test_path: tests
-            exclusions: "--ignore=tests/policies"
-          - name: flash
-            select: "not hub_live"
-            workers: ""
-            test_path: tests/policies/flash
-            exclusions: ""
+        include:
+          - { pass: parallel, shard: 1/4 }
+          - { pass: parallel, shard: 2/4 }
+          - { pass: parallel, shard: 3/4 }
+          - { pass: parallel, shard: 4/4 }
+          - { pass: flash, shard: 1/2 }
+          - { pass: flash, shard: 2/2 }
+          - { pass: timing, shard: 1/2 }
+          - { pass: timing, shard: 2/2 }
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -140,6 +139,9 @@ jobs:
       # FLASH has its own pass: recorded/synthetic tracking guards need no VLA
       # weights and must run even though their directory is under policies.
       # The parallel pass's workers:
+      # -n logical: one worker per vCPU. `-n auto` counts physical cores
+      # whenever psutil is importable, and psutil arrived with the gui extra,
+      # which halved this pass to 2 workers on the 4-vCPU runner.
       # --dist loadfile keeps a file's tests on one worker, which preserves
       # module- and class-scoped fixture semantics.
       # --max-worker-restart=0: under loadfile, xdist hands a replacement worker
@@ -149,15 +151,31 @@ jobs:
       # queued behind it on that worker are what is given up, not the run.
       # -m replaces the default one in pyproject's addopts, so each selection
       # repeats `not hub_live`.
-      - name: Run suite (${{ matrix.pass.name }})
+      # --junitxml: per-test durations, uploaded below. They refresh the shard
+      # balance (tests/fixtures/ci_file_durations.json) and are the only record
+      # of where a slow run spent its time.
+      - name: Run suite (${{ matrix.pass }} ${{ matrix.shard }})
         env:
           HF_TOKEN: ""
           HUGGING_FACE_HUB_TOKEN: ""
-          SELECT: ${{ matrix.pass.select }}
-          WORKERS: ${{ matrix.pass.workers }}
-          TEST_PATH: ${{ matrix.pass.test_path }}
-          EXCLUSIONS: ${{ matrix.pass.exclusions }}
+          PASS: ${{ matrix.pass }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          # shellcheck disable=SC2086  # WORKERS and EXCLUSIONS are lists of flags
-          uv run --with playwright python -m pytest "$TEST_PATH" $EXCLUSIONS \
-            -q -m "$SELECT" $WORKERS --durations=15 -p no:cacheprovider
+          case "$PASS" in
+            parallel) args=(tests --ignore=tests/policies -m "not hub_live and not timing"
+                            -n logical --dist loadfile --max-worker-restart=0) ;;
+            timing) args=(tests --ignore=tests/policies -m "timing and not hub_live") ;;
+            flash) args=(tests/policies/flash -m "not hub_live") ;;
+            *) echo "unknown pass: $PASS"; exit 1 ;;
+          esac
+          uv run --with playwright python -m pytest "${args[@]}" --shard="$SHARD" \
+            -q --durations=15 -p no:cacheprovider --junitxml=junit.xml
+
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: junit-${{ matrix.pass }}-${{ strategy.job-index }}
+          path: junit.xml
+          if-no-files-found: warn
+          retention-days: 30
