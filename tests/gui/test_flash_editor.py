@@ -455,6 +455,27 @@ def test_saved_keyframe_references_follow_playback_not_new_key_choice(gui_page, 
     assert load_document(episode, 0)[0].keyframes == document.keyframes
 
 
+@pytest.mark.parametrize("endpoint", ["editor/settings", "tracking/shared-defaults"])
+def test_early_settings_click_opens_dialog_when_editor_finishes_loading(gui_page, endpoint):
+    from playwright.sync_api import expect
+
+    pending, errors = [], []
+    gui_page.on("pageerror", lambda error: errors.append(str(error)))
+    gui_page.get_by_role("button", name="FLASH", exact=True).click()
+    url = f"**/api/run/flash/{endpoint}"
+    gui_page.route(url, lambda route: pending.append(route))
+    with gui_page.expect_request(url):
+        gui_page.get_by_role("button", name="Demo editor", exact=True).click()
+
+    # Keep the real response pending until after the user's only click.
+    gui_page.locator("#flash-editor-settings").click()
+    assert len(pending) == 1
+    pending[0].continue_()
+    expect(gui_page.locator("#flash-editor-settings-dialog")).to_be_visible()
+    expect(gui_page.locator("#flash-editor-matcher option").first).to_be_attached()
+    assert not errors
+
+
 def test_editor_ui_edits_real_episode(gui_page, episode):
     from playwright.sync_api import expect
 

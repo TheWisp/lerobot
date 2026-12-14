@@ -142,22 +142,36 @@ async function showFlashEditor() {
     for(const id of ['examples','editor'])document.getElementById('flash-source-'+id).setAttribute('aria-pressed',String(id==='editor'));
     flashEditor.visible=true;
     history.replaceState(null,'','#/flash/editor');
+    const generation=flashEditor.generation;
     try {
-        const [setup,defaults]=await Promise.all([
-            editorRequest('/api/run/flash/editor/settings'),liveRequest('shared-defaults')]);
-        flashEditor.setup=setup;flashEditor.defaults=defaults;
-        await loadFlashEditorSettings();
+        await loadFlashEditorSettings({refresh:true});
+        if(!flashEditor.visible||generation!==flashEditor.generation)return;
         await pollFlashDemo();
-        if(!flashEditor.visible)return;
+        if(!flashEditor.visible||generation!==flashEditor.generation)return;
         if(flashEditor.mode==='demo'&&flashEditor.dataset)void pollFlashDemoTracking(true);
         else if(flashEditor.mode==='live'&&!flashLive.visible&&!flashEditor.recording&&!flashEditor.execution?.running)mountFlashEditorPreview();
     }catch(error){editorStatus(error.message);}
     renderFlashEditor();
 }
-async function loadFlashEditorSettings(){
-    const setup=flashEditor.setup;
-    for(const [id,endpoint] of [['robot','profiles'],['teleop','teleop-profiles']]){
-        const profiles=await editorRequest('/api/robot/'+endpoint);
+// The sidebar is clickable as soon as the editor appears. An early click
+// joins the same form load so startup cannot overwrite the user's edits.
+function loadFlashEditorSettings({refresh=false}={}){
+    if(flashEditor.settingsLoad)return flashEditor.settingsLoad;
+    const pending=populateFlashEditorSettings(refresh).finally(()=>{
+        if(flashEditor.settingsLoad===pending)flashEditor.settingsLoad=null;
+    });
+    flashEditor.settingsLoad=pending;
+    return pending;
+}
+async function populateFlashEditorSettings(refresh){
+    const generation=flashEditor.generation;
+    const [setup,defaults,robots,teleops]=await Promise.all([
+        refresh||!flashEditor.setup?editorRequest('/api/run/flash/editor/settings'):flashEditor.setup,
+        refresh||!flashEditor.defaults?liveRequest('shared-defaults'):flashEditor.defaults,
+        editorRequest('/api/robot/profiles'),editorRequest('/api/robot/teleop-profiles')]);
+    if(!flashEditor.visible||generation!==flashEditor.generation)return;
+    flashEditor.setup=setup;flashEditor.defaults=defaults;
+    for(const [id,profiles] of [['robot',robots],['teleop',teleops]]){
         editorElement(id).replaceChildren(new Option('Select '+(id==='robot'?'robot':'teleoperator'),''),
             ...profiles.map(p=>new Option(`${p.name} (${p.type})`,p.name)));
         editorElement(id).value=setup[id]||'';
@@ -185,8 +199,15 @@ async function loadFlashEditorSettings(){
     await checkFlashDemoGeometry();
 }
 async function openFlashEditorSettings(){
-    await loadFlashEditorSettings();
-    editorElement('settings-status').textContent='';editorElement('settings-dialog').showModal();
+    const generation=flashEditor.generation;
+    try{
+        await loadFlashEditorSettings();
+        const dialog=editorElement('settings-dialog');
+        if(!flashEditor.visible||generation!==flashEditor.generation||dialog.open)return;
+        editorElement('settings-status').textContent='';dialog.showModal();
+    }catch(error){
+        if(flashEditor.visible&&generation===flashEditor.generation)editorStatus(error.message);
+    }
 }
 async function saveFlashEditorSettings(){
     try{
@@ -223,7 +244,7 @@ async function checkFlashDemoGeometry(){
     renderFlashEditor();
 }
 function hideFlashEditor() {
-    flashEditor.visible=false;flashEditor.generation++;
+    flashEditor.visible=false;flashEditor.generation++;flashEditor.settingsLoad=null;
     editorElement('workspace').hidden=true;
     flashEditor.player?.pause();
     clearTimeout(flashEditor.trackingTimer);
