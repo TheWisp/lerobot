@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Recorded MoSE3 reference identity is a content hash, not a credential"
+condition = "AND"
+paths = ['''^tests/policies/flash/fixtures/mose3_ring_occlusion/manifest\.json$''']
+regexTarget = "match"
+regexes = ['''^reference_key"\s*:\s*"[a-f0-9]{64}"$''']

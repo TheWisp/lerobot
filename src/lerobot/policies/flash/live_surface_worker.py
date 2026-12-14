@@ -1,4 +1,4 @@
-"""Shared camera host for surface and MoSE3 object inspection.
+"""Shared camera host; motors remain disconnected until an explicit Apply command.
 
 One latest RGB-D slot bounds acquisition backlog. Display uses the exact processed
 RGB-D frame, never a newer preview image. Name/click selection starts a fresh session.
@@ -126,6 +126,7 @@ def run(
     processed_frames = deque(maxlen=32)
     preview_lock = Lock()
     command_id = None
+    preview_context = None
     live_reference = None
     preview_error = None
     last_row = None
@@ -138,6 +139,10 @@ def run(
     }
     context_memory = {"enabled": config.get("retain_visible_frame", False), "request_id": None}
     input_debug = MoSE3InputDebug(directory, record=bool(config.get("demo_execution")))
+    from .warm_demo import WarmDemo
+
+    preview_recordings = []
+    warm = WarmDemo(directory, input_debug) if tracking_method == "mose3" and on_observation is None else None
     last_id = -1
     frame_rate = ProcessedFrameRate()
     last_model_preview_id = -1
@@ -166,6 +171,8 @@ def run(
     def state(status, **data):
         if journal:
             journal.emit("camera.state", status=status, **data)
+        if warm is not None and warm.journal is not None:
+            warm.journal.emit("camera.state", status=status, **data)
         write_snapshot(
             directory / "state.json",
             {
@@ -178,12 +185,32 @@ def run(
                 "graph": graph.describe(),
                 "assistance": dict(assistance),
                 "context_memory": dict(context_memory),
+                "demo_preview": preview_context,
+                "warm_demo": (
+                    {
+                        "plan_directory": str(warm.plan_directory),
+                        "execution_running": warm.active,
+                        "ready": bool(not paused and last_row and last_row.get("execution_ready")),
+                    }
+                    if warm is not None and live is warm.tracker and warm.tracker is not None
+                    else None
+                ),
                 "live_reference": live_reference,
                 "updated_s": time.perf_counter(),
                 "camera_streams": camera_streams,
                 **data,
             },
         )
+
+    def prepare_recorded_bundle(path):
+        from .mose3_recorded_depth import prepare_depth_bundle
+
+        if not graph.needs("depth"):
+            return path  # Model motion uses only the recorded initial sensor depth for metric scale.
+        stream = depth_stream or parked_depth_stream
+        lock = stream.inference_lock if stream is not None else contextlib.nullcontext()
+        with lock:
+            return prepare_depth_bundle(path, depth_source, configured_depth_source)
 
     def prepare_reference_frame(frame):
         from .depth_enhancement import tracking_frame_with_depth_source
@@ -206,6 +233,14 @@ def run(
                 seconds=config.get("history_seconds", 60),
                 journal=journal,
             )
+        if config.get("other_cameras"):
+            from .rollout_cameras import open_other_cameras
+
+            preview_recordings = open_other_cameras(
+                {"cameras": config["other_cameras"]}, "", directory, preview=True
+            )
+        if warm is not None:
+            warm.preview_recordings = preview_recordings
         state("opening_camera")
         serial = config["serial"]
         if not serial:
@@ -260,6 +295,8 @@ def run(
                     right,
                 )
                 history.submit_frame(captured_frame)
+                if warm is not None:
+                    warm.record_frame(captured_frame)
                 if depth_source_name == "sensor" and not sam_active.is_set():
                     history.attach_processed_frame(sequence, "sensor")
 
@@ -395,6 +432,8 @@ def run(
         )
         state("preview", depth_processing=camera.depth_processing, camera_streams=streams)
         while not stop.is_set():
+            if warm is not None:
+                warm.poll()
             if journal and history and history.error:
                 raise RuntimeError(history.error)
             if on_camera_ready is not None and latest.snapshot() is not None:
@@ -417,19 +456,35 @@ def run(
                     journal.emit("operator.control", command=command)
                 if command["action"] != "mose3_inputs":
                     command_id = command["id"]
-                if command["action"] in ("select", "clear"):
+                if command["action"] in ("select", "demo_preview", "clear"):
                     input_debug.clear()
-                if command["action"] == "select":
+                if command["action"] in ("select", "demo_preview"):
                     preview_error = None
                     available = depth_stream.snapshot()[0] if depth_stream else latest.snapshot()
                     if available is None:
                         initial_selection = command
+                        preview_context = command.get("context")
                         state("waiting_for_frame", message="Waiting for the camera image…")
                         stop.wait(0.02)
                         continue
                     initial_selection = None
                 try:
-                    if command["action"] == "freeze":
+                    if (
+                        warm is not None
+                        and warm.active
+                        and command["action"] not in {"mose3_inputs", "end_execution"}
+                    ):
+                        raise ValueError("End the robot run before changing tracking")
+                    if command["action"] == "apply_demo":
+                        if warm is None or live is not warm.tracker or paused:
+                            raise ValueError("Preview the prepared MoSE3 demo before applying it")
+                        warm.start(command["directory"], command["setup"], config)
+                        state("tracking", message="Starting robot from the current preview")
+                    elif command["action"] == "end_execution":
+                        if warm is not None and warm.active:
+                            warm.finish()
+                        state("tracking" if live else "preview")
+                    elif command["action"] == "freeze":
                         frozen = seed_frame({}, None, latest.snapshot())
                         paused = True
                         state("frozen", frame=image_snapshot(frozen))
@@ -440,7 +495,11 @@ def run(
                             sequence = max(sequence, live.mask_source.next_click_sequence)
                             live.close()
                         live, frozen, paused, group_overlay = None, None, True, None
+                        if warm is not None:
+                            warm.tracker = None
+                            warm.plan_directory = None
                         last_row = None
+                        preview_context = None
                         live_reference = None
                         # safe-destruct: replaceable preview in this worker's temporary directory
                         (directory / "reference.json").unlink(missing_ok=True)
@@ -558,7 +617,20 @@ def run(
                             depth_processing=applied,
                             depth_filter_revision=camera.depth_filter_revision,
                         )
-                    elif command["action"] == "select":
+                    elif command["action"] in ("select", "demo_preview"):
+                        if command["action"] == "demo_preview" and tracking_method != "mose3":
+                            raise ValueError("Demo matching preview requires MoSE3")
+                        preview_context = command.get("context")
+                        if (
+                            warm is not None
+                            and command.get("plan_directory")
+                            and live is warm.tracker
+                            and warm.matches(command["plan_directory"])
+                        ):
+                            warm.context = dict(preview_context)
+                            paused = False
+                            state("tracking", message="Inspecting stage with the existing object identities")
+                            continue
                         displayed = frozen
                         if command.get("point") is not None:
                             frame_id = command.get("frame_id")
@@ -620,6 +692,9 @@ def run(
                         if live:
                             sequence = max(sequence, live.mask_source.next_click_sequence)
                             live.close()
+                            if warm is not None and warm.tracker is live:
+                                warm.tracker = None
+                                warm.plan_directory = None
                             live = None
                         live_reference = None
                         last_row = None
@@ -632,7 +707,44 @@ def run(
                             sequence,
                         )
                         source.detection_correction = vision.detection_correction.control(offline=False)
-                        live = session_factory(settings, source, model, kernels, pool)
+                        if command["action"] == "demo_preview":
+                            from .mose3_demo_session import MoSE3DemoSession
+
+                            loading("Finding the object in the demo reference…")
+                            if warm is not None and command.get("plan_directory"):
+                                loading("Preparing the shared demo and execution tracker…")
+                                live = warm.select(
+                                    command["plan_directory"],
+                                    preview_context,
+                                    source,
+                                    model,
+                                    prepare_recorded_bundle,
+                                )
+                            else:
+                                live = MoSE3DemoSession(
+                                    settings,
+                                    source,
+                                    model,
+                                    command["bundle"],
+                                    preview_context,
+                                    progress=loading,
+                                    graph=graph,
+                                    prepare_bundle=prepare_recorded_bundle,
+                                    window_images=config.get("mose3_window_images", 4),
+                                )
+                                preview_context = live.context
+                        else:
+                            if on_observation is not None and tracking_method == "mose3":
+                                live = session_factory(
+                                    settings,
+                                    source,
+                                    model,
+                                    kernels,
+                                    pool,
+                                    prepare_bundle=prepare_recorded_bundle,
+                                )
+                            else:
+                                live = session_factory(settings, source, model, kernels, pool)
                         if tracking_method == "mose3":
                             live.input_debug = input_debug
                             live.set_context_strategy(
@@ -645,6 +757,15 @@ def run(
                     else:
                         raise ValueError("Unsupported control for this inspector")
                 except Exception as exc:
+                    if command["action"] == "apply_demo":
+                        from .rollout_recording import finish_run
+
+                        failed = Path(command["directory"])
+                        finish_run(failed, state="failed", reason=str(exc))
+                        write_snapshot(
+                            failed / "execution.json",
+                            {"state": "failed", "reason": str(exc), "warm_camera": True},
+                        )
                     # Invalid clicks must not stop an existing session. Once
                     # replacement starts, the select path pauses explicitly.
                     preview_error = str(exc)
@@ -740,8 +861,10 @@ def run(
                         if graph.needs("depth"):
                             diagnostics.setdefault("reference_depth_source", depth_source_name)
                 last_row = row
-                if tracking_method == "mose3" and live_reference is None:
+                if tracking_method == "mose3" and preview_context is None and live_reference is None:
                     live_reference = retain_tracking_reference(directory, frame, row)
+                if warm is not None and live is warm.tracker:
+                    warm.observe(frame, row)
                 if on_observation is not None:
                     on_observation(frame, row)
                 render_started = time.perf_counter()
@@ -765,6 +888,8 @@ def run(
                 temporary.replace(directory / "scene.bin")
                 if history:
                     history.attach_result(packet, summary)
+                if warm is not None and warm.active:
+                    warm.record_result(frame, packet, summary, depth_source_name, masks_rle)
                 completed = time.perf_counter()
                 state(
                     "tracking",
@@ -796,6 +921,8 @@ def run(
                     processed_frames.append((frame, depth_ms))
             except Exception as exc:
                 paused = True
+                if warm is not None and warm.active:
+                    warm.finish(exc)
                 state("error", message=str(exc))
                 traceback.print_exc()
                 if on_observation is not None:
@@ -805,10 +932,16 @@ def run(
         if errors:
             raise RuntimeError(errors[0])
     except Exception as exc:
+        if warm is not None and warm.active:
+            warm.finish(exc)
         state("error", message=str(exc))
         raise
     finally:
         stop.set()
+        if warm is not None:
+            warm.close()
+        for recording in preview_recordings:
+            recording.close()
         input_debug.close()
         if depth_stream:
             depth_stream.join(timeout=2)

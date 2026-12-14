@@ -15,7 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from lerobot.gui.config_paths import gui_config_dir
@@ -31,7 +31,7 @@ from lerobot.policies.flash.demo_document import (
 )
 from lerobot.policies.flash.execution import DEFAULT_QUEUE_ACTIONS
 from lerobot.policies.flash.live_tracking import LiveTrackingMethod
-from lerobot.policies.flash.pipeline_version import PIPELINE_VERSION, is_current
+from lerobot.policies.flash.pipeline_version import MOSE3_PIPELINE_VERSION, PIPELINE_VERSION, is_current
 from lerobot.policies.flash.tracking_graph import MoSE3PoseMode, pose_mode_from_options
 
 from . import run
@@ -42,6 +42,7 @@ _recording: dict | None = None
 _record_process = None
 _tracking_job = None
 _preview_process = None
+_preview_request_id = None
 _record_tasks = set()
 EDITOR_DIR = gui_config_dir() / "flash" / "editor"
 
@@ -368,6 +369,7 @@ async def preview():
         if camera["type"] != "intelrealsense":
             raise ValueError("FLASH live depth preview currently requires a RealSense camera")
         return TrackingStart(
+            other_cameras={name: spec for name, spec in robot["cameras"].items() if name != settings.camera},
             serial=str(camera["serial_number_or_name"]),
             width=camera["width"],
             height=camera["height"],
@@ -390,18 +392,169 @@ async def preview():
     return result
 
 
+@router.get("/preview/other-cameras")
+async def preview_other_cameras():
+    from . import flash_tracking
+
+    def read():
+        directory = flash_tracking._directory
+        if directory is None or _preview_process is None or _preview_process.returncode is not None:
+            return {"cameras": []}
+        return {
+            "cameras": [
+                {"name": path.parent.name, **json.loads(path.read_text())}
+                for path in sorted((directory / "other_cameras").glob("*/latest.json"))
+            ]
+        }
+
+    return await asyncio.get_running_loop().run_in_executor(_io, read)
+
+
+@router.get("/preview/other-cameras/{name}/image")
+async def preview_other_camera_image(name: str):
+    from lerobot.policies.flash.rollout_cameras import _NAME
+
+    from . import flash_tracking
+
+    def read():
+        if not _NAME.fullmatch(name) or flash_tracking._directory is None:
+            raise HTTPException(404, "Unknown preview camera")
+        path = flash_tracking._directory / "other_cameras" / name / "latest.jpg"
+        if not path.is_file():
+            raise HTTPException(404, "Camera has no image yet")
+        return path.read_bytes()
+
+    return Response(
+        await asyncio.get_running_loop().run_in_executor(_io, read),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/preview/stop")
 async def stop_preview():
     # A running demo is also shown as the preview; only its own Stop ends it, so
     # Record or Apply from another tab is refused instead of stopping the robot.
+    global _preview_request_id
+    _preview_request_id = None
+    execution_active = False
+    if _preview_process is _execution_process and _execution_directory is not None:
+
+        def active():
+            path = _execution_directory / "run.json"
+            return not path.exists() or json.loads(path.read_text()).get("state") == "running"
+
+        execution_active = await asyncio.get_running_loop().run_in_executor(_io, active)
     if (
         _preview_process is not None
-        and _preview_process is not _execution_process
+        and not execution_active
         and run._active_process is _preview_process
         and _preview_process.returncode is None
     ):
         return await run.stop_process()
     return {"status": "stopped"}
+
+
+class DemoPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: str = Field(min_length=1, max_length=80)
+    demo_id: str | None = None
+    stage: int = Field(default=0, ge=0)
+    revision: int = Field(default=0, ge=0)
+
+
+@router.get("/preview/stages")
+async def preview_stages(demo_id: str):
+    def read():
+        from lerobot.policies.flash.demo_preview import demo_stages
+
+        entry = next((d for d in _read_library()["demos"] if d["id"] == demo_id), None)
+        if entry is None:
+            raise ValueError("Choose a saved demo")
+        dataset = _open_demo(entry)
+        document, source = load_document(dataset, entry["episode"])
+        return {
+            "demo_id": demo_id,
+            "revision": document.revision,
+            "fps": dataset.fps,
+            "length": source["length"],
+            "episode": entry["episode"],
+            "camera": document.camera,
+            "stages": demo_stages(document),
+        }
+
+    try:
+        return await asyncio.get_running_loop().run_in_executor(_io, read)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/preview/match")
+async def preview_match(request: DemoPreviewRequest):
+    """Select a demo reference on the editor's camera worker, never on a robot run."""
+    from . import flash_tracking
+
+    global _preview_request_id
+    _preview_request_id = request.request_id
+    process = _preview_process
+    if (
+        process is None
+        or process is not run._active_process
+        or process.returncode is not None
+        or run._active_command != flash_tracking.LIVE_COMMAND
+    ):
+        if request.demo_id is None:
+            return {"status": "cleared"}
+        raise HTTPException(409, "Start the editor camera first")
+    command = {"id": request.request_id, "action": "clear"}
+    result = {"status": "cleared"}
+    if request.demo_id is not None:
+
+        def prepare():
+            from lerobot.policies.flash.demo_preview import prepare_preview
+
+            setup = _read_settings()
+            if setup.live_tracking_method != "mose3":
+                raise ValueError("Select MoSE3 in the editor settings to preview demo matching")
+            entry = next((d for d in _read_library()["demos"] if d["id"] == request.demo_id), None)
+            if entry is None:
+                raise ValueError("Choose a saved demo")
+            dataset = _open_demo(entry)
+            document, _ = load_document(dataset, entry["episode"])
+            if document.camera.removeprefix("observation.images.") != setup.camera:
+                raise ValueError("Select the demo's camera in the editor settings")
+            result = prepare_preview(
+                dataset, entry, request.stage, request.revision, EDITOR_DIR / "mose3-previews"
+            )
+            prepared = _prepare_demo_plan(PrepareDemo(id=request.demo_id), allow_native=True)
+            result["plan_directory"] = str(EDITOR_DIR / "plans" / prepared["plan"])
+            return result
+
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(_io, prepare)
+        except (ValueError, OSError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+        command = {
+            "id": request.request_id,
+            "action": "demo_preview",
+            "bundle": result["bundle"],
+            "plan_directory": result["plan_directory"],
+            "context": {**result["context"], "request_id": request.request_id},
+            "prompt": result["context"]["stage"]["name"],
+        }
+        result = {key: value for key, value in result.items() if key != "bundle"}
+    if (
+        _preview_request_id != request.request_id
+        or process is not run._active_process
+        or process.returncode is not None
+    ):
+        raise HTTPException(409, "Preview selection changed")
+    try:
+        process.stdin.write((json.dumps(command) + "\n").encode())
+        await process.stdin.drain()
+    except (BrokenPipeError, ConnectionResetError) as exc:
+        raise HTTPException(409, "The camera stopped") from exc
+    return result
 
 
 def _calibrated_cameras(profile: dict) -> list[str]:
@@ -960,6 +1113,9 @@ class ApplyDemo(BaseModel):
 
 _execution_process = None
 _execution_directory = None
+_pending_rollout = None
+# The editor gives an Apply request 30 seconds. Leave time for a useful response.
+_WARM_APPLY_TIMEOUT_S = 25
 
 
 @router.post("/return-to-rest")
@@ -977,10 +1133,8 @@ async def return_to_rest():
         return directory
 
     async with run._launch_lock:
-        # An idle camera preview may be released, but a demo retains motor
-        # ownership until its process exits, including after path completion.
-        if _preview_process is not _execution_process:
-            await stop_preview()
+        # stop_preview protects active execution but releases a completed warm run.
+        await stop_preview()
         run._ensure_no_active_process()
         directory = await asyncio.get_running_loop().run_in_executor(_io, prepare)
         from .robot import release_preview_cameras
@@ -1006,6 +1160,15 @@ async def stop_execution(request: StopRecording):
             and run._active_process is _execution_process
             and _execution_process.returncode is None
         ):
+
+            def is_warm():
+                path = _execution_directory / "run.json"
+                return path.exists() and json.loads(path.read_text()).get("warm_camera", False)
+
+            if await asyncio.get_running_loop().run_in_executor(_io, is_warm):
+                _execution_process.stdin.write(b'{"action":"end_execution","id":"stop-execution"}\n')
+                await _execution_process.stdin.drain()
+                return {"status": "stopping"}
             return await run.stop_process()
     raise HTTPException(409, "This robot operation is no longer running")
 
@@ -1023,10 +1186,10 @@ async def execution_log(pid: int):
 
 
 @router.post("/run-demo")
-async def run_demo(request: PrepareDemo):
+async def run_demo(request: PrepareDemo, client: Request = None):
     """One user action; preparation and validation still precede robot launch."""
     prepared = await prepare_demo(request)
-    return await apply_demo(ApplyDemo(plan=prepared["plan"], simulate=False))
+    return await apply_demo(ApplyDemo(plan=prepared["plan"], simulate=False), client)
 
 
 def _rollout_directory(identity):
@@ -1035,6 +1198,8 @@ def _rollout_directory(identity):
     if not re.fullmatch(r"rollout-[0-9a-f]{32}", identity):
         raise HTTPException(404, "Unknown rollout")
     directory = EDITOR_DIR / "rollouts" / identity
+    if directory.is_symlink() or directory.resolve().parent != (EDITOR_DIR / "rollouts").resolve():
+        raise HTTPException(404, "Invalid rollout directory")
     if not (directory / "run.json").is_file():
         raise HTTPException(404, "Rollout is unavailable")
     return directory
@@ -1046,10 +1211,14 @@ async def rollouts():
         rows = []
         for path in (EDITOR_DIR / "rollouts").glob("rollout-*/run.json"):
             value = json.loads(path.read_text())
-            if value["state"] == "running" and not (
-                _execution_directory == path.parent
-                and _execution_process is not None
-                and _execution_process.returncode is None
+            if (
+                value["state"] == "running"
+                and path.parent.name != _pending_rollout
+                and not (
+                    _execution_directory == path.parent
+                    and _execution_process is not None
+                    and _execution_process.returncode is None
+                )
             ):
                 value["state"] = "interrupted"
             rows.append(value)
@@ -1233,29 +1402,77 @@ async def rollout_log(identity: str):
     return await asyncio.get_running_loop().run_in_executor(_io, read)
 
 
-@router.post("/prepare")
-async def prepare_demo(request: PrepareDemo):
-    """Pin an edited episode, calibrated robot and shared tracker inputs."""
+def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
+    """Prepare once per demo, settings and calibration; stage selection reuses it."""
+    import hashlib
+    import shutil
 
-    def prepare():
-        import shutil
+    from lerobot.policies.flash.demo_execution import compile_demo
 
-        from lerobot.policies.flash.demo_execution import compile_demo
+    from .robot import _make_robot_from_profile
 
-        from .robot import _make_robot_from_profile
+    setup = _read_settings()
+    if setup.live_tracking_method == "mose3" and setup.mose3_pose_mode == "native" and not allow_native:
+        raise ValueError(
+            "MoSE3 only has no robot-scale pose. Choose MoSE3 + robot scale or MoSE3 + RGB-D fit to Apply."
+        )
+    profile, _ = _profiles(setup, require_teleop=False)
+    if setup.camera not in _calibrated_cameras(profile):
+        raise ValueError("Choose a calibrated camera in Settings")
+    entries = _read_library()["demos"]
+    entry = next((item for item in entries if item["id"] == request.id), None)
+    if entry is None:
+        raise ValueError("Choose a saved demo")
+    dataset = _open_demo(entry)
+    document, _ = load_document(dataset, entry["episode"])
+    from lerobot.policies.flash.demo_execution import PLAN_VERSION
+    from lerobot.policies.flash.mose3_execution import execution_protocol
 
-        setup = _read_settings()
-        if setup.live_tracking_method == "mose3":
-            raise ValueError("MoSE3 execution requires a prepared demo; use surface tracking for Apply")
-        profile, _ = _profiles(setup, require_teleop=False)
-        if setup.camera not in _calibrated_cameras(profile):
-            raise ValueError("Choose a calibrated camera in Settings")
-        entries = _read_library()["demos"]
-        entry = next((item for item in entries if item["id"] == request.id), None)
-        if entry is None:
-            raise ValueError("Choose a saved demo")
-        dataset = _open_demo(entry)
-        document, _ = load_document(dataset, entry["episode"])
+    signature = {
+        "setup": setup.model_dump(),
+        "profile": _plan_inputs(profile),
+        "entry": entry,
+        "document": document.model_dump(mode="json"),
+        "pipeline": MOSE3_PIPELINE_VERSION if setup.live_tracking_method == "mose3" else PIPELINE_VERSION,
+        "plan_version": PLAN_VERSION,
+        "mose3": execution_protocol(),
+    }
+    # Retention changes the live input window, not the recorded stage geometry.
+    # Keep the prepared identity so changing it does not rematch the objects.
+    signature["setup"].pop("retain_visible_frame", None)
+    identity = (
+        hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:32]
+        if setup.live_tracking_method == "mose3"
+        else uuid.uuid4().hex
+    )
+    destination = EDITOR_DIR / "plans" / identity
+    cached = destination / "prepared.json"
+    if cached.exists():
+        plan_path = destination / "plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["tracking_options"]["retain_visible_frame"] = setup.retain_visible_frame
+        atomic_json(plan_path, plan)
+        atomic_json(
+            destination / "source.json", {"entry": entry, "profile": profile, "setup": setup.model_dump()}
+        )
+        return json.loads(cached.read_text())
+    robot = _make_robot_from_profile(profile)  # No connect, no camera construction.
+    if setup.live_tracking_method == "mose3":
+        from lerobot.policies.flash.mose3_execution import compile_mose3_demo
+
+        plan = compile_mose3_demo(
+            dataset,
+            entry["episode"],
+            document,
+            robot,
+            setup.camera,
+            destination,
+            setup.pipeline_settings,
+            setup.depth_source if setup.rgbd_assistance else "sensor",
+        )
+        plan["rgbd_assistance"] = setup.rgbd_assistance
+        plan["mose3_pose_mode"] = setup.mose3_pose_mode
+    else:
         folder = document_path(dataset, entry["episode"]).with_suffix("")
         if not (folder / "latest.json").exists():
             raise ValueError("Track objects in this demo before applying it")
@@ -1263,57 +1480,83 @@ async def prepare_demo(request: PrepareDemo):
         tracking_folder = folder / latest
         if tracking_folder.parent != folder:
             raise ValueError("Invalid tracking output directory")
-        robot = _make_robot_from_profile(profile)  # No connect, no camera construction.
         plan = compile_demo(dataset, entry["episode"], document, tracking_folder, robot, setup.camera)
         if setup.depth_source != plan["depth_source"] or not same_settings(
-            plan["settings"], setup.model_dump(mode="json")["pipeline_settings"]
+            plan["settings"], setup.pipeline_settings
         ):
             raise ValueError(
                 "Setup changed since tracking. Track the demo with this setup before applying it."
             )
-        identity = uuid.uuid4().hex
-        destination = EDITOR_DIR / "plans" / identity
-        atomic_json(destination / "plan.json", plan)
-        atomic_json(
-            destination / "source.json", {"entry": entry, "profile": profile, "setup": setup.model_dump()}
-        )
+        destination.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(tracking_folder / "reference.npz", destination / "reference.npz")
-        return {
-            "plan": identity,
-            "name": document.name,
-            "keyframes": [
-                {
-                    "frame": k["frame"],
-                    "reference": k["reference"],
-                    "reference_frame": k["reference_frame"],
-                    "gripper": k["gripper"],
-                }
-                for k in plan["keyframes"]
-            ],
-            "robot": setup.robot,
-            "fps": dataset.fps,
-            "objects": {obj.id: obj.name for obj in document.objects},
-        }
+    plan["tracking_options"] = {
+        "mose3_window_images": setup.mose3_window_images,
+        "retain_visible_frame": setup.retain_visible_frame,
+    }
+    atomic_json(destination / "plan.json", plan)
+    atomic_json(
+        destination / "source.json", {"entry": entry, "profile": profile, "setup": setup.model_dump()}
+    )
+    result = {
+        "plan": identity,
+        "tracking_method": plan["tracking_method"],
+        "name": document.name,
+        "keyframes": [
+            {
+                "frame": k["frame"],
+                "reference": k["reference"],
+                "reference_frame": k["reference_frame"],
+                "gripper": k["gripper"],
+            }
+            for k in plan["keyframes"]
+        ],
+        "robot": setup.robot,
+        "fps": dataset.fps,
+        "objects": {obj.id: obj.name for obj in document.objects},
+    }
+    atomic_json(cached, result)
+    return result
 
+
+@router.post("/prepare")
+async def prepare_demo(request: PrepareDemo):
     try:
-        return await asyncio.get_running_loop().run_in_executor(_io, prepare)
+        return await asyncio.get_running_loop().run_in_executor(_io, partial(_prepare_demo_plan, request))
     except (ValueError, KeyError, OSError, NotImplementedError, ImportError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @router.post("/apply")
-async def apply_demo(request: ApplyDemo):
-    """Test and robot runs use the same controller, tracker and camera owner."""
+async def apply_demo(request: ApplyDemo, client: Request = None):
+    """Reserve the rollout before the first await so concurrent tabs cannot both start it."""
+    global _pending_rollout
+    if _pending_rollout is not None:
+        raise HTTPException(409, "Another demo is already starting")
+    _pending_rollout = "rollout-" + uuid.uuid4().hex
+    try:
+        return await _start_demo(request, _pending_rollout, client)
+    finally:
+        _pending_rollout = None
+
+
+async def _start_demo(request, identity, client):
     from . import flash_tracking
 
     global _preview_process, _execution_process, _execution_directory
+    deadline = time.monotonic() + _WARM_APPLY_TIMEOUT_S
 
     def prepare():
         from lerobot.policies.flash.demo_execution import PLAN_VERSION
 
         folder = EDITOR_DIR / "plans" / request.plan
         plan = json.loads((folder / "plan.json").read_text())
-        if not is_current(plan):
+        if plan.get("tracking_method") == "mose3":
+            from lerobot.policies.flash.mose3_execution import validate_references
+
+            validate_references(plan, folder)
+            if not plan["stages"]:
+                raise ValueError("MoSE3 Apply needs at least one object-relative stage")
+        elif not is_current(plan):
             raise ValueError("Tracking code changed; rebuild tracking and prepare the demo again")
         if plan.get("version") != PLAN_VERSION:
             raise ValueError("Execution rules changed; prepare the demo again")
@@ -1344,6 +1587,10 @@ async def apply_demo(request: ApplyDemo):
                 fps=camera.get("fps", DEMO_FPS),
                 pipeline_settings=plan["settings"],
                 depth_source=plan["depth_source"],
+                tracking_method=plan.get("tracking_method", "surface"),
+                rgbd_assistance=plan.get("rgbd_assistance", True),
+                mose3_pose_mode=pose_mode_from_options(plan),
+                **plan.get("tracking_options", {}),
             ),
             {
                 "demo_execution": {
@@ -1365,34 +1612,87 @@ async def apply_demo(request: ApplyDemo):
         raise HTTPException(400, str(exc)) from exc
     # Stop only the editor's own camera preview. An unrelated Run is rejected
     # by start_worker instead of being stolen by this page.
-    await stop_preview()
-    identity = "rollout-" + uuid.uuid4().hex
+    warm_process = (
+        _preview_process
+        if camera.tracking_method == "mose3"
+        and _preview_process is run._active_process
+        and _preview_process is not None
+        and _preview_process.returncode is None
+        and run._active_command == flash_tracking.LIVE_COMMAND
+        else None
+    )
+    if warm_process is None:
+        await stop_preview()
+    else:
+        active = run._active_config or {}
+        fields = (
+            "serial",
+            "width",
+            "height",
+            "fps",
+            "tracking_method",
+            "mose3_pose_mode",
+            "mose3_window_images",
+            "retain_visible_frame",
+            "pipeline_settings",
+        )
+        expected = camera.model_dump()
+        if any(active.get(key) != expected[key] for key in fields):
+            raise HTTPException(
+                409, "Camera settings changed. Restart the preview with the selected settings."
+            )
+        if camera.mose3_pose_mode == "rgbd" and active.get("depth_source") != camera.depth_source:
+            raise HTTPException(
+                409, "Depth model changed. Restart the preview with the selected depth model."
+            )
     destination = EDITOR_DIR / "rollouts" / identity
 
     def snapshot():
         import shutil
 
-        folder = Path(extra["demo_execution"]["plan_directory"])
+        folder = Path(prepared_directory)
         atomic_json(
             destination / "run.json",
             {
                 "schema_version": 1,
-                "pipeline_version": PIPELINE_VERSION,
+                "pipeline_version": MOSE3_PIPELINE_VERSION
+                if camera.tracking_method == "mose3"
+                else PIPELINE_VERSION,
                 "id": identity,
                 "name": source["entry"]["name"],
                 "demo_id": source["entry"]["id"],
                 "created_at": time.time(),
                 "state": "running",
                 "outcome": "unknown",
+                "warm_camera": warm_process is not None,
                 "mode": "simulation" if request.simulate else "robot",
             },
         )
-        for name in ("plan.json", "source.json", "reference.npz"):
+        for name in ("plan.json", "source.json"):
             shutil.copyfile(folder / name, destination / name)
+        if (folder / "references").exists():
+            shutil.copytree(folder / "references", destination / "references")
+        if (folder / "reference.npz").exists():
+            shutil.copyfile(folder / "reference.npz", destination / "reference.npz")
 
-    await asyncio.get_running_loop().run_in_executor(_io, snapshot)
+    prepared_directory = extra["demo_execution"]["plan_directory"]
     extra["demo_execution"]["plan_directory"] = str(destination)
     try:
+        await asyncio.get_running_loop().run_in_executor(_io, snapshot)
+        if client is not None and await client.is_disconnected():
+            raise HTTPException(409, "Apply cancelled because the editor disconnected")
+        if warm_process is not None:
+            await _apply_warm_demo(
+                warm_process, camera, extra, prepared_directory, destination, source, client, deadline
+            )
+            _preview_process = _execution_process = warm_process
+            _execution_directory = destination
+            return {
+                "pid": warm_process.pid,
+                "mode": "simulation" if request.simulate else "robot",
+                "rollout": identity,
+                "warm_camera": True,
+            }
         await flash_tracking.start_worker(
             camera,
             module="lerobot.policies.flash.demo_live_worker",
@@ -1416,6 +1716,98 @@ async def apply_demo(request: ApplyDemo):
     }
 
 
+async def _apply_warm_demo(process, camera, extra, prepared_directory, destination, source, client, deadline):
+    """Reuse the inspected worker; only the explicit final command enables motors."""
+    from . import flash_tracking
+
+    worker = flash_tracking._directory
+
+    def read_state():
+        path = worker / "state.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    async def check_pending():
+        if client is not None and await client.is_disconnected():
+            raise HTTPException(409, "Apply cancelled because the editor disconnected")
+        if time.monotonic() >= deadline:
+            raise HTTPException(409, "Objects are not ready. Inspect the stage preview before applying.")
+        if (
+            process is not run._active_process
+            or process.returncode is not None
+            or run._active_command != flash_tracking.LIVE_COMMAND
+        ):
+            raise HTTPException(409, "The camera stopped or another operation started")
+
+    state = await asyncio.get_running_loop().run_in_executor(_io, read_state)
+    warm = state.get("warm_demo") or {}
+    command_id = None
+    if warm.get("plan_directory") == prepared_directory and state.get("status") == "error":
+        raise HTTPException(409, state.get("message") or "Preview tracking failed")
+    if warm.get("plan_directory") != prepared_directory:
+        command_id = "apply-prepare-" + uuid.uuid4().hex
+
+        def selection():
+            plan = json.loads((Path(prepared_directory) / "plan.json").read_text())
+            stage = plan["stages"][0]
+            return {
+                "id": command_id,
+                "action": "demo_preview",
+                "plan_directory": prepared_directory,
+                "bundle": str(Path(prepared_directory) / stage["bundle"]),
+                "prompt": stage["context"]["stage"]["name"],
+                "context": {
+                    **stage["context"],
+                    "demo_id": source["entry"]["id"],
+                    "request_id": command_id,
+                },
+            }
+
+        command = await asyncio.get_running_loop().run_in_executor(_io, selection)
+        await check_pending()
+        process.stdin.write((json.dumps(command) + "\n").encode())
+        await process.stdin.drain()
+    while not (warm.get("plan_directory") == prepared_directory and warm.get("ready")):
+        await check_pending()
+        await asyncio.sleep(0.1)
+        state = await asyncio.get_running_loop().run_in_executor(_io, read_state)
+        if state.get("status") == "error" and (command_id is None or state.get("command_id") == command_id):
+            raise HTTPException(409, state.get("message") or "Preview preparation failed")
+        warm = state.get("warm_demo") or {}
+    config = {
+        **camera.model_dump(),
+        **extra,
+        "history_directory": str(destination / "camera"),
+        "pipeline_version": MOSE3_PIPELINE_VERSION,
+        "warm_camera": True,
+    }
+
+    def snapshot():
+        import os
+
+        atomic_json(destination / "config.json", config)
+        atomic_json(destination / "execution.json", {"state": "starting", "warm_camera": True})
+        if (worker / "output.log").exists():
+            os.link(worker / "output.log", destination / "output.log")
+        if (worker / "config.json").exists():
+            worker_config = json.loads((worker / "config.json").read_text())
+            stream_path = Path(worker_config["history_directory"]) / "camera_streams.json"
+            if stream_path.exists():
+                atomic_json(destination / "camera_streams.json", json.loads(stream_path.read_text()))
+
+    await asyncio.get_running_loop().run_in_executor(_io, snapshot)
+    command = {
+        "id": destination.name,
+        "action": "apply_demo",
+        "directory": str(destination),
+        "setup": {**extra["demo_execution"], "prepared_directory": prepared_directory},
+    }
+    async with run._launch_lock:
+        await check_pending()
+        process.stdin.write((json.dumps(command) + "\n").encode())
+        await process.stdin.drain()
+        run._active_command = flash_tracking.DEMO_RUN_COMMAND
+
+
 @router.get("/execution")
 async def execution():
     def read():
@@ -1423,13 +1815,38 @@ async def execution():
             return {"running": False}
         path = _execution_directory / "execution.json"
         value = json.loads(path.read_text()) if path.exists() else {"state": "starting"}
-        if _execution_process.returncode not in (None, 0) and value.get("state") != "failed":
+        manifest_path = _execution_directory / "run.json"
+        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        warm = manifest.get("warm_camera", False)
+        if (
+            _execution_process.returncode not in (None, 0)
+            and value.get("state") != "failed"
+            and (not warm or manifest.get("state") == "running")
+        ):
             value.update(
                 state="failed", reason="Robot operation exited unexpectedly. See Output for details."
             )
+            atomic_json(path, value)
+            if manifest.get("state") == "running":
+                from lerobot.policies.flash.rollout_recording import finish_run
+
+                finish_run(_execution_directory, state="failed", reason=value["reason"])
+                manifest["state"] = "failed"
+        running = _execution_process.returncode is None and (not warm or manifest.get("state") == "running")
+        if (
+            warm
+            and not running
+            and _execution_process is run._active_process
+            and _execution_process.returncode is None
+        ):
+            from .flash_tracking import LIVE_COMMAND
+
+            run._active_command = LIVE_COMMAND
         return {
             **value,
-            "running": _execution_process.returncode is None,
+            "warm_camera": warm,
+            "mode": value.get("mode", manifest.get("mode")),
+            "running": running,
             "pid": _execution_process.pid,
             "returncode": _execution_process.returncode,
             "log_url": f"/api/run/flash/editor/execution/log?pid={_execution_process.pid}",

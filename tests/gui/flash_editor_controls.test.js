@@ -32,7 +32,8 @@ function editor() {
         return elements.get(id);
     };
     const context = vm.createContext({
-        console, URLSearchParams, setTimeout:()=>0, clearTimeout() {},
+        console, URLSearchParams, AbortSignal, setTimeout:()=>0, clearTimeout() {},
+        crypto:require('node:crypto').webcrypto, drawFlashLive() {},
         window:{addEventListener() {}}, Option:Element,
         document:{getElementById:element, createElement:()=>new Element(), addEventListener() {}},
         // The page loads the live view's script first; the editor shares its state and elements.
@@ -136,7 +137,7 @@ for (const [name, active, label, endpoint, pid] of [
     ['robot', {execution:{running:true, mode:'robot', pid:12}}, 'Stop robot', 'execution/stop', 12],
     ['simulation', {execution:{running:true, mode:'simulation', pid:13}}, 'Stop test run', 'execution/stop', 13],
     ['starting run with no mode yet', {execution:{running:true, state:'starting', pid:17}}, 'Stop run', 'execution/stop', 17],
-    ['finished path', {execution:{running:true, mode:'robot', state:'complete', pid:14}}, 'End run', 'execution/stop', 14],
+    ['finished path', {execution:{running:true, mode:'robot', state:'complete', pid:14}}, 'Stop robot', 'execution/stop', 14],
     ['reset cleanup', {execution:{running:true, mode:'robot', operation:'rest', state:'complete', pid:15}}, 'Stop robot', 'execution/stop', 15],
     ['rebuild', {rebuildPid:16}, 'Cancel tracking', 'cancel-tracking', 16],
     ['camera', {previewRunning:true}, 'Stop camera', 'preview/stop', undefined],
@@ -152,6 +153,7 @@ for (const [name, active, label, endpoint, pid] of [
         assert.equal(h.el('stop').disabled, false);
         assert.equal(h.el('stop').textContent, label);
         await h.context.stopFlashDemo();
+        if(name==='camera')assert.equal(h.requests.shift().url, '/api/run/flash/editor/preview/match');
         assert.equal(h.requests.length, 1);
         assert.equal(h.requests[0].url, '/api/run/flash/editor/'+endpoint);
         assert.equal(h.requests[0].body?.pid, pid);

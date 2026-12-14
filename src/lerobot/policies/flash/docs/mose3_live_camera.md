@@ -52,8 +52,8 @@ disagreement is recorded, not corrected by shifting subsequent predictions.
 
 The rolling history stores frame identity, effective settings and diagnostics.
 The debug publisher exposes the actual input window only while subscribed,
-with bounded thumbnail work. The reference/debug widget and demo-stage matching
-are supplied by the demo-preview integration.
+with bounded thumbnail work. The reference/debug widget shows the actual model inputs in a chronological strip,
+with a switch between displayed landmarks and all valid object queries.
 
 ## Setup
 
@@ -85,3 +85,54 @@ Fit residuals measure consistency of accepted correspondences; they are not
 physical grasp error. A model-motion fallback is a prediction, not a depth
 observation. RGB-D fitting and robot-scale processing assume rigid object motion.
 For the meanings and coordinate systems, see the [tracking glossary](glossary.md#mose3-output-and-pose-processing).
+
+## Demo preview and warm Apply
+
+In the demo editor, select a saved demo from the dropdown. Previous/next selects
+one of its authored keyframes or same-reference ranges. Matching starts when a
+stage is selected; a failed selection leaves the camera running and offers Retry.
+The reference widget expands upward, can be pinned and dragged, and has an
+independent clip player with pause, seek and optional looping.
+
+The demo and live images are segmented for initial correspondence. Equal-size
+crops establish a set of shared point identities. After that match, the initial
+full live image becomes the fixed query. All temporal inputs come from that live
+camera: initial image, optional retained-visible image, and recent images ending
+at the current capture. Demo images never enter the live temporal window.
+
+Selecting a demo prepares its references and robot kinematics without connecting
+motors. Every required object has a persistent session. Stage navigation changes
+which reference is shown; it does not replace those sessions or their points.
+Apply attaches execution and recording to the same camera worker. The first
+metric result must identify the expected reference before a range can execute.
+The existing surface execution path remains separately available.
+
+| Processing  | Recorded preparation and initial match                                   | Live execution                                                          |
+| ----------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| MoSE3 only  | Native model correspondences                                             | Preview only; Apply rejects before connecting motors                    |
+| Robot scale | Initial sensor depth grounds predicted 3D motion                         | Model motion with fixed initial scale; no ongoing depth or segmentation |
+| RGB-D fit   | The selected external-depth provider supplies corresponding image depths | Same tracked-pixel/depth fit, with labelled model-motion fallback       |
+
+FoundationStereo preparation uses the demo's recorded IR pair. It does not use
+current live depth for a recorded image. Missing recorded stereo inputs cause an
+explicit error. Recorded depth is cached per immutable capture and provider, so
+changing stage ranges can reuse unchanged depth images. MoSE3 preparation has its
+own execution protocol and model revision; it does not overwrite surface results.
+The demo's ordinary recorded tracking overlays still describe the surface track.
+
+A completed run captures a short final scene, closes motor execution and finalizes
+its recording automatically. The warm camera and its wrist preview stay open.
+Camera/pose settings are frozen during execution. Retention can change during
+inspection but is frozen for a run. Initial matching and later processing record
+visible support, inliers, residuals, reconstruction disagreement and source labels.
+IK residuals and motor feedback are separate execution evidence.
+
+When metric evidence temporarily becomes unavailable, a solved queue refill is
+kept pending rather than consumed and lost. Execution uses exactly the authored
+action ranges. Lift clearance, virtual waypoints and collision-free transitions
+remain a separate problem: [issue 311](https://github.com/TheWisp/lerobot/issues/311).
+
+Known limits remain: initially rejected landmarks stay rejected for that session;
+model visibility can accept an occluder; and metric consistency is not a measured
+physical grasp error. The regression clip and experimental appearance comparison
+live under `tests/policies/flash`; the appearance gate is not enabled in production.

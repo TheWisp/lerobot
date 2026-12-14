@@ -27,6 +27,68 @@ from tests.mocks.editorrobot import calibrated_profile
 
 
 @pytest.mark.asyncio
+async def test_demo_preview_cannot_select_on_a_robot_run(monkeypatch):
+    from unittest.mock import Mock
+
+    process = SimpleNamespace(returncode=None, stdin=SimpleNamespace(write=Mock(), drain=AsyncMock()))
+    monkeypatch.setattr(flash_editor, "_preview_process", process)
+    monkeypatch.setattr(flash_editor, "_preview_request_id", None)
+    monkeypatch.setattr(run, "_active_process", process)
+    monkeypatch.setattr(run, "_active_command", "lerobot-flash-run-demo")
+    with pytest.raises(HTTPException, match="Start the editor camera"):
+        await flash_editor.preview_match(flash_editor.DemoPreviewRequest(request_id="select", demo_id="demo"))
+    await flash_editor.preview_match(flash_editor.DemoPreviewRequest(request_id="clear"))
+    process.stdin.write.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_clearing_preview_during_reference_preparation_discards_late_selection(monkeypatch, tmp_path):
+    import json
+    from threading import Event
+    from unittest.mock import Mock
+
+    from lerobot.gui.api import flash_tracking
+    from lerobot.policies.flash import demo_preview
+
+    process = SimpleNamespace(returncode=None, stdin=SimpleNamespace(write=Mock(), drain=AsyncMock()))
+    monkeypatch.setattr(flash_editor, "_preview_process", process)
+    monkeypatch.setattr(flash_editor, "_preview_request_id", None)
+    monkeypatch.setattr(run, "_active_process", process)
+    monkeypatch.setattr(run, "_active_command", flash_tracking.LIVE_COMMAND)
+    monkeypatch.setattr(flash_editor, "_read_library", lambda: {"demos": [{"id": "demo", "episode": 0}]})
+    monkeypatch.setattr(flash_editor, "_open_demo", lambda _: object())
+    monkeypatch.setattr(flash_editor, "load_document", lambda *_: (SimpleNamespace(camera="scene"), {}))
+    monkeypatch.setattr(
+        flash_editor,
+        "_read_settings",
+        lambda: flash_editor.EditorSettings(live_tracking_method="mose3", camera="scene"),
+    )
+    entered, release = asyncio.Event(), Event()
+    loop = asyncio.get_running_loop()
+
+    def prepare(*_):
+        loop.call_soon_threadsafe(entered.set)
+        assert release.wait(5)
+        return {"bundle": str(tmp_path / "reference.npz"), "context": {"stage": {"name": "toy"}}}
+
+    monkeypatch.setattr(demo_preview, "prepare_preview", prepare)
+    monkeypatch.setattr(flash_editor, "_prepare_demo_plan", lambda *_, **__: {"plan": "test-plan"})
+    pending = asyncio.create_task(
+        flash_editor.preview_match(flash_editor.DemoPreviewRequest(request_id="old", demo_id="demo"))
+    )
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        await flash_editor.preview_match(flash_editor.DemoPreviewRequest(request_id="clear"))
+    finally:
+        release.set()
+    with pytest.raises(HTTPException, match="Preview selection changed"):
+        await pending
+    assert [json.loads(call.args[0]) for call in process.stdin.write.call_args_list] == [
+        {"id": "clear", "action": "clear"}
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("fault", ["missing", "robot", "camera", "matrix"])
 async def test_uncalibrated_demo_fails_before_hardware_launch(tmp_path, monkeypatch, fault):
     import json
@@ -260,6 +322,7 @@ def test_playback_defaults_to_keyframe_span_without_cutting_recording(gui_page, 
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos button").first.click()
     page.wait_for_function("flashEditor.player?.state().lastPainted === 2")
     expect(page.locator("#flash-editor-time")).to_contain_text("Frame 2 · 10 frames")
@@ -320,6 +383,7 @@ def test_single_keyframe_does_not_freeze_playback(gui_page, episode, tmp_path, r
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.player?.state().lastPainted === 2")
     if remove_key:
@@ -370,6 +434,7 @@ def test_saved_keyframe_references_follow_playback_not_new_key_choice(gui_page, 
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     keys = page.locator("#flash-editor-keys")
     expect(keys).to_contain_text("Keyframe 2")
@@ -426,6 +491,7 @@ def test_editor_ui_edits_real_episode(gui_page, episode):
             assert response.ok
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     for control, schemas in [("robot", "schemas"), ("teleop", "teleop-schemas")]:
         entries = page.request.get(f"{base}/api/robot/{schemas}").json()
         expect(page.locator(f"#flash-editor-{control} option")).to_have_count(len(entries) + 1)
@@ -526,6 +592,7 @@ def test_typed_demo_name_is_an_unsaved_change(gui_page, episode):
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     expect(page.locator("#flash-editor-play")).to_be_enabled(timeout=30_000)
     name, save = page.get_by_label("Demo name", exact=True), page.locator("#flash-editor-save")
@@ -694,7 +761,7 @@ def test_record_stop_auto_opens_episode_in_editor(gui_page, tmp_path, monkeypatc
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
     expect(page.locator("#flash-editor-robot option")).to_have_count(2)
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-camera-settings").click()
     page.locator("#flash-editor-robot").select_option("virtual")
     page.locator("#flash-editor-teleop").select_option("script")
     expect(page.locator("#flash-editor-geometry")).to_have_text("Calibrated: scene")
@@ -768,7 +835,12 @@ def test_record_stop_auto_opens_episode_in_editor(gui_page, tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_saved_setup_drives_recorder_and_camera(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "tracking_method,rgbd_assistance", [("surface", True), ("mose3", True), ("mose3", False)]
+)
+async def test_saved_setup_drives_recorder_and_camera(
+    tmp_path, monkeypatch, tracking_method, rgbd_assistance
+):
     from lerobot.gui.api import flash_tracking, robot as robot_api
 
     robot = calibrated_profile(tmp_path)
@@ -792,7 +864,13 @@ async def test_saved_setup_drives_recorder_and_camera(tmp_path, monkeypatch):
     teleop = {"type": "scripted_bimanual_ee", "fields": {"id": "test"}}
     atomic_json(robot_api.ROBOT_PROFILES_DIR / "robot.json", robot)
     atomic_json(robot_api.TELEOP_PROFILES_DIR / "leader.json", teleop)
-    settings = flash_editor.EditorSettings(robot="robot", teleop="leader", camera="scene")
+    settings = flash_editor.EditorSettings(
+        robot="robot",
+        teleop="leader",
+        camera="scene",
+        live_tracking_method=tracking_method,
+        rgbd_assistance=rgbd_assistance,
+    )
     settings.pipeline_settings["config"]["shape"]["registration"]["backend"] = "open3d_plane"
     settings.pipeline_settings["shared_matching"]["backend"] = "ufm"
     await flash_editor.save_settings(settings)
@@ -803,6 +881,8 @@ async def test_saved_setup_drives_recorder_and_camera(tmp_path, monkeypatch):
 
     async def start(req):
         assert req.serial == "test-serial"
+        assert req.tracking_method == tracking_method
+        assert req.rgbd_assistance == rgbd_assistance
         assert (req.width, req.height, req.fps) == (848, 480, 30)
         assert req.pipeline_settings == settings.pipeline_settings
         run._active_process = started
@@ -1130,6 +1210,7 @@ def test_each_listed_demo_deletes_from_its_own_row(gui_page, episode, no_editor_
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     demos = page.locator("#flash-editor-demos .flash-demo-nav")
     demos.filter(has_text="Demo doomed").click()
     page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
@@ -1202,6 +1283,7 @@ def test_demo_playback_shows_the_cameras_beside_the_tracked_one(gui_page, tmp_pa
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.player?.state().lastPainted >= 0")
 
@@ -1236,6 +1318,7 @@ def test_two_wrist_cameras_each_play_in_a_tile_that_stays_in_view(gui_page, tmp_
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     page.wait_for_function("flashEditor.mode === 'demo' && flashEditor.player?.state().lastPainted >= 0")
 
@@ -1292,6 +1375,7 @@ def test_divider_sizes_the_other_cameras_and_is_remembered(gui_page, tmp_path, n
 
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
     open_demo("Demo wrist")
     divider = page.locator("#flash-editor-cameras-divider")
     expect(divider).to_be_visible()
@@ -1314,6 +1398,7 @@ def test_divider_sizes_the_other_cameras_and_is_remembered(gui_page, tmp_path, n
     open_demo("Demo alone")
     expect(divider).to_be_hidden()
     page.reload()
+    page.locator("#flash-editor-library-toggle").click()
     open_demo("Demo wrist")
     expect(divider).to_be_visible()
     assert width("#flash-editor-cameras") == pytest.approx(cameras + 40, abs=2)

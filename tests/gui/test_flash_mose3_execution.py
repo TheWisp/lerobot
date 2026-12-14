@@ -1,0 +1,404 @@
+"""MoSE3 Apply crosses the editor, worker configuration and runtime tracker boundaries."""
+
+import asyncio
+import json
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+
+import pytest
+from playwright.sync_api import expect
+
+from lerobot.gui.api import flash_editor, flash_tracking, robot as robot_api, run
+from lerobot.policies.flash.demo_document import atomic_json, document_path
+from lerobot.policies.flash.demo_live_worker import ExecutionLoop
+from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
+from tests.policies.flash.test_mose3_execution import make_tracker, mose3_episode, robot  # noqa: F401
+
+
+@pytest.fixture
+def prepared_mose3(mose3_episode, robot, monkeypatch):  # noqa: F811
+    ds, doc = mose3_episode
+    profile = {
+        "type": robot.robot_type,
+        "fields": {"id": robot.id, "geometry_path": str(robot.config.geometry_path)},
+        "cameras": {
+            "camera": {
+                "type": "intelrealsense",
+                "serial_number_or_name": "test",
+                "width": 120,
+                "height": 80,
+                "fps": 30,
+            }
+        },
+        "rest_position": doc.keyframes and {"gripper.pos": 10},
+    }
+    atomic_json(robot_api.ROBOT_PROFILES_DIR / "test.json", profile)
+    atomic_json(
+        flash_editor.EDITOR_DIR / "settings.json",
+        flash_editor.EditorSettings(
+            robot="test",
+            camera="camera",
+            live_tracking_method="mose3",
+            rgbd_assistance=True,
+            depth_source="sensor",
+        ).model_dump(),
+    )
+    atomic_json(
+        flash_editor.EDITOR_DIR / "demos.json",
+        {
+            "recent": None,
+            "demos": [
+                {
+                    "id": "mose3",
+                    "root": str(ds.root),
+                    "episode": 0,
+                    "name": "MoSE3 stages",
+                    "created_at": 1,
+                }
+            ],
+        },
+    )
+    # A separate provider's output must survive preparation byte for byte.
+    folder = document_path(ds, 0).with_suffix("")
+    atomic_json(folder / "latest.json", {"directory": "surface-original"})
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", lambda _: robot)
+    monkeypatch.setattr(flash_editor, "_preview_process", None)
+    monkeypatch.setattr(flash_editor, "_execution_process", None)
+    monkeypatch.setattr(flash_editor, "_tracking_job", None)
+    monkeypatch.setattr(run, "_active_process", None)
+    monkeypatch.setattr(run, "_active_command", None)
+    monkeypatch.setattr(flash_tracking, "_directory", None)
+    return ds, doc
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("assistance", [True, False])
+async def test_apply_writes_mose3_worker_config_and_stage_bundles(
+    prepared_mose3,
+    monkeypatch,
+    robot,  # noqa: F811
+    assistance,
+):
+    ds, _ = prepared_mose3
+    setup = flash_editor._read_settings().model_copy(
+        update={
+            "mose3_window_images": 8,
+            "retain_visible_frame": True,
+            "rgbd_assistance": assistance,
+            "mose3_pose_mode": "rgbd" if assistance else "model",
+        }
+    )
+    await flash_editor.save_settings(setup)
+    original = (document_path(ds, 0).with_suffix("") / "latest.json").read_bytes()
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    launches = []
+
+    async def launch(args, command, config, extra_env=None, output_log=None):
+        launches.append((args, command, config))
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+        monkeypatch.setattr(run, "_active_command", command)
+
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(run, "_launch_subprocess", launch)
+    monkeypatch.setattr(robot_api, "release_preview_cameras", lambda: None)
+    applied = await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=result["plan"]))
+    folder = flash_editor.EDITOR_DIR / "rollouts" / applied["rollout"]
+    config = json.loads((folder / "config.json").read_text())
+    plan_folder = Path(config["demo_execution"]["plan_directory"])
+    plan = json.loads((plan_folder / "plan.json").read_text())
+    assert config["tracking_method"] == "mose3" and config["rgbd_assistance"] == assistance
+    assert launches[0][1] == flash_tracking.DEMO_RUN_COMMAND
+    assert "lerobot.policies.flash.demo_live_worker" in launches[0][0]
+    loop = None
+    tracker = make_tracker(plan, plan_folder, lambda: loop.current_keyframe() if loop else None)
+    loop = ExecutionLoop(plan, robot, folder, Event(), simulate=True)
+    try:
+        assert isinstance(tracker, MoSE3RunTracker)
+        assert len(tracker.plan["stages"]) == 2
+        assert tracker.graph.needs("depth") == assistance
+        assert tracker.graph.needs("current_mask") == assistance
+        assert tracker.window_images == config["mose3_window_images"] == 8
+        assert tracker.strategy == "visible_memory" and config["retain_visible_frame"]
+        assert (document_path(ds, 0).with_suffix("") / "latest.json").read_bytes() == original
+    finally:
+        tracker.close()
+        loop.close()
+
+
+def test_apply_button_uses_mose3_without_rebuilding_surface(gui_page, prepared_mose3, monkeypatch):
+    launches = []
+
+    async def launch(args, command, config, extra_env=None, output_log=None):
+        launches.append((args, command, config))
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+        monkeypatch.setattr(run, "_active_command", command)
+
+    monkeypatch.setattr(run, "_launch_subprocess", launch)
+    monkeypatch.setattr(robot_api, "release_preview_cameras", lambda: None)
+    page = gui_page
+    requests, errors = [], []
+    page.on("request", lambda request: requests.append(request.url))
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-live-depth-assistance").select_option("native")
+    page.wait_for_function("!flashLive.optionsPending")
+    page.locator("#flash-editor-apply-demo").select_option("mose3")
+    page.locator("#flash-editor-apply").click()
+    expect(page.locator("#flash-editor-status")).to_contain_text("no robot-scale pose")
+    assert not launches
+    page.locator("#flash-live-depth-assistance").select_option("model")
+    page.wait_for_function("!flashLive.optionsPending")
+    page.locator("#flash-live-mose3-window").select_option("8")
+    page.wait_for_function("!flashLive.optionsPending")
+    page.locator("#flash-live-context-strategy").select_option("visible_memory")
+    page.wait_for_function("flashEditor.setup.retain_visible_frame")
+    page.locator("#flash-editor-apply-demo").select_option("mose3")
+    page.locator("#flash-editor-apply").click()
+    expect(page.locator("#flash-editor-execution")).to_have_text("Robot · starting")
+    assert len(launches) == 1
+    config = json.loads((flash_tracking._directory / "config.json").read_text())
+    assert config["mose3_window_images"] == 8 and config["retain_visible_frame"]
+    assert config["rgbd_assistance"] is False and config["depth_source"] == "sensor"
+    assert config["mose3_pose_mode"] == "model"
+    assert not any(url.endswith("/editor/track") for url in requests)
+    assert not errors
+    monkeypatch.setattr(run, "_active_process", None)
+
+
+@pytest.mark.asyncio
+async def test_native_apply_is_rejected_before_worker_or_robot(prepared_mose3, monkeypatch):
+    setup = flash_editor._read_settings().model_copy(
+        update={"mose3_pose_mode": "native", "rgbd_assistance": False}
+    )
+    await flash_editor.save_settings(setup)
+    from fastapi import HTTPException
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Native preview must not construct a robot for Apply")
+
+    monkeypatch.setattr(robot_api, "_make_robot_from_profile", forbidden)
+    with pytest.raises(HTTPException, match="no robot-scale pose"):
+        await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    with pytest.raises(HTTPException, match="no robot-scale pose"):
+        await flash_tracking.start_worker(
+            flash_tracking.TrackingStart(tracking_method="mose3", mose3_pose_mode="native"),
+            command=flash_tracking.DEMO_RUN_COMMAND,
+            module="lerobot.policies.flash.demo_live_worker",
+            extra={"demo_execution": {"plan_directory": "unused"}},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["native", "model", "rgbd"])
+async def test_warm_preview_apply_retains_point_identity_and_finishes_without_closing_tracker(
+    prepared_mose3,
+    robot,  # noqa: F811
+    monkeypatch,
+    tmp_path,
+    mode,
+):
+    from dataclasses import replace
+    from time import perf_counter, sleep
+
+    from lerobot.policies.flash.appearance import Sam3MaskSource
+    from lerobot.policies.flash.demo_tracking import DemoFrames
+    from lerobot.policies.flash.mose3_input_debug import MoSE3InputDebug
+    from lerobot.policies.flash.warm_demo import WarmDemo
+    from tests.policies.flash.test_mose3_demo_preview import IdentityImageModel
+    from tests.policies.flash.test_mose3_execution import MaskAdapter
+
+    ds, doc = prepared_mose3
+    settings = flash_editor._read_settings().model_copy(
+        update={"mose3_pose_mode": mode, "rgbd_assistance": mode == "rgbd"}
+    )
+    await flash_editor.save_settings(settings)
+    prepared = flash_editor._prepare_demo_plan(flash_editor.PrepareDemo(id="mose3"), allow_native=True)
+    folder = flash_editor.EDITOR_DIR / "plans" / prepared["plan"]
+    source = json.loads((folder / "source.json").read_text())
+    plan = json.loads((folder / "plan.json").read_text())
+    debug = MoSE3InputDebug(tmp_path)
+    warm = WarmDemo(tmp_path, debug)
+    masks = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: MaskAdapter())
+    tracker = warm.select(folder, plan["stages"][0]["context"], masks, IdentityImageModel(), None)
+    frame = replace(
+        next(iter(DemoFrames(ds, 0, doc))),
+        frame_id=100,
+        source_time_s=perf_counter(),
+        available_time_s=perf_counter(),
+    )
+    row, _, _ = tracker.step(frame)
+    original_session = tracker.sessions["object_1"]
+    original_identity = original_session.model_query.clone()
+    assert warm.select(folder, plan["stages"][-1]["context"], masks, tracker.model, None) is tracker
+    run_folder = tmp_path / "rollout"
+    run_folder.mkdir()
+    atomic_json(run_folder / "run.json", {"state": "running"})
+    setup = {
+        "prepared_directory": str(folder),
+        "robot": source["profile"],
+        "camera": "camera",
+        "simulate": True,
+        "queue_actions": 6,
+    }
+    try:
+        if mode == "native":
+            assert row["objects"]["object_1"]["pose"] is None
+            with pytest.raises(ValueError, match="no robot-scale pose"):
+                warm.start(run_folder, setup, settings.model_dump())
+            return
+        # Cross the actual Apply endpoint and serialized worker command before
+        # handing the command to the persistent camera lifecycle.
+        commands = []
+
+        class Input:
+            def write(self, value):
+                commands.append(json.loads(value))
+
+            async def drain(self):
+                pass
+
+        process = SimpleNamespace(pid=876, returncode=None, stdin=Input())
+        monkeypatch.setattr(run, "_active_process", process)
+        monkeypatch.setattr(run, "_active_command", flash_tracking.LIVE_COMMAND)
+        monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+        monkeypatch.setattr(flash_editor, "_preview_process", process)
+        monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+        active_config = flash_tracking.TrackingStart(
+            serial="test",
+            width=120,
+            height=80,
+            fps=30,
+            tracking_method="mose3",
+            mose3_pose_mode=mode,
+            rgbd_assistance=mode == "rgbd",
+            depth_source="sensor",
+            pipeline_settings=plan["settings"],
+            **plan["tracking_options"],
+        ).model_dump()
+        monkeypatch.setattr(run, "_active_config", active_config)
+        atomic_json(
+            tmp_path / "config.json",
+            {
+                **active_config,
+                "history_directory": str(tmp_path / "camera"),
+            },
+        )
+        atomic_json(
+            tmp_path / "state.json",
+            {
+                "status": "tracking",
+                "warm_demo": {"plan_directory": str(folder), "ready": True},
+            },
+        )
+        applied = await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=prepared["plan"], simulate=True))
+        assert applied["warm_camera"] and applied["pid"] == process.pid
+        assert len(commands) == 1 and commands[0]["action"] == "apply_demo"
+        command = commands[0]
+        run_folder = Path(command["directory"])
+        warm.start(run_folder, command["setup"], settings.model_dump())
+        assert warm.active
+        deadline = perf_counter() + 12
+        i = 101
+        while warm.active and perf_counter() < deadline:
+            frame = replace(frame, frame_id=i, source_time_s=perf_counter(), available_time_s=perf_counter())
+            row, _, _ = tracker.step(frame)
+            warm.observe(frame, row)
+            warm.poll()
+            i += 1
+            sleep(0.01)
+        assert not warm.active
+        assert json.loads((run_folder / "run.json").read_text())["state"] == "complete"
+        assert tracker.sessions["object_1"] is original_session
+        assert original_session.model_query.equal(original_identity)
+        assert (run_folder / "mose3-identity-object_1.npz").is_file()
+        assert tracker.step(
+            replace(frame, frame_id=i, source_time_s=perf_counter(), available_time_s=perf_counter())
+        )[0]["objects"]
+        robot.connect.assert_not_called()
+        robot.send_action.assert_not_called()
+    finally:
+        warm.close()
+        tracker.close()
+        debug.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", [False, True])
+async def test_camera_exit_only_fails_a_run_that_was_still_active(tmp_path, monkeypatch, terminal):
+    directory = tmp_path / "rollout"
+    initial = "complete" if terminal else "running"
+    atomic_json(directory / "run.json", {"state": initial, "warm_camera": True, "mode": "robot"})
+    atomic_json(directory / "execution.json", {"state": "complete" if terminal else "moving"})
+    original = (directory / "run.json").read_bytes()
+    monkeypatch.setattr(flash_editor, "_execution_process", SimpleNamespace(pid=87, returncode=1))
+    monkeypatch.setattr(flash_editor, "_execution_directory", directory)
+    for _ in range(2):
+        result = await flash_editor.execution()
+        assert not result["running"]
+        assert result["state"] == ("complete" if terminal else "failed")
+    if terminal:
+        assert (directory / "run.json").read_bytes() == original
+    else:
+        assert json.loads((directory / "run.json").read_text())["state"] == "failed"
+        assert json.loads((directory / "execution.json").read_text())["state"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", ["disconnect", "timeout", "other_owner"])
+async def test_warm_apply_reserves_one_run_and_cancels_before_dispatch(
+    prepared_mose3, monkeypatch, tmp_path, cancel
+):
+    from fastapi import HTTPException
+
+    plan = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    request = flash_editor.ApplyDemo(plan=plan["plan"], simulate=True)
+    folder = flash_editor.EDITOR_DIR / "plans" / plan["plan"]
+    sent = []
+    matching, resume = asyncio.Event(), asyncio.Event()
+
+    class Channel:
+        def write(self, raw):
+            sent.append(json.loads(raw)["action"])
+
+        async def drain(self):
+            matching.set()
+            await resume.wait()
+
+    async def start(camera):
+        monkeypatch.setattr(run, "_active_config", camera.model_dump())
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=11, returncode=None, stdin=Channel()))
+        monkeypatch.setattr(run, "_active_command", flash_tracking.LIVE_COMMAND)
+        monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+
+    async def disconnected():
+        return cancel == "disconnect" and resume.is_set()
+
+    monkeypatch.setattr(flash_tracking, "start", start)
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(flash_editor, "_execution_directory", None)
+    clock = SimpleNamespace(
+        monotonic=lambda: 100.0 if cancel == "timeout" and resume.is_set() else 0.0,
+        time=flash_editor.time.time,
+    )
+    monkeypatch.setattr(flash_editor, "time", clock)
+    await flash_editor.preview()
+    client = SimpleNamespace(is_disconnected=disconnected)
+    first = asyncio.create_task(flash_editor.apply_demo(request, client))
+    try:
+        await asyncio.wait_for(matching.wait(), timeout=5)
+        assert [r["state"] for r in await flash_editor.rollouts()] == ["running"]
+        with pytest.raises(HTTPException, match="already starting"):
+            await asyncio.wait_for(flash_editor.apply_demo(request), timeout=2)
+        atomic_json(tmp_path / "state.json", {"warm_demo": {"plan_directory": str(folder), "ready": True}})
+        if cancel == "other_owner":
+            run._active_command = flash_tracking.DEMO_RUN_COMMAND
+    finally:
+        resume.set()
+        with pytest.raises(HTTPException) as refused:
+            await first
+    assert refused.value.status_code == 409
+    assert sent == ["demo_preview"]
+    assert [r["state"] for r in await flash_editor.rollouts()] == ["failed"]
+    assert flash_editor._pending_rollout is None

@@ -48,6 +48,7 @@ class TrackingStart(BaseModel):
     retain_visible_frame: bool = False
     mose3_window_images: Literal[4, 8] = 4
     pipeline_settings: dict | None = None
+    other_cameras: dict = Field(default_factory=dict)
     serial: str = ""
     width: int = Field(default=1280, gt=0)
     height: int = Field(default=720, gt=0)
@@ -233,7 +234,12 @@ async def start_worker(
     from . import run
 
     if req.tracking_method == "mose3" and command != LIVE_COMMAND:
-        raise HTTPException(400, "MoSE3 execution requires a prepared demo")
+        if command != DEMO_RUN_COMMAND or module != "lerobot.policies.flash.demo_live_worker":
+            raise HTTPException(400, "MoSE3 execution requires a prepared demo")
+        if not (extra or {}).get("demo_execution"):
+            raise HTTPException(400, "MoSE3 robot execution requires a prepared demo")
+        if req.mose3_pose_mode == "native":
+            raise HTTPException(400, "MoSE3 only has no robot-scale pose; choose robot scale or RGB-D fit")
     if req.tracking_method == "surface":
         backend = req.pipeline_settings["config"]["shape"]["registration"]["backend"]
         await _check_registration_backend(backend)

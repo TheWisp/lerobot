@@ -195,3 +195,48 @@ def test_an_image_read_late_because_this_process_stalled_is_still_recorded(tmp_p
     journal.close()
     assert read_index(tmp_path / "wrist") == [(7, camera.latest_timestamp)]
     assert "camera.recording_failed" not in [e["kind"] for e in events(tmp_path)]
+
+
+def test_preview_stays_bounded_and_two_runs_share_the_same_camera(tmp_path, numbered_cameras):
+    from lerobot.policies.flash.warm_demo import WarmDemo
+
+    preview = tmp_path / "preview"
+    captures = open_other_cameras(
+        profile(wrist=wrist()), "overhead", preview, preview=True, log=lambda *a, **k: None
+    )
+    capture = captures[0]
+    warm = WarmDemo(preview, SimpleNamespace(set_recording_directory=lambda _: None))
+    warm.preview_recordings = captures
+
+    def wait_for(check):
+        deadline = time.perf_counter() + 5
+        while not check() and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        assert check()
+
+    try:
+        wait_for(lambda: (preview / FOLDER / "wrist" / "latest.json").exists())
+        for name in ["first", "second"]:
+            directory = tmp_path / name
+            journal = RunJournal(directory)
+            capture.begin_recording(directory / FOLDER / "wrist", journal)
+            wait_for(lambda directory=directory: len(read_index(directory / FOLDER / "wrist")) > 5)
+            warm.recordings = captures.copy()
+            warm.finish()
+            journal.close()
+            saved = read_index(directory / FOLDER / "wrist")
+            assert saved
+            assert capture.camera.is_connected and capture._thread.is_alive()
+            last = capture._last
+            wait_for(lambda last=last: capture._last > last + 3)
+            assert read_index(directory / FOLDER / "wrist") == saved
+            assert [e["kind"] for e in events(directory)] == [
+                "camera.recording_started",
+                "camera.recording_finished",
+            ]
+        capture.close()
+        assert {p.name for p in (preview / FOLDER / "wrist").iterdir()} == {"latest.jpg", "latest.json"}
+        assert not (preview / FOLDER / "wrist" / "images.jsonl").exists()
+    finally:
+        capture.close()
+    assert not capture.camera.is_connected

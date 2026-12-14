@@ -43,3 +43,7 @@ tests/policies/flash/fixtures/controller_visibility_recovery_*.npz filter=lfs di
 tests/policies/flash/fixtures/motion_recovery_20261117/*.npz filter=lfs diff=lfs merge=lfs -text
 # Recorded depth and masks of a still gamepad under the arm (its video is LFS through *.mp4).
 tests/policies/flash/fixtures/pregrasp_drift_*/*.npz filter=lfs diff=lfs merge=lfs -text
+
+# Recorded MoSE3 occlusion input and prediction checkpoints.
+tests/policies/flash/fixtures/mose3_ring_occlusion/*.mkv filter=lfs diff=lfs merge=lfs -text
+tests/policies/flash/fixtures/mose3_ring_occlusion/*.npz filter=lfs diff=lfs merge=lfs -text

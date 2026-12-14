@@ -475,6 +475,7 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     page.wait_for_function("flashLive.processed === 43 && flashLive.frame?.frame_id === 43")
     assert page.evaluate("flashLive.frame.frame_id") == 43
     assert page.evaluate("flashLive.packet.frame") == 43
+    page.locator("#flash-editor-view-options > summary").click()
     assert page.locator("#flash-live-group-count").inner_text() == "2 groups · 1 shown"
     # Measured group wireframe is drawn without point marks.
     assert page.evaluate(
@@ -482,6 +483,7 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     ) != [70, 70, 70, 255]
     page.locator('#flash-live-groups button[data-mode="all"]').click()
     assert page.locator("#flash-live-group-count").inner_text() == "2 groups · 2 shown"
+    page.locator("#flash-editor-view-options > summary").click()
     assert page.evaluate(
         "Array.from(document.getElementById('flash-live-image').getContext('2d').getImageData(78,25,1,1).data)"
     ) != [70, 70, 70, 255]  # The hidden member stays in its faint wireframe.
@@ -490,7 +492,7 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     ) == [70, 70, 70, 255]  # No standalone square point marker.
     assert (
         "block: lost — Fit protrudes into measured empty space"
-        in page.locator("#flash-live-objects").inner_text()
+        in page.locator("#flash-live-objects").text_content()
     )
     # The visible image must be the processed packet's pixels despite preview 99.
     assert page.evaluate(
@@ -499,17 +501,22 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     page.locator('#flash-live-view-mode button[data-mode="3d"]').click()
     page.wait_for_function("flashLive.viewer !== null")
     assert page.locator("#flash-live-scene").is_visible()
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=true")
     assert page.locator("#flash-live-camera-view").is_visible()
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=false")
     page.locator('#flash-live-view-mode button[data-mode="2d"]').click()
     assert page.locator("#flash-live-image").is_visible()
     assert not page.locator("#flash-live-camera-view").is_visible()
     state["preview"] = {**displayed, "frame_id": 99}
     state["estimate"] = {"status": "error", "message": "small_gicp is unavailable"}
-    page.wait_for_timeout(400)
-    assert page.evaluate("flashLive.packet?.frame === 43 && flashLive.frame?.frame_id === 43")
-    page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    # The editor keeps the camera moving on errors and clears the stale fit.
     page.wait_for_function("flashLive.packet === null && flashLive.frame?.frame_id === 99")
-    assert "small_gicp is unavailable" in page.locator("#flash-live-status").inner_text()
+    assert page.evaluate("flashLive.overlay === null && flashLive.streamMode === 'processed'")
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=true")
+    page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=false")
+    page.wait_for_function("flashLive.packet === null && flashLive.frame?.frame_id === 99")
+    assert "small_gicp is unavailable" in page.locator("#flash-live-status").text_content()
 
     # A restarted camera has smaller IDs. Its actual pixels must replace the
     # old image and the click must reach the worker with the new frame identity.
@@ -524,7 +531,9 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     assert page.locator("#flash-live-image").evaluate(
         "c=>Array.from(c.getContext('2d').getImageData(20,20,1,1).data)"
     ) == pytest.approx([20, 180, 30, 255], abs=3)
+    page.locator("#flash-editor-view-options > summary").click()
     page.locator('#flash-live-stream-mode button[data-mode="processed"]').click()
+    page.locator("#flash-editor-view-options > summary").click()
     page.wait_for_function("flashLive.frame?.frame_id === 2")
     page.locator("#flash-live-pick").click()
     page.locator("#flash-live-image").click()
@@ -743,7 +752,8 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     page.route("**/api/run/flash/tracking/control", control)
     page.locator('.tab[data-tab="flash"]').click()
     page.locator("#flash-source-editor").click()
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-live-matching").wait_for()
+    page.locator("#flash-editor-camera-settings").click()
     dialog = page.locator("#flash-editor-settings-dialog")
     dialog.wait_for()
     assert page.locator("#flash-editor-matcher").input_value() == "small_gicp"
@@ -769,7 +779,7 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     page.wait_for_function("flashEditor.setup.depth_source==='lite_any_stereo_v2_m'")
     page.locator("#flash-editor-start").click()
     page.wait_for_function("flashLive.running")
-    assert submitted, page.locator("#flash-live-status").inner_text()
+    assert submitted, page.locator("#flash-live-status").text_content()
     assert submitted[-1].serial == "test"
     assert submitted[-1].history_seconds == flash_tracking.TrackingStart().history_seconds
     assert (submitted[-1].width, submitted[-1].height) == (848, 480)
@@ -791,7 +801,7 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     page.wait_for_function(
         "flashLive.running && !document.getElementById('flash-live-depth-spatial').disabled"
     )
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-camera-settings").click()
     page.locator(".flash-live-depth-processing summary").click()
     page.locator("#flash-live-depth-spatial").check()
     page.wait_for_function(
@@ -848,7 +858,7 @@ def test_history_scrub_save_and_reload_use_retained_evidence(gui_page):
     delayed[0].fulfill(body=read_packet(recent, 0), content_type="application/octet-stream")
     page.wait_for_timeout(100)
     assert page.evaluate("flashLive.packet.result.frame") == 1
-    assert "test: lost" in page.locator("#flash-live-objects").inner_text()
+    assert "test: lost" in page.locator("#flash-live-objects").text_content()
     page.locator("#flash-live-history-menu summary").click()
     page.locator("#flash-live-save-history").click()
     page.wait_for_function("document.getElementById('flash-live-recording').value.startsWith('saved-')")
@@ -867,7 +877,9 @@ def test_history_scrub_save_and_reload_use_retained_evidence(gui_page):
     assert page.evaluate("flashLive.episodePlayer.metrics.painted.length") > 0
     page.locator('#flash-live-view-mode button[data-mode="3d"]').click()
     page.wait_for_function("flashLive.viewer !== null")
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=true")
     assert page.locator("#flash-live-camera-view").is_visible()
+    page.locator("#flash-editor-view-options").evaluate("e=>e.open=false")
     page.locator("#flash-live-history-menu summary").click()
     page.get_by_role("button", name="Delete recording", exact=False).click()
     page.wait_for_function("document.getElementById('flash-live-recording').value === 'recent'")

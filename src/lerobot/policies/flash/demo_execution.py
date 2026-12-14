@@ -26,7 +26,7 @@ from .observations import RGBDFrame
 from .pipeline_version import PIPELINE_VERSION
 from .surface_kalman import PoseKalmanFilter
 
-PLAN_VERSION = 2
+PLAN_VERSION = 4
 POSE_AVAILABLE = {"initialized", "observed_candidate", "predicted"}
 
 
@@ -50,20 +50,7 @@ def load_reference(path, roles, *, frame_id=0, time_s=0.0, calibration_version="
 
 
 def compile_demo(dataset, episode, document, tracking_directory: Path, robot, camera_name):
-    if not document.keyframes:
-        raise ValueError("Mark at least one keyframe before applying the demo")
-    if dataset.fps != DEMO_FPS:
-        raise ValueError(
-            f"This demo was recorded at {dataset.fps} fps; FLASH replays demos at {DEMO_FPS} fps. "
-            f"Record it again at {DEMO_FPS} fps."
-        )
-    if dataset.meta.info.robot_geometry != robot.geometry.to_dict():
-        raise ValueError("Demo and selected robot geometry differ; use the robot that recorded this demo")
-    model = robot.cartesian_model()
-    if dataset.meta.info.robot_cartesian != model.description():
-        raise ValueError("Demo is missing matching robot joint units. Record a new demo with this setup.")
-    if document.camera != f"observation.images.{camera_name}":
-        raise ValueError("The selected camera differs from the demo camera")
+    model = validate_demo(dataset, document, robot, camera_name)
     inputs = json.loads((tracking_directory / "input.json").read_text())
     status = json.loads((tracking_directory / "status.json").read_text())
     if status["state"] != "complete":
@@ -81,6 +68,55 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
     if not (tracking_directory / "reference.npz").exists():
         raise ValueError("Track this demo again to save its object reference")
     load_reference(tracking_directory / "reference.npz", [obj.id for obj in document.objects])
+    from .demo_preview import demo_stages
+
+    references = {}
+    for stage in demo_stages(document):
+        if stage["reference"] == "world":
+            continue
+        packet = json.loads((tracking_directory / "frames" / f"{stage['start']:06d}.json").read_text())
+        evidence = packet["objects"][stage["reference"]]
+        if evidence["status"] not in POSE_AVAILABLE or evidence["pose"] is None:
+            raise ValueError(
+                f"Range starting at frame {stage['start']}: {stage['reference']} has no usable pose"
+            )
+        references[stage["start"]] = evidence
+    return compile_actions(
+        dataset,
+        episode,
+        document,
+        robot,
+        camera_name,
+        model,
+        references,
+        {
+            "tracking_method": "surface",
+            "settings": inputs["settings"],
+            "depth_source": inputs["depth_source"],
+        },
+    )
+
+
+def validate_demo(dataset, document, robot, camera_name):
+    if not document.keyframes:
+        raise ValueError("Mark at least one keyframe before applying the demo")
+    if dataset.fps != DEMO_FPS:
+        raise ValueError(
+            f"This demo was recorded at {dataset.fps} fps; FLASH replays demos at {DEMO_FPS} fps. "
+            f"Record it again at {DEMO_FPS} fps."
+        )
+    if dataset.meta.info.robot_geometry != robot.geometry.to_dict():
+        raise ValueError("Demo and selected robot geometry differ; use the robot that recorded this demo")
+    model = robot.cartesian_model()
+    if dataset.meta.info.robot_cartesian != model.description():
+        raise ValueError("Demo is missing matching robot joint units. Record a new demo with this setup.")
+    if document.camera != f"observation.images.{camera_name}":
+        raise ValueError("The selected camera differs from the demo camera")
+    return model
+
+
+def compile_actions(dataset, episode, document, robot, camera_name, model, references, tracking):
+    """Compile fixed stage-entry coordinates supplied by the selected tracker."""
     base_from_camera = np.asarray(robot.geometry.to_dict()["cameras"][camera_name]["T_base_cam"])
     first, _ = dataset.episode_rows(episode)
     state_names = dataset.meta.features["observation.state"]["names"]
@@ -102,12 +138,7 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
             reference_frame = key.frame
             reference, reference_status = np.eye(4), "world"
             if key.reference != "world":
-                packet = json.loads((tracking_directory / "frames" / f"{key.frame:06d}.json").read_text())
-                evidence = packet["objects"][key.reference]
-                if evidence["status"] not in POSE_AVAILABLE or evidence["pose"] is None:
-                    raise ValueError(
-                        f"Range starting at frame {key.frame}: {key.reference} has no usable pose"
-                    )
+                evidence = references[key.frame]
                 reference = base_from_camera @ transform(evidence["pose"])
                 reference_status = evidence["status"]
         gripper = float(action[model.gripper])
@@ -132,6 +163,11 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
                 "reference": key.reference,
                 "reference_frame": reference_frame,
                 "reference_status": reference_status,
+                **(
+                    {"reference_key": references[reference_frame]["reference_key"]}
+                    if key.reference != "world" and "reference_key" in references[reference_frame]
+                    else {}
+                ),
                 "label": key.label,
                 "reference_from_tool": (np.linalg.inv(reference) @ tool).tolist(),
                 "demo_base_from_reference": reference.tolist(),
@@ -151,8 +187,7 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
         "robot_cartesian": model.description(),
         "base_from_camera": base_from_camera.tolist(),
         "keyframes": keys,
-        "settings": inputs["settings"],
-        "depth_source": inputs["depth_source"],
+        **tracking,
     }
 
 
@@ -305,18 +340,35 @@ def _solve_robot_ik(model, seed_deg, target, gripper):
     return np.asarray([solved[name] for name in model.joint_names]) / model.units_per_degree
 
 
-def _reference_for_range(plan, first, observations):
+def reference_available(plan, first, observed, *, now):
+    if first["reference"] == "world":
+        return True
+    if not observed or observed.get("pose") is None:
+        return False
+    if plan.get("tracking_method") == "mose3":
+        return (
+            observed.get("status") in {"depth_supported", "metric_prediction"}
+            and observed.get("reference_key") == first["reference_key"]
+            and observed.get("diagnostics", {}).get("action_eligible") is True
+            and (now is None or 0 <= now - observed.get("source_time_s", -float("inf")) <= 1.0)
+        )
+    return observed.get("status") in POSE_AVAILABLE
+
+
+def _reference_for_range(plan, first, observations, now):
     role = first["reference"]
     if role == "world":
         return np.eye(4), None
     observed = observations.get(role)
-    if not observed or observed.get("pose") is None or observed.get("status") not in POSE_AVAILABLE:
+    if not reference_available(plan, first, observed, now=now):
         raise ValueError(f"{role} needs a pose before this range")
     reference = np.asarray(plan["base_from_camera"]) @ transform(observed["pose"])
     evidence = {
         "reference": role,
         "reference_frame": first["reference_frame"],
         "status": observed["status"],
+        "reference_key": observed.get("reference_key"),
+        "tracking_method": plan.get("tracking_method", "surface"),
         "source_time_s": observed.get("source_time_s"),
         "source_frame_id": observed.get("source_frame_id"),
         "available_time_s": observed.get("available_time_s"),
@@ -393,7 +445,7 @@ def plan_demo_range(
     first = keys[index]
     end = prepared.range_ends[index]
     range_keys = keys[index:end]
-    reference, evidence = _reference_for_range(plan, first, observations)
+    reference, evidence = _reference_for_range(plan, first, observations, now)
     if evidence is not None:
         evidence["planned_at_s"] = now
     first_target = reference @ prepared.reference_tools[index]

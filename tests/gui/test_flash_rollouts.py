@@ -176,3 +176,43 @@ async def test_rollout_serves_the_other_camera_images_it_lists_and_nothing_else(
         with pytest.raises(HTTPException) as refused:
             await flash_editor.rollout_other_camera_image(identity, name, number)
         assert refused.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active", [False, True])
+async def test_reset_releases_idle_warm_camera_but_never_interrupts_execution(tmp_path, monkeypatch, active):
+    from fastapi import HTTPException
+
+    from lerobot.gui.api import robot
+
+    folder = tmp_path / "rollout"
+    atomic_json(folder / "run.json", {"state": "running" if active else "complete", "warm_camera": True})
+    process = SimpleNamespace(pid=501, returncode=None)
+    monkeypatch.setattr(flash_editor, "_preview_process", process)
+    monkeypatch.setattr(flash_editor, "_execution_process", process)
+    monkeypatch.setattr(flash_editor, "_execution_directory", folder)
+    monkeypatch.setattr(run, "_active_process", process)
+    monkeypatch.setattr(run, "_active_command", flash_tracking.LIVE_COMMAND)
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(flash_editor, "_profiles", lambda *a, **k: ({"rest_position": {"joint": 0}}, None))
+    monkeypatch.setattr(robot, "release_preview_cameras", lambda: None)
+
+    async def stop():
+        process.returncode = 0
+        run._active_process = None
+
+    async def launch(*a, **k):
+        run._active_process = SimpleNamespace(pid=502, returncode=None)
+
+    stop_call, launch_call = AsyncMock(side_effect=stop), AsyncMock(side_effect=launch)
+    monkeypatch.setattr(run, "stop_process", stop_call)
+    monkeypatch.setattr(run, "_launch_subprocess", launch_call)
+    if active:
+        with pytest.raises(HTTPException, match="already running"):
+            await flash_editor.return_to_rest()
+        stop_call.assert_not_called()
+        launch_call.assert_not_called()
+    else:
+        assert (await flash_editor.return_to_rest())["pid"] == 502
+        stop_call.assert_awaited_once()
+        launch_call.assert_awaited_once()

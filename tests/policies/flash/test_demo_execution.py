@@ -1187,3 +1187,62 @@ def test_stage_entry_and_camera_replan_preserve_commanded_grip(robot, tmp_path, 
         assert all(direction * (b - a) >= -1e-9 for a, b in zip(commands, commands[1:], strict=False))
     finally:
         loop._planner.shutdown(wait=True)
+
+
+def test_refill_waits_for_metric_evidence_without_skipping_demo_samples(robot, tmp_path):
+    from copy import deepcopy
+
+    plan = plan_for(robot)
+    plan.update(tracking_method="mose3", demo_motion_resolved=True)
+    first = plan["keyframes"][0]
+    first["reference_key"] = "stage-reference"
+    plan["keyframes"] = [dict(deepcopy(first), frame=i) for i in range(12)]
+    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    loop._motor = SimpleNamespace(metrics=SimpleNamespace(ticks=0))
+
+    def visible():
+        return {
+            "object_1": {
+                "status": "depth_supported",
+                "pose": np.eye(4).tolist(),
+                "reference_key": "stage-reference",
+                "source_time_s": perf_counter(),
+                "diagnostics": {"action_eligible": True},
+            }
+        }
+
+    issued_frames = []
+
+    def drain():
+        for _ in loop._queue.snapshot().pending:
+            tick = loop._motor.metrics.ticks
+            command, _ = loop._queue.take(tick)
+            loop._queue.note_issued(command.action)
+            loop._record_receipt(SimpleNamespace(requested=command, dispatched_s=1 + tick / 30))
+            loop._motor.metrics.ticks += 1
+            if command.interval.startswith("demo:"):
+                issued_frames.append(int(command.interval.removeprefix("demo:")))
+
+    try:
+        loop.observations = visible()
+        loop._submit()
+        loop._future.result(timeout=5)
+        loop._publish_ready()
+        drain()
+        loop._plan_next()
+        loop._future.result(timeout=5)
+        loop.observations = {}
+        loop._publish_ready()
+        assert not loop._queue.snapshot().pending, "Missing evidence must not publish more actions"
+        loop.observations = visible()
+        for _ in range(8):
+            loop._plan_next()
+            if loop._future is not None:
+                loop._future.result(timeout=5)
+                loop._publish_ready()
+            drain()
+            if loop.index == len(plan["keyframes"]):
+                break
+        assert issued_frames == list(range(12))
+    finally:
+        loop._planner.shutdown(wait=True)

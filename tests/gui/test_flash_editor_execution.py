@@ -382,7 +382,7 @@ def test_queue_setting_persists_and_rejects_invalid_values(gui_page, prepared):
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-camera-settings").click()
     queue = page.get_by_label("Action queue size (commands)")
     expect(queue).to_have_value("6")
     queue.fill("9")
@@ -391,7 +391,7 @@ def test_queue_setting_persists_and_rejects_invalid_values(gui_page, prepared):
     page.reload()
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-camera-settings").click()
     expect(queue).to_have_value("9")
     url = page.url.split("#")[0].rstrip("/") + "/api/run/flash/editor/settings"
     saved = page.request.get(url).json()
@@ -427,6 +427,7 @@ def test_apply_starts_robot_directly_and_shows_execution(
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
     if entry_point == "demo":
+        page.locator("#flash-editor-library-toggle").click()
         page.locator("#flash-editor-demos .flash-demo-nav").click()
         expect(page.locator("#flash-editor-edit-view")).to_be_visible()
         page.locator("#flash-editor-run-demo").click()
@@ -436,7 +437,7 @@ def test_apply_starts_robot_directly_and_shows_execution(
         page.locator("#flash-editor-apply-demo").select_option("fixture")
         page.locator("#flash-editor-apply").click()
     expect(page.locator("#flash-editor-apply-dialog")).to_have_count(0)
-    expect(page.locator("#flash-editor-rollouts button")).to_have_count(1)
+    expect(page.locator("#flash-editor-rollouts .flash-demo-nav")).to_have_count(1)
     # A new worker may be importing/loading before writing execution.json.
     # Missing mode must not be presented as a simulation with "no motion".
     expect(page.locator("#flash-editor-execution")).to_have_text("Run · starting")
@@ -450,7 +451,7 @@ def test_apply_starts_robot_directly_and_shows_execution(
     expect(page.locator("#flash-editor-run-log")).to_be_visible()
     expect(page.locator("#flash-editor-terminal")).to_contain_text("Connecting to robot")
     expect(page.locator("#flash-editor-rest")).to_be_disabled()
-    page.locator("#flash-editor-settings").click()
+    page.locator("#flash-editor-camera-settings").click()
     expect(page.get_by_label("Action queue size (commands)")).to_be_disabled()
     page.get_by_role("button", name="Close demo settings").click()
     atomic_json(
@@ -462,13 +463,15 @@ def test_apply_starts_robot_directly_and_shows_execution(
         tmp_path / "execution.json",
         {"mode": "robot", "state": "complete", "keyframe": 3, "total": 3},
     )
-    expect(page.locator("#flash-editor-execution")).to_contain_text("path complete — check placement")
-    expect(page.get_by_role("button", name="End run", exact=True)).to_be_visible()
+    expect(page.locator("#flash-editor-execution")).to_contain_text("Stopping automatically")
+    expect(page.get_by_role("button", name="Stop robot", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="End run", exact=True)).to_have_count(0)
     expect(page.locator("#flash-editor-rest")).to_be_disabled()
     process = flash_editor._execution_process
     process.returncode = 0
     expect(page.locator("#flash-editor-rest")).to_be_enabled()
-    expect(page.locator("#flash-editor-execution")).to_contain_text("path complete — check placement")
+    expect(page.locator("#flash-editor-execution")).to_contain_text("Robot · complete")
+    expect(page.locator("#flash-editor-status")).to_contain_text("Rollout saved")
     # A subsequent setup failure must reopen the same output panel and show
     # the saved traceback even when no demo command was issued.
     page.locator("#flash-editor-run-log summary").click()
@@ -519,7 +522,8 @@ def test_rollout_shows_each_other_camera_as_it_was_when_the_main_image_arrived(g
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-rollouts button").click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-rollouts .flash-demo-nav").click()
     wrist, side = page.get_by_role("img", name="wrist camera"), page.get_by_role("img", name="side camera")
     # These history frames are camera captures without tracking results, so they play as the raw stream.
     page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
@@ -592,7 +596,8 @@ def test_saved_failure_keeps_output_and_rest_controls_within_view(gui_page, prep
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
-    page.locator("#flash-editor-rollouts button").click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-rollouts .flash-demo-nav").click()
     expect(page.locator("#flash-editor-terminal")).to_be_visible()
     expect(page.locator("#flash-editor-terminal")).to_contain_text("Robot configuration failed")
     expect(page.locator("#flash-editor-status")).to_contain_text("No motor reply")

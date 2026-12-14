@@ -1,0 +1,264 @@
+"""Recorded RGB-D -> MoSE3 stage handoff -> real robot FK/IK -> simulated motor loop."""
+
+import json
+from dataclasses import replace
+from threading import Event
+from time import perf_counter, sleep
+
+import numpy as np
+import pytest
+
+from lerobot.datasets.camera_calibration import attach_robot_geometry
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
+from lerobot.policies.flash.appearance import Sam3MaskSource
+from lerobot.policies.flash.demo_document import DemoKeyframe, DemoObject, load_document, save_document
+from lerobot.policies.flash.demo_execution import plan_demo_range
+from lerobot.policies.flash.demo_live_worker import ExecutionLoop, make_demo_tracker
+from lerobot.policies.flash.demo_tracking import DemoFrames
+from lerobot.policies.flash.mose3_execution import compile_mose3_demo, validate_references
+from lerobot.policies.flash.surface_session_config import defaults
+from tests.policies.flash.test_demo_execution import ready_state, robot  # noqa: F401
+from tests.policies.flash.test_mose3_demo_preview import IdentityImageModel
+
+
+@pytest.fixture
+def mose3_episode(tmp_path, robot, request):  # noqa: F811
+    model = robot.cartesian_model()
+    names = [*model.joint_names, model.gripper]
+    intrinsics = {"width": 120, "height": 80, "fx": 100, "fy": 100, "cx": 60, "cy": 40}
+    features = {
+        key: {"dtype": "float32", "shape": (7,), "names": names} for key in ("observation.state", "action")
+    }
+    video = getattr(request, "param", False)
+    features["observation.images.camera"] = {
+        "dtype": "video" if video else "image",
+        "shape": (80, 120, 3),
+        "names": ["height", "width", "channels"],
+        "info": {"camera": {"intrinsics": intrinsics}},
+    }
+    features["observation.images.camera_depth"] = {
+        "dtype": "image",
+        "shape": (80, 120, 1),
+        "names": ["height", "width", "channels"],
+        "info": {
+            "is_depth_map": True,
+            "depth_unit": "mm",
+            "camera": {"intrinsics": intrinsics, "aligned_to": "observation.images.camera"},
+        },
+    }
+    ds = LeRobotDataset.create(
+        "test/mose3-actions", root=tmp_path / "episode", fps=30, features=features, use_videos=video
+    )
+    attach_robot_geometry(ds.meta, robot)
+    state = ready_state(model)
+    state[model.gripper] = 10
+    for _ in range(5):
+        ds.add_frame(
+            {
+                "task": "move",
+                "observation.state": np.array([state[n] for n in names], np.float32),
+                "action": np.array([state[n] for n in names], np.float32),
+                "observation.images.camera": np.random.default_rng(8).integers(
+                    0, 255, (80, 120, 3), dtype=np.uint8
+                ),
+                "observation.images.camera_depth": np.full((80, 120, 1), 400, np.uint16),
+            }
+        )
+    ds.save_episode()
+    ds.finalize()
+    ds = LeRobotDataset("test/mose3-actions", root=ds.root)
+    doc, _ = load_document(ds, 0)
+    doc.objects = [DemoObject(id="object_1", name="toy")]
+    doc.keyframes = [
+        DemoKeyframe(frame=i, reference="world" if i in (0, 2) else "object_1") for i in (0, 1, 2, 4)
+    ]
+    return ds, save_document(ds, 0, doc)
+
+
+class MaskAdapter:
+    def set_camera(self, camera):
+        pass
+
+    def set_control(self, control):
+        self.prompt = control.get("prompt", getattr(self, "prompt", "toy"))
+
+    def reset(self):
+        pass
+
+    def segment(self, rgb):
+        if not rgb.any():
+            return {}
+        mask = np.zeros(rgb.shape[:2], bool)
+        mask[15:65, 20:100] = True
+        return {self.prompt: mask}
+
+
+def make_tracker(plan, directory, current):
+    source = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: MaskAdapter())
+    return make_demo_tracker(plan, directory, source, IdentityImageModel(), None, None, current)
+
+
+@pytest.mark.parametrize("window_images", [4, 8])
+@pytest.mark.parametrize("assistance", [True, False])
+def test_stage_handoff_reaches_motor_dispatch_without_physical_io(
+    mose3_episode,
+    robot,  # noqa: F811
+    tmp_path,
+    window_images,
+    assistance,
+):
+    ds, doc = mose3_episode
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    plan["rgbd_assistance"] = assistance
+    plan["mose3_pose_mode"] = "rgbd" if assistance else "model"
+    plan["tracking_options"] = {"mose3_window_images": window_images, "retain_visible_frame": True}
+    with pytest.raises(ValueError, match="Resolve recorded MoSE3 motion"):
+        ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    loop = None
+    tracker = make_tracker(plan, tmp_path, lambda: loop.current_keyframe() if loop else None)
+    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
+    session = tracker.sessions["object_1"]
+    recorded = next(iter(DemoFrames(ds, 0, doc)))
+    np.testing.assert_allclose(recorded.metric_depth(), 0.4, atol=1e-6)
+    seen = set()
+    predicted = False
+    loop.start()
+    deadline = perf_counter() + 10
+    try:
+        i = 100
+        while loop.status != "complete" and not loop.error and perf_counter() < deadline:
+            now = perf_counter()
+            frame = replace(
+                recorded,
+                frame_id=i,
+                source_time_s=now,
+                available_time_s=now,
+                rgb=recorded.rgb if i == 100 else np.zeros_like(recorded.rgb),
+                depth=recorded.depth if assistance else np.zeros_like(recorded.depth),
+            )
+            row, _, _ = tracker.step(frame)
+            loop.observe(frame, row)
+            for obj in row["objects"].values():
+                if obj["status"] in {"depth_supported", "metric_prediction"}:
+                    seen.add(obj["reference_key"])
+                    predicted |= obj["status"] == "metric_prediction"
+                    assert tracker.sessions["object_1"] is session
+                    assert session.context_images.window_images == window_images
+                    assert session.context_images.strategy == "visible_memory"
+            i += 1
+            sleep(0.01)
+        assert loop.error is None
+        assert loop.status == "complete"
+        assert loop.commands_sent >= len(doc.keyframes)
+        assert predicted, "Occluded stages must consume the persistent model prediction"
+        assert seen == {stage["context"]["reference_key"] for stage in plan["stages"]}
+        assert len(seen) == 2, "Stage coordinates differ while the object's query identities persist"
+        assert loop.stop_event.wait(2.5), "Completed runs must stop themselves after final capture"
+        loop.thread.join(timeout=1)
+        assert not loop.thread.is_alive()
+        robot.connect.assert_not_called()
+        robot.send_action.assert_not_called()
+    finally:
+        loop.close()
+        tracker.close()
+
+
+@pytest.mark.parametrize("fault", [None, "wrong_stage", "stale", "rgb_only", "ineligible"])
+def test_planner_requires_current_metric_evidence_for_the_exact_stage(mose3_episode, robot, tmp_path, fault):  # noqa: F811
+    ds, doc = mose3_episode
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    key = plan["keyframes"][1]
+    pose = np.eye(4)
+    pose[0, 3] = 0.003
+    obj = {
+        "pose": pose.tolist(),
+        "status": "depth_supported",
+        "reference_key": key["reference_key"],
+        "source_time_s": 10.0,
+        "diagnostics": {"action_eligible": True},
+    }
+    if fault == "wrong_stage":
+        obj["reference_key"] = plan["keyframes"][3]["reference_key"]
+    elif fault == "stale":
+        obj["source_time_s"] = 8.0
+    elif fault == "rgb_only":
+        obj["status"] = "rgb_prediction"
+    elif fault == "ineligible":
+        obj["diagnostics"]["action_eligible"] = False
+    model = robot.cartesian_model()
+    if fault:
+        with pytest.raises(ValueError, match="needs a pose"):
+            plan_demo_range(plan, model, 1, key["state"], {"object_1": obj}, 10.1)
+    else:
+        result = plan_demo_range(plan, model, 1, key["state"], {"object_1": obj}, 10.1)
+        camera = np.asarray(plan["base_from_camera"])
+        expected = camera @ pose @ np.linalg.inv(camera) @ key["demo_tool"]
+        np.testing.assert_allclose(result.target, expected, atol=1e-8)
+        np.testing.assert_allclose(result.actions[-1].tool_target, expected, atol=1e-8)
+
+
+def test_saved_stage_integrity_and_provider_version(mose3_episode, robot, tmp_path):  # noqa: F811
+    ds, doc = mose3_episode
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    validate_references(plan, tmp_path)
+    plan["pipeline_version"] = -1  # Surface invalidation is independent.
+    validate_references(plan, tmp_path)
+    saved = json.loads(json.dumps(plan))
+    saved["tracking_protocol"]["version"] = -1
+    with pytest.raises(ValueError, match="code changed"):
+        validate_references(saved, tmp_path)
+    (tmp_path / plan["stages"][0]["bundle"]).write_bytes(b"replaced")
+    with pytest.raises(ValueError, match="reference changed"):
+        validate_references(plan, tmp_path)
+
+
+def test_later_missing_reference_fails_factory_before_execution(mose3_episode, robot, tmp_path):  # noqa: F811
+    ds, doc = mose3_episode
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    doc.keyframes[-1].reference = "object_2"
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+
+    class MissingSecondReference(MaskAdapter):
+        calls = 0
+
+        def segment(self, rgb):
+            self.calls += 1
+            return super().segment(rgb) if self.calls == 1 else {}
+
+    adapter = MissingSecondReference()
+    source = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: adapter)
+    with pytest.raises(ValueError, match="Stage 4, frame 0"):
+        make_demo_tracker(
+            plan, tmp_path, source, IdentityImageModel(), None, None, lambda: plan["keyframes"][0]
+        )
+    robot.connect.assert_not_called()
+    robot.send_action.assert_not_called()
+
+
+def test_revisited_stage_uses_its_object_prompt_and_external_depth(mose3_episode, robot, tmp_path):  # noqa: F811
+    from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
+
+    ds, doc = mose3_episode
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    doc.keyframes[2].reference = "object_2"
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    shared_adapter = MaskAdapter()
+    source = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: shared_adapter)
+
+    class WrongModelDepth(IdentityImageModel):
+        def forward(self, images, query_frame_idx=0):
+            output = super().forward(images, query_frame_idx=query_frame_idx)
+            output["tracks_local"][0, -1] *= 1.2
+            return output
+
+    tracker = MoSE3RunTracker(plan, tmp_path, source, WrongModelDepth(), lambda: None)
+    try:
+        tracker.validate_demo_images()
+        assert len(tracker.sessions) == 2
+        for stage in plan["stages"]:
+            # RGB and external depth are unchanged in these recorded frames.
+            # Deliberately wrong model 3D must not move their metric reference.
+            assert stage["demo_motion"]["source"] == "external_depth"
+            np.testing.assert_allclose(stage["demo_motion"]["pose"], np.eye(4), atol=1e-6)
+    finally:
+        tracker.close()
