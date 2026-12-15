@@ -37,6 +37,26 @@ class DemoKeyframe(BaseModel):
     frame: int = Field(ge=0, strict=True)
     reference: str = Field(pattern=r"^(world|object_[1-3])$")
     label: str = Field(default="", max_length=80)
+    # Older annotations applied the object transform to every tool.
+    arms: list[str] | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def check_arms(self):
+        if self.arms is not None:
+            if self.reference == "world":
+                raise ValueError("Only object-relative stages can select arms")
+            if len(set(self.arms)) != len(self.arms):
+                raise ValueError("Select each arm only once")
+            self.arms.sort()
+        return self
+
+    def starts_stage(self, previous):
+        return (
+            previous is None
+            or self.frame != previous.frame + 1
+            or self.reference != previous.reference
+            or self.arms != previous.arms
+        )
 
 
 class DemoDocument(BaseModel):
@@ -122,6 +142,7 @@ def episode_source(dataset, episode: int) -> dict:
         "fps": dataset.fps,
         "robot_type": source["robot_type"],
         "robot_geometry": source["robot_geometry"],
+        "arm_names": sorted((dataset.meta.info.get("robot_cartesian") or {}).get("arms", {})),
         "cameras": cameras,
         # Colour cameras recorded with a depth map beside them. A demo may also hold
         # colour-only streams (a wrist camera) that cannot be tracked on.
@@ -141,6 +162,16 @@ def tracking_selection(document: DemoDocument) -> dict:
     )
 
 
+def resolve_stage_arms(document, arm_names):
+    """Bind selections to the recording, even when a different profile is open."""
+    for key in document.keyframes:
+        if key.arms is None:
+            if len(arm_names) > 1 and key.reference != "world":
+                key.arms = list(arm_names)
+        elif key.reference == "world" or not key.arms or not set(key.arms) <= set(arm_names):
+            raise ValueError(f"Invalid arm selection for frame {key.frame} in this demo")
+
+
 def load_document(dataset, episode: int) -> tuple[DemoDocument, dict]:
     source = episode_source(dataset, episode)
     path = document_path(dataset, episode)
@@ -156,6 +187,7 @@ def load_document(dataset, episode: int) -> tuple[DemoDocument, dict]:
     )
     if document.source != source["identity"]:
         raise ValueError("The episode has changed; reopen it before editing")
+    resolve_stage_arms(document, source["arm_names"])
     return document, source
 
 
@@ -176,6 +208,7 @@ def save_document(dataset, episode: int, document: DemoDocument) -> DemoDocument
     for obj in document.objects:
         if obj.point is not None and not (0 <= obj.point[0] < width and 0 <= obj.point[1] < height):
             raise ValueError("Object click is outside the recorded image")
+    resolve_stage_arms(document, source["arm_names"])
     saved = document.model_copy(update={"revision": document.revision + 1})
     atomic_json(document_path(dataset, episode), saved.model_dump(mode="json"))
     return saved

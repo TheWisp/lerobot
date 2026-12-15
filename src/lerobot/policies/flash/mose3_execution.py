@@ -356,12 +356,10 @@ class MoSE3RunTracker:
                         "rotation_deg": angle if measured and predicted else None,
                     },
                 }
-                reference = np.asarray(self.plan["base_from_camera"]) @ np.asarray(
-                    stage["demo_motion"]["pose"]
-                )
+                reference = np.asarray(stage["demo_motion"]["pose"])
                 for key in self.plan["keyframes"]:
                     if key.get("reference_key") == context["reference_key"]:
-                        key["demo_base_from_reference"] = reference.tolist()
+                        key["demo_camera_from_reference"] = reference.tolist()
                         key["reference_from_tool"] = (
                             np.linalg.inv(reference) @ np.asarray(key["demo_tool"])
                         ).tolist()

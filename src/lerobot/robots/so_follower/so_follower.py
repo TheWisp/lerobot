@@ -318,3 +318,49 @@ class SO107Follower(SOFollower):
         )
         self.cameras = make_cameras_from_configs(config.cameras)
         self._cached_motor_positions: dict[str, float] = {}
+
+    def calibrated_arm_model(self, arm, geometry):
+        from lerobot.robots.cartesian_model import CartesianModel
+        from lerobot.robots.kinematics import SelectedJointKinematics
+        from lerobot.robots.so107_description.calibrated_kinematics import (
+            calibrated_motor_limits,
+            make_calibrated_so107_kinematics,
+        )
+        from lerobot.robots.so107_description.joint_alignment import MOTOR_NAMES
+
+        if geometry is None:
+            raise ValueError("Cartesian execution needs measured robot geometry")
+        names = MOTOR_NAMES[:-1]
+        limits = calibrated_motor_limits(self.calibration)
+        lower, upper = zip(*(limits[name] for name in names), strict=True)
+        return CartesianModel(
+            SelectedJointKinematics(
+                make_calibrated_so107_kinematics(
+                    geometry,
+                    arm=arm,
+                    joint_limits_deg=limits,
+                ),
+                MOTOR_NAMES,
+                names,
+                {"gripper": 0.0},
+            ),
+            tuple(f"{name}.pos" for name in names),
+            tuple(self.units_per_motor_degree(name) for name in names),
+            "gripper.pos",
+            tuple(lower),
+            tuple(upper),
+            model_id=f"so107:{arm}:measured-tool",
+        )
+
+    def units_per_motor_degree(self, motor: str) -> float:
+        """Action units per alignment degree: 1 for the gripper or degrees mode."""
+        # The gripper always uses RANGE_0_100, and its alignment was measured
+        # in those action units. It does not switch to the body's -100..100 mode.
+        if motor == "gripper":
+            return 1.0
+        if self.config.use_degrees:
+            return 1.0
+        cal = self.calibration[motor]
+        span_deg = (cal.range_max - cal.range_min) * 360.0 / 4095.0
+        assert span_deg > 0, f"{motor}: empty calibration range"
+        return 200.0 / span_deg

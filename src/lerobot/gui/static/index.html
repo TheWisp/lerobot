@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=40">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=27">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=28">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -625,6 +625,11 @@
                             <div id="flash-editor-current-key"></div>
                             <div class="flash-editor-playback-scope"><span id="flash-editor-valid-span"></span><label><input id="flash-editor-full-recording" type="checkbox" onchange="updateFlashDemoPlaybackRange()">Full recording</label></div>
                             <div id="flash-editor-keys"></div><div class="training-field-hint">Reference for new keyframes</div><div id="flash-editor-references" class="flash-group-modes" role="group" aria-label="Keyframe reference"></div>
+                            <div id="flash-editor-arm-choice" hidden>
+                                <div class="training-field-hint">Which arms follow the object?</div>
+                                <div id="flash-editor-arms" class="flash-group-modes" role="group" aria-label="Arms for new keyframes"></div>
+                                <div id="flash-editor-arm-hint" class="training-field-hint"></div>
+                            </div>
                             <button id="flash-editor-mark" onclick="markFlashDemoKeyframe()" disabled>+ Keyframe</button>
                             <div class="flash-editor-range-actions"><button id="flash-editor-range-start" onclick="startFlashDemoRange()" disabled>Mark start</button><button id="flash-editor-range-end" onclick="finishFlashDemoRange()" disabled>Mark end</button><button id="flash-editor-range-cancel" onclick="flashEditor.rangeStart=null;renderFlashEditor()" hidden>Cancel</button></div>
                             <p id="flash-editor-range-hint" class="training-field-hint"></p>
@@ -1097,10 +1102,10 @@ nebius iam auth-public-key generate \
     <script src="/static/run.js?v=199"></script>
     <script src="/static/flash_experiments.js?v=58"></script>
     <script src="/static/flash_pipeline_settings.js?v=3"></script>
-    <script src="/static/flash_trajectory.js?v=5"></script>
+    <script src="/static/flash_trajectory.js?v=6"></script>
     <script src="/static/flash_live.js?v=81"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=55"></script>
+    <script src="/static/flash_editor.js?v=57"></script>
     <script src="/static/flash_editor_preview.js?v=26"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>

@@ -117,6 +117,21 @@ def test_dispatched_adapted_targets_survive_replanning_and_legacy_journals(tmp_p
                 del action["tool_target"]
     (tmp_path / "events.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
     assert read_trajectory(tmp_path) == result
+
+    # Archived v4 journals expressed their object references in the robot
+    # base. They must still display the same path without a new preparation.
+    plan["version"] = 4
+    del plan["planning_frame"], plan["camera_from_world"]
+    atomic_json(tmp_path / "plan.json", plan)
+    for event in events:
+        if event["kind"] == "plan.published":
+            published = event["evidence"]
+            published["base_from_reference"] = (
+                np.asarray(plan["base_from_camera"]) @ published.pop("camera_from_reference")
+            ).tolist()
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+    legacy = read_trajectory(tmp_path)
+    np.testing.assert_allclose([p["position"] for p in legacy["points"]], expected)
     robot.connect.assert_not_called()
     robot.send_action.assert_not_called()
 

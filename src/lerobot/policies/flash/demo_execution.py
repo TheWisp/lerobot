@@ -1,7 +1,7 @@
 """Small keyframe executor: shared tracked poses -> robot-owned FK/IK -> actions.
 
 A consecutive range stores measured tool poses relative to its selected object
-at range entry (or the robot base), and the demonstrated gripper commands.
+at range entry (or World), and the demonstrated gripper commands.
 The live reference can update the unissued command queue. There is no new
 matcher, confidence estimator, attachment inference or recovery search here.
 """
@@ -17,16 +17,18 @@ from pathlib import Path
 
 import numpy as np
 
-from .demo_document import DEMO_FPS, tracking_stale_reason
+from lerobot.robots.geometry import camera_to_bases
+
+from .demo_document import DEMO_FPS, resolve_stage_arms, tracking_stale_reason
 from .execution import TimedAction
 from .experimental_surface_session import PoseHint
-from .geometry import transform
+from .geometry import stage_tool_targets, transform
 from .live_surface_session import LIVE_METHOD, LiveSurfaceSession
 from .observations import RGBDFrame
 from .pipeline_version import PIPELINE_VERSION
 from .surface_kalman import PoseKalmanFilter
 
-PLAN_VERSION = 4
+PLAN_VERSION = 6
 POSE_AVAILABLE = {"initialized", "observed_candidate", "predicted"}
 
 
@@ -112,12 +114,29 @@ def validate_demo(dataset, document, robot, camera_name):
         raise ValueError("Demo is missing matching robot joint units. Record a new demo with this setup.")
     if document.camera != f"observation.images.{camera_name}":
         raise ValueError("The selected camera differs from the demo camera")
+    resolve_stage_arms(document, sorted(model.description().get("arms", {})))
     return model
+
+
+def gripper_values(model, action):
+    """Keep the scalar format of existing single-tool plans."""
+    values = [float(action[name]) for name in model.gripper_names]
+    return values[0] if len(values) == 1 else values
+
+
+def tool_steps(positions):
+    """Both arms share a clock. Use the furthest moving tool at each step."""
+    lengths = np.linalg.norm(np.diff(positions, axis=0), axis=-1)
+    return lengths if lengths.ndim == 1 else lengths.max(axis=1)
 
 
 def compile_actions(dataset, episode, document, robot, camera_name, model, references, tracking):
     """Compile fixed stage-entry coordinates supplied by the selected tracker."""
-    base_from_camera = np.asarray(robot.geometry.to_dict()["cameras"][camera_name]["T_base_cam"])
+    base_from_camera = camera_to_bases(robot.geometry.to_dict(), camera_name)
+    camera_from_base = np.linalg.inv(base_from_camera)
+    # World stays fixed in the workspace. For a stationary rig choose its axes
+    # to coincide with the scene camera at recording time.
+    camera_from_world = np.eye(4)
     first, _ = dataset.episode_rows(episode)
     state_names = dataset.meta.features["observation.state"]["names"]
     action_names = dataset.meta.features["action"]["names"]
@@ -130,19 +149,19 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
         row = dataset[first + key.frame]
         state = dict(zip(state_names, row["observation.state"].tolist(), strict=True))
         action = dict(zip(action_names, row["action"].tolist(), strict=True))
-        tool = model.forward(state)
-        if previous is None or key.frame != previous.frame + 1 or key.reference != previous.reference:
+        tool = camera_from_base @ model.forward(state)
+        if key.starts_stage(previous):
             # Same ranges as the editor: contiguous frames with one reference.
             # Re-express the whole demonstrated motion in its entry frame.
             # A held object moving with the tool must not cancel out the lift.
             reference_frame = key.frame
-            reference, reference_status = np.eye(4), "world"
+            reference, reference_status = camera_from_world, "world"
             if key.reference != "world":
                 evidence = references[key.frame]
-                reference = base_from_camera @ transform(evidence["pose"])
+                reference = transform(evidence["pose"])
                 reference_status = evidence["status"]
-        gripper = float(action[model.gripper])
-        gripper_observed = float(state[model.gripper])
+        gripper = gripper_values(model, action)
+        gripper_observed = gripper_values(model, state)
         if not np.isfinite([gripper, gripper_observed]).all():
             raise ValueError("Keyframe gripper action is nonfinite")
         entry_demo_speed = None
@@ -154,13 +173,14 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
             for frame_index in range(previous.frame, key.frame + 1):
                 recorded = dataset[first + frame_index]["observation.state"]
                 recorded_state = dict(zip(state_names, recorded.tolist(), strict=True))
-                positions.append(model.forward(recorded_state)[:3, 3])
-            path_m = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
+                positions.append((camera_from_base @ model.forward(recorded_state))[..., :3, 3])
+            path_m = float(tool_steps(positions).sum())
             entry_demo_speed = path_m * dataset.fps / (key.frame - previous.frame)
         keys.append(
             {
                 "frame": key.frame,
                 "reference": key.reference,
+                "arms": key.arms,
                 "reference_frame": reference_frame,
                 "reference_status": reference_status,
                 **(
@@ -170,7 +190,7 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
                 ),
                 "label": key.label,
                 "reference_from_tool": (np.linalg.inv(reference) @ tool).tolist(),
-                "demo_base_from_reference": reference.tolist(),
+                "demo_camera_from_reference": reference.tolist(),
                 "demo_tool": tool.tolist(),
                 "state": state,
                 "gripper": gripper,
@@ -185,6 +205,8 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
         "document": document.model_dump(mode="json"),
         "robot_geometry": robot.geometry.to_dict(),
         "robot_cartesian": model.description(),
+        "planning_frame": "camera",
+        "camera_from_world": camera_from_world.tolist(),
         "base_from_camera": base_from_camera.tolist(),
         "keyframes": keys,
         **tracking,
@@ -327,10 +349,11 @@ def _robot_action(model, joints_deg, gripper):
     values = np.asarray(joints_deg, dtype=float)
     if values.shape != (len(model.joint_names),) or not np.isfinite(values).all():
         raise ValueError("Robot IK did not produce finite joints")
-    if not np.isfinite(gripper):
+    grippers = np.atleast_1d(gripper)
+    if not np.isfinite(grippers).all():
         raise ValueError("Demo gripper action is nonfinite")
     return dict(zip(model.joint_names, values * model.units_per_degree, strict=True)) | {
-        model.gripper: float(gripper)
+        name: float(value) for name, value in zip(model.gripper_names, grippers, strict=True)
     }
 
 
@@ -358,23 +381,37 @@ def reference_available(plan, first, observed, *, now):
 def _reference_for_range(plan, first, observations, now):
     role = first["reference"]
     if role == "world":
-        return np.eye(4), None
+        return np.asarray(plan["camera_from_world"]), None
     observed = observations.get(role)
     if not reference_available(plan, first, observed, now=now):
         raise ValueError(f"{role} needs a pose before this range")
-    reference = np.asarray(plan["base_from_camera"]) @ transform(observed["pose"])
+    reference = transform(observed["pose"])
     evidence = {
         "reference": role,
         "reference_frame": first["reference_frame"],
+        "arms": first.get("arms"),
         "status": observed["status"],
         "reference_key": observed.get("reference_key"),
         "tracking_method": plan.get("tracking_method", "surface"),
         "source_time_s": observed.get("source_time_s"),
         "source_frame_id": observed.get("source_frame_id"),
         "available_time_s": observed.get("available_time_s"),
-        "base_from_reference": reference.tolist(),
+        "camera_from_reference": reference.tolist(),
     }
     return reference, evidence
+
+
+def _tool_poses(value):
+    poses = np.asarray(value)
+    if poses.ndim == 3:
+        return np.stack([transform(pose) for pose in poses])
+    return transform(poses)
+
+
+def _frozen_target(target):
+    if target.ndim == 3:
+        return tuple(_frozen_target(pose) for pose in target)
+    return tuple(map(tuple, target.tolist()))
 
 
 class PreparedDemoPlan:
@@ -387,12 +424,44 @@ class PreparedDemoPlan:
 
     def __init__(self, plan):
         self.data = deepcopy(plan)
+        if self.data.get("version") != PLAN_VERSION or self.data.get("planning_frame") != "camera":
+            raise ValueError("Rebuild the execution plan for camera-frame planning")
+        self.base_from_camera = _tool_poses(self.data["base_from_camera"])
+        transform(self.data["camera_from_world"])
         keys = self.data["keyframes"]
-        self.reference_tools = tuple(transform(key["reference_from_tool"]) for key in keys)
+        self.reference_tools = tuple(_tool_poses(key["reference_from_tool"]) for key in keys)
+        # Reject incomplete multi-arm plans before connecting or moving to rest.
+        arms = self.data.get("robot_cartesian", {}).get("arms")
+        expected_shape = (len(arms), 4, 4) if arms else (4, 4)
+        if self.base_from_camera.shape != expected_shape:
+            raise ValueError("Expected a camera calibration for each robot base")
+        name = self.data["document"]["camera"].removeprefix("observation.images.")
+        if not np.array_equal(self.base_from_camera, camera_to_bases(self.data["robot_geometry"], name)):
+            raise ValueError("Execution plan does not match the recorded camera calibration")
+        self.arm_indices = {}
+        if arms:
+            names = sorted(arms)
+            for key, tool in zip(keys, self.reference_tools, strict=True):
+                if tool.shape != (len(arms), 4, 4) or np.shape(key["gripper"]) != (len(arms),):
+                    raise ValueError("Each keyframe needs one pose and gripper command per arm")
+                if key["reference"] != "world":
+                    selected = key.get("arms")
+                    if not selected or selected != [name for name in names if name in selected]:
+                        raise ValueError("Object stage needs a valid arm selection")
+                    indices = [names.index(name) for name in selected]
+                    if self.arm_indices.setdefault(key["reference_frame"], indices) != indices:
+                        raise ValueError("Arm selection changed inside a stage")
+                    if len(indices) != len(names) and np.shape(key.get("demo_tool")) != expected_shape:
+                        raise ValueError("Unselected arms need their recorded workspace poses")
         self.demo_positions = np.asarray(
-            [transform(key["demo_tool"])[:3, 3] if "demo_tool" in key else [np.nan] * 3 for key in keys]
+            [
+                _tool_poses(key["demo_tool"])[..., :3, 3]
+                if "demo_tool" in key
+                else np.full_like(tool[..., :3, 3], np.nan)
+                for key, tool in zip(keys, self.reference_tools, strict=True)
+            ]
         )
-        self.path_steps = np.linalg.norm(np.diff(self.demo_positions, axis=0), axis=1)
+        self.path_steps = tool_steps(self.demo_positions)
         self.range_ends = [len(keys)] * len(keys)
         for i in range(len(keys) - 2, -1, -1):
             self.range_ends[i] = (
@@ -408,13 +477,13 @@ class PreparedDemoPlan:
             # from the current reference, including plans with mixed entries.
             positions = np.asarray(
                 [
-                    transform(reference @ self.reference_tools[i])[:3, 3]
+                    _tool_poses(reference @ self.reference_tools[i])[..., :3, 3]
                     if np.isnan(self.demo_positions[i]).any()
                     else self.demo_positions[i]
                     for i in range(start, end)
                 ]
             )
-            length = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
+            length = float(tool_steps(positions).sum())
         return length
 
 
@@ -448,7 +517,19 @@ def plan_demo_range(
     reference, evidence = _reference_for_range(plan, first, observations, now)
     if evidence is not None:
         evidence["planned_at_s"] = now
-    first_target = reference @ prepared.reference_tools[index]
+
+    selected = prepared.arm_indices.get(first["reference_frame"])
+
+    def ik_target(i):
+        return stage_tool_targets(
+            prepared.base_from_camera,
+            reference,
+            prepared.reference_tools[i],
+            keys[i].get("demo_tool"),
+            selected,
+        )
+
+    first_target = ik_target(index)
     seed = model.degrees(state)
     period = 1.0 / fps
     path_m = prepared.path_length(index, end, reference)
@@ -456,21 +537,23 @@ def plan_demo_range(
     speed = first.get("entry_demo_speed_m_s") or (path_m / duration_s if duration_s and path_m else 0.04)
     # Join a newly acquired range at the demo's measured approach speed.
     start_tool = model.forward(state)
-    entry_distance = float(np.linalg.norm(first_target[:3, 3] - start_tool[:3, 3]))
+    entry_distance = float(np.linalg.norm((first_target - start_tool)[..., :3, 3], axis=-1).max())
     entry_ticks = max(1, int(np.ceil(entry_distance / speed * fps)))
 
     def actions():
-        joints = _solve_robot_ik(model, seed.copy(), first_target, float(first["gripper"]))
+        joints = _solve_robot_ik(model, seed.copy(), first_target, first["gripper"])
         # Preserve the initial solution's existing refinement, but finish it
         # before emitting the approach. Both the approach endpoint and first
         # demo sample must use this same final configuration.
-        joints = _solve_robot_ik(model, joints, first_target, float(first["gripper"]))
+        joints = _solve_robot_ik(model, joints, first_target, first["gripper"])
         tick = 0
         if include_entry:
             # Contact blocks the measured jaws before the closing target.
             # Keep the last command across stages so that contact does not
             # become an instruction to release. Initial entry uses readback.
-            first_gripper = float(state[model.gripper] if entry_gripper is None else entry_gripper)
+            first_gripper = np.asarray(
+                gripper_values(model, state) if entry_gripper is None else entry_gripper
+            )
             yield TimedAction(tick, _robot_action(model, seed, first_gripper), f"entry:{first['frame']}")
             tick += 1
             for step in range(1, entry_ticks + 1):
@@ -478,30 +561,30 @@ def plan_demo_range(
                 action = _robot_action(
                     model,
                     seed + ratio * (joints - seed),
-                    first_gripper + ratio * (float(first["gripper"]) - first_gripper),
+                    first_gripper + ratio * (first["gripper"] - first_gripper),
                 )
                 yield TimedAction(tick, action, f"entry:{first['frame']}")
                 tick += 1
         for i, key in enumerate(range_keys, start=index):
-            target = reference @ prepared.reference_tools[i]
+            target = ik_target(i)
             # The approach already ends at the first solved configuration.
             # Solving that same pose again can move an approximate IK result
             # further in one tick, creating a jump at the demo boundary.
             if i != index:
-                joints = _solve_robot_ik(model, joints, target, float(key["gripper"]))
+                joints = _solve_robot_ik(model, joints, target, key["gripper"])
             yield TimedAction(
                 tick,
-                _robot_action(model, joints, float(key["gripper"])),
+                _robot_action(model, joints, key["gripper"]),
                 f"demo:{key['frame']}",
                 interval_complete=key is range_keys[-1],
-                tool_target=tuple(tuple(float(value) for value in row) for row in target),
+                tool_target=_frozen_target(target),
             )
             tick += 1
 
     return PlannedDemoRange(
         (),
         end,
-        reference @ prepared.reference_tools[end - 1],
+        ik_target(end - 1),
         evidence,
         speed,
         seed,

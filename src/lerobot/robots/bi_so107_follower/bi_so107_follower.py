@@ -146,6 +146,30 @@ class BiSO107Follower(Robot):
     def action_features(self) -> dict[str, type]:
         return self._motors_ft
 
+    def cartesian_model(self):
+        from ..cartesian_model import MultiArmCartesianModel
+
+        geometry = self.geometry.to_dict() if self.geometry else {}
+        if "shared_camera" not in geometry:
+            # Ordinary recordings can have camera-only geometry.
+            raise NotImplementedError(
+                "Bi-SO107 execution needs left and right measurements of a shared camera"
+            )
+        return MultiArmCartesianModel(
+            {
+                side: arm.calibrated_arm_model(side, geometry["arms"][side])
+                for side, arm in (("left", self.left_arm), ("right", self.right_arm))
+            },
+            geometry,
+        )
+
+    def get_state_observation(self):
+        return {
+            f"{side}_{key}": value
+            for side, arm in (("left", self.left_arm), ("right", self.right_arm))
+            for key, value in arm.get_state_observation().items()
+        }
+
     def gripper_travel(self) -> dict[str, tuple[float, float]]:
         from ..so107_description.joint_alignment import bimanual_gripper_travel
 

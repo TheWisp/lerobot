@@ -42,6 +42,9 @@ class PlanEvidence:
     turn_angle_rad: float | None = None
 
 
+ToolPose = tuple[tuple[float, ...], ...]
+
+
 @dataclass(frozen=True)
 class TimedAction:
     tick: int
@@ -55,7 +58,7 @@ class TimedAction:
     # Adapted base-from-tool pose before IK and robot-side motor compensation.
     # Carried with the queued action so a receipt retains the dispatched target,
     # even if a later observation replaces the rest of the plan.
-    tool_target: tuple[tuple[float, ...], ...] | None = None
+    tool_target: ToolPose | tuple[ToolPose, ...] | None = None
 
 
 @dataclass(frozen=True)

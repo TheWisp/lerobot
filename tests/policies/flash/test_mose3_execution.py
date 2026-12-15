@@ -192,7 +192,9 @@ def test_planner_requires_current_metric_evidence_for_the_exact_stage(mose3_epis
     else:
         result = plan_demo_range(plan, model, 1, key["state"], {"object_1": obj}, 10.1)
         camera = np.asarray(plan["base_from_camera"])
-        expected = camera @ pose @ np.linalg.inv(camera) @ key["demo_tool"]
+        demo_tool = model.forward(key["state"])
+        np.testing.assert_allclose(key["demo_tool"], np.linalg.inv(camera) @ demo_tool, atol=1e-8)
+        expected = camera @ pose @ np.linalg.inv(camera) @ demo_tool
         np.testing.assert_allclose(result.target, expected, atol=1e-8)
         np.testing.assert_allclose(result.actions[-1].tool_target, expected, atol=1e-8)
 

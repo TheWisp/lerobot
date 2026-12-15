@@ -84,7 +84,7 @@ def read_diagnostics(directory):
                 if previous_action is not None and tick.get("observed"):
                     expected = model.forward(previous_action)
                     observed = model.forward(tick["observed"])
-                    following.append((observed[:3, 3] - expected[:3, 3]) * 1000)
+                    following.append((observed - expected)[..., :3, 3] * 1000)
                 if receipt:
                     first_command_s = first_command_s or receipt["dispatched_s"]
                     request = receipt["requested"]
@@ -92,7 +92,9 @@ def read_diagnostics(directory):
                     if request.get("tool_target") is not None:
                         target = np.asarray(request["tool_target"])
                         command = model.forward(request["action"])
-                        ik.append(np.linalg.norm(command[:3, 3] - target[:3, 3]) * 1000)
+                        ik.extend(
+                            np.linalg.norm((command - target)[..., :3, 3].reshape(-1, 3), axis=1) * 1000
+                        )
     output = {}
     for role, item in objects.items():
         output[role] = {
@@ -107,7 +109,8 @@ def read_diagnostics(directory):
             "pose_change_mm": distribution(item["change"]),
             "model_visible_percent": distribution(item["visibility"]),
         }
-    feedback = np.asarray(following)
+    # Report signed offsets in each arm's own axes. Pool only magnitudes.
+    feedback = np.asarray(following).reshape(-1, 3)
     return {
         "pose_mode": plan.get("mose3_pose_mode"),
         "depth_source": plan.get("depth_source"),
@@ -123,7 +126,7 @@ def read_diagnostics(directory):
             if len(feedback)
             else None,
             "feedback_vertical_abs_mm": distribution(abs(feedback[:, 2])) if len(feedback) else None,
-            "feedback_base_xyz_median_mm": np.median(feedback, axis=0).tolist() if len(feedback) else None,
+            "feedback_base_xyz_median_mm": np.median(following, axis=0).tolist() if len(feedback) else None,
         },
         "ground_truth": False,
         "limitations": "Alignment compares the mapped demo surface with live depth at matched pixels. "

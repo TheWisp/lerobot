@@ -3,15 +3,16 @@
 import numpy as np
 
 from lerobot.robots.cartesian_model import CartesianModel
+from lerobot.robots.geometry import camera_to_bases
 
-from .rollout_trajectory import fit_trajectory
+from .rollout_trajectory import tool_trajectories
 
 
 def read_demo_trajectory(dataset, episode, camera):
     info = dataset.meta.info
     model = CartesianModel.from_description(info["robot_cartesian"], info["robot_geometry"])
-    geometry = info["robot_geometry"]["cameras"][camera.removeprefix("observation.images.")]
-    camera_from_base = np.linalg.inv(np.asarray(geometry["T_base_cam"]))
+    bases = camera_to_bases(info["robot_geometry"], camera.removeprefix("observation.images."))
+    camera_from_base = np.linalg.inv(bases)
     feature = dataset.meta.features[camera]
     calibration = feature["info"]["camera"]["intrinsics"]
     height, width = feature["shape"][:2]
@@ -33,14 +34,13 @@ def read_demo_trajectory(dataset, episode, camera):
             {
                 "time_s": frame / dataset.fps,
                 "frame": frame,
-                "position": tool[:3, 3].tolist(),
+                "position": tool[..., :3, 3].tolist(),
                 "segment": segment,
             }
         )
     return {
         "origin_s": 0,
-        "points": points,
-        "spans": fit_trajectory(points),
+        **tool_trajectories(points, info["robot_cartesian"]),
         "camera": {
             "width": width,
             "height": height,

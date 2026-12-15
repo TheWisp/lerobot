@@ -179,7 +179,7 @@ def test_live_replanning_only_validates_new_observations(robot, tmp_path, monkey
 
     plan = range_plan(robot, size=90, reference="object_1")
     for key in plan["keyframes"]:
-        key["demo_tool"] = (np.asarray(plan["base_from_camera"]) @ key["reference_from_tool"]).tolist()
+        key["demo_tool"] = deepcopy(key["reference_from_tool"])
         key["gripper"] = 10
     driver = Driver(plan, robot, tmp_path)
     validate = Mock(wraps=demo_execution.transform)
@@ -304,7 +304,7 @@ def test_late_target_update_preserves_remaining_approach_and_demo_order(robot, t
     demos = [a for a in driver.sent if a.interval.startswith("demo:")]
     assert [a.interval for a in demos] == [f"demo:{i}" for i in range(len(plan["keyframes"]))]
     expected_reference = np.asarray(plan["base_from_camera"]) @ moved
-    assert driver.loop.evidence["base_from_reference"] == expected_reference.tolist()
+    assert driver.loop.evidence["camera_from_reference"] == moved.tolist()
     np.testing.assert_allclose(
         demos[-1].tool_target, expected_reference @ plan["keyframes"][-1]["reference_from_tool"]
     )
@@ -328,7 +328,7 @@ def test_gripper_change_during_pending_target_update_keeps_committed_reference(r
         driver.step(finish=False)
     driver.planner.finish()
     driver.loop._publish_ready()
-    assert driver.loop.evidence["base_from_reference"] == plan["base_from_camera"]
+    assert driver.loop.evidence["camera_from_reference"] == np.eye(4).tolist()
     driver.loop.observations = {}  # Refill after a grasp must work through occlusion.
     driver.complete()
     assert command_values(driver.sent) == command_values(expected.actions)

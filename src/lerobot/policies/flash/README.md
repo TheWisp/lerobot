@@ -8,7 +8,7 @@ The GUI's **FLASH** tab has three views:
   inspect the mask, fitted surface, axes and motion groups in 2D or 3D. This view
   never moves the robot.
 - **Demo editor:** record a demonstration at 30 fps, select its objects, mark
-  keyframe ranges relative to an object or the robot base, and review the demo
+  keyframe ranges relative to an object or World, and review the demo
   tracking. **Apply to robot** replays the demo against the objects' live poses,
   **Stop robot** ends the run, and **Reset robot** returns the arm to the rest
   position saved in its robot profile. Each run is saved as a rollout. A run
@@ -59,6 +59,53 @@ Known limits:
   nothing in the software limits how fast the arm follows it.
 - Queue completion means the actions were sent. It does not establish that the
   tool reached the goal or that the manipulation succeeded.
+
+### Bimanual SO107
+
+Choose a `bi_so107_follower` and a matching leader in the demo editor. Save
+a rest position for both arms. Record a new demo with all 14 channels. Existing
+single-arm demos still require their original robot.
+
+Measure each tool and calibrate both bases against the same fixed scene
+camera. In Robot Setup, set the follower's `geometry_path` to the folder
+containing the two measurements. Keep motor calibration in `calibration_dir`.
+
+For a robot ID of `rig`, use `rig_left.json` and `rig_right.json`. Each file
+is an ordinary SO107 geometry measurement with its own matching robot ID,
+`tool_point.offset_m`, joint corrections and one camera's `T_base_cam`.
+Both camera identities must match. Names such as `overhead` and `top` can
+differ when both identify the same serial. Select one of those names in
+the robot profile. If the files contain multiple cameras, supply a combined
+geometry file with `robot_id`, `shared_camera` and the measurements under
+`arms.left` and `arms.right` using the same camera key.
+
+FLASH saves both measurements in the recording. The editor checks them
+again when preparing and applying a demo, including cached plans.
+
+FLASH converts each demonstrated tool pose from its own arm base into the
+selected camera frame. It adapts both paths there, then converts each target
+into that arm's base for IK. Neither arm defines the common frame. World
+marks a fixed workspace reference. On a fixed rig its axes coincide with
+the scene camera at recording time. Moving cameras and bases would require
+time-dependent transforms and are currently unsupported.
+
+Execution plan v6 records the planning frame, camera-to-base transforms and arm selections.
+The editor rebuilds older plans from the original demos. Saved rollouts
+keep their recorded targets in base coordinates and use their own calibration
+for playback.
+
+When marking a keyframe or range, choose the object and **Left**, **Right**
+or **Both**. Change an existing stage with its arm dropdown. Adjacent frames
+form one stage when both their object and their arm selection match. Older
+two-arm annotations default to **Both**.
+
+For example, if the gamepad moves 2 cm right and you select **Right**, only
+the right hand's path shifts by 2 cm. The left hand replays its recorded
+workspace path. It can still move and grip. Choose **World** to replay both
+paths in the fixed workspace. Each hand keeps its own gripper commands and
+IK. They share a timeline, with the longer displacement setting the approach
+duration. A stage still has one object. There is no inter-arm collision
+planning.
 
 ## Further reading
 

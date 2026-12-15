@@ -43,6 +43,7 @@ class BiSO107Leader(Teleoperator):
             id=f"{config.id}_left" if config.id else None,
             calibration_dir=config.calibration_dir,
             port=config.left_arm_port,
+            use_degrees=config.left_arm_use_degrees,
             gripper_bounce=config.gripper_bounce,
             intervention_enabled=config.intervention_enabled,  # Only left arm has keyboard listener
         )
@@ -51,6 +52,7 @@ class BiSO107Leader(Teleoperator):
             id=f"{config.id}_right" if config.id else None,
             calibration_dir=config.calibration_dir,
             port=config.right_arm_port,
+            use_degrees=config.right_arm_use_degrees,
             gripper_bounce=config.gripper_bounce,
             intervention_enabled=False,  # No keyboard listener on right arm
         )

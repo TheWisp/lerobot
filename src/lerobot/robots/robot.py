@@ -54,7 +54,9 @@ class Robot(abc.ABC):
     def __init__(self, config: RobotConfig):
         self.robot_type = self.name
         self.id = config.id
-        self.geometry = RobotGeometry.load(config.geometry_path, robot_id=config.id)
+        self.geometry = RobotGeometry.load(
+            config.geometry_path, robot_id=config.id, arm_names=getattr(config, "cartesian_arms", ())
+        )
         if self.geometry is not None:
             measured = self.geometry.to_dict()["cameras"]
             for name, camera_config in getattr(config, "cameras", {}).items():

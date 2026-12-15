@@ -36,7 +36,11 @@ class FlashTrajectory {
                 }
             });return dot;
         });
-        this.current=element('circle','trajectory-current');this.current.setAttribute('r','4.5');
+        this.current=new Map();
+        for(const tool of new Set(data.points.map(point=>point.tool))){
+            const marker=element('circle','trajectory-current');marker.setAttribute('r','4.5');
+            this.current.set(tool,marker);
+        }
         this.resize=new ResizeObserver(()=>this.render());this.resize.observe(host);
     }
     relativeTime(index){
@@ -50,7 +54,8 @@ class FlashTrajectory {
     inspect(index){
         this.hover=index;const position=this.pixels?.[index];if(!position){this.tip.hidden=true;return;}
         const offset=this.relativeTime(index);
-        this.tip.textContent=`${offset} · Waypoint ${index+1}`;
+        const tool=this.data.points[index].tool;
+        this.tip.textContent=[tool,offset,`Waypoint ${index+1}`].filter(Boolean).join(' · ');
         this.dots[index].setAttribute('aria-label',`Waypoint ${index+1}, ${offset}`);
         this.tip.hidden=false;
         this.tip.style.left=`${Math.max(6,Math.min(this.host.clientWidth-this.tip.offsetWidth-6,position[0]+12))}px`;
@@ -83,20 +88,22 @@ class FlashTrajectory {
             this.curves[i][2].setAttribute('d',path(pixels,span.times,true));
         });
         this.pixels=project(this.data.points.map(point=>point.position)).map((p,i)=>inRange(this.data.points[i].time_s)?p:null);
-        let current=-1;
+        const current=new Map();
         this.dots.forEach((dot,i)=>{
             const p=this.pixels[i],past=this.data.points[i].time_s<=time;
             dot.style.display=p?'':'none';dot.classList.toggle('future',!past);
             dot.setAttribute('aria-label',`Waypoint ${i+1}, ${this.relativeTime(i)}`);
             if(p){dot.setAttribute('cx',p[0]);dot.setAttribute('cy',p[1]);}
-            if(p&&past)current=i;
+            if(p&&past)current.set(this.data.points[i].tool,p);
         });
         if(!this.dots.some((dot,i)=>this.pixels[i]&&dot.getAttribute('tabindex')==='0')){
             const first=this.pixels.findIndex(Boolean);
             this.dots.forEach((dot,i)=>dot.setAttribute('tabindex',i===first?'0':'-1'));
         }
-        const p=this.pixels[current];this.current.style.display=p?'':'none';
-        if(p){this.current.setAttribute('cx',p[0]);this.current.setAttribute('cy',p[1]);}
+        this.current.forEach((marker,tool)=>{
+            const p=current.get(tool);marker.style.display=p?'':'none';
+            if(p){marker.setAttribute('cx',p[0]);marker.setAttribute('cy',p[1]);}
+        });
         if(this.hover!=null)this.inspect(this.hover);
     }
     dispose(){this.resize.disconnect();this.svg.remove();this.tip.remove();}

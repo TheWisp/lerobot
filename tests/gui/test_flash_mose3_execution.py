@@ -73,6 +73,27 @@ def prepared_mose3(mose3_episode, robot, monkeypatch):  # noqa: F811
 
 
 @pytest.mark.asyncio
+async def test_replacing_geometry_in_place_blocks_cached_prepare_and_apply(
+    prepared_mose3,
+    robot,  # noqa: F811
+    monkeypatch,
+):
+    from fastapi import HTTPException
+
+    request = flash_editor.PrepareDemo(id="mose3")
+    prepared = await flash_editor.prepare_demo(request)
+    path = robot.config.geometry_path
+    geometry = json.loads(path.read_text())
+    geometry["cameras"]["camera"]["T_base_cam"][0][3] += 0.01
+    atomic_json(path, geometry)
+    monkeypatch.setattr(run, "_launch_subprocess", lambda *a, **kw: pytest.fail("unexpected launch"))
+    with pytest.raises(HTTPException, match="Robot geometry differs"):
+        await flash_editor.prepare_demo(request)
+    with pytest.raises(HTTPException, match="Robot geometry differs"):
+        await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=prepared["plan"], simulate=True))
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("assistance", [True, False])
 async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     prepared_mose3,

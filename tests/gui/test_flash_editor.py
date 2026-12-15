@@ -236,6 +236,52 @@ def test_dense_contact_interval_saves_every_recorded_frame(episode):
     assert [key.frame for key in reopened.keyframes] == list(range(241))
 
 
+def _write_arm_measurements(tmp_path, profile):
+    import json
+
+    fields = profile["fields"]
+    arm = json.loads(Path(fields["geometry_path"]).read_text())
+    arm["tool_point"] = {"offset_m": [0.02, -0.025, -0.017]}
+    directory = tmp_path / "geometry"
+    fields["geometry_path"] = str(directory)
+    for side in ("left", "right"):
+        identity = f"{fields['id']}_{side}"
+        atomic_json(directory / f"{identity}.json", {**arm, "robot_id": identity})
+
+
+@pytest.mark.asyncio
+async def test_two_arm_setup_requires_both_measured_tools_before_recording(tmp_path, monkeypatch):
+    import json
+
+    profile = calibrated_profile(tmp_path, stereo=True)
+    profile["type"] = "bi_so107_follower"
+    assert not (await flash_editor.robot_geometry(profile))["ready"]
+    _write_arm_measurements(tmp_path, profile)
+    assert (await flash_editor.robot_geometry(profile))["ready"]
+    right = tmp_path / "geometry" / "editor-test_right.json"
+    measurement = json.loads(right.read_text())
+    del measurement["tool_point"]
+    atomic_json(right, measurement)
+    launch = AsyncMock()
+    monkeypatch.setattr(run, "start_record", launch)
+    for problem in ("tool-point", "editor-test_right.json"):
+        status = await flash_editor.robot_geometry(profile)
+        assert not status["ready"] and problem in status["reason"]
+        with pytest.raises(HTTPException) as error:
+            await flash_editor.record(
+                run.RecordRequest(
+                    robot=profile,
+                    teleop={"type": "bi_so107_leader", "fields": {}},
+                    repo_id="test/demo",
+                    root=str(tmp_path / "episode"),
+                    single_task="move",
+                )
+            )
+        assert error.value.detail == status["reason"]
+        right.unlink(missing_ok=True)
+    launch.assert_not_called()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "robot,teleop",
@@ -255,10 +301,13 @@ async def test_editor_record_reaches_real_record_config(robot, teleop, tmp_path,
     from lerobot.scripts.lerobot_record import RecordConfig
     from tests.gui.test_cli_contract import _parse
 
+    calibrated = calibrated_profile(tmp_path)
+    if robot["type"] == "bi_so107_follower":
+        _write_arm_measurements(tmp_path, calibrated)
     robot = {
         **robot,
-        "fields": {**robot["fields"], **calibrated_profile(tmp_path)["fields"]},
-        "cameras": calibrated_profile(tmp_path)["cameras"],
+        "fields": {**robot["fields"], **calibrated["fields"]},
+        "cameras": calibrated["cameras"],
     }
     argv = []
 
@@ -289,6 +338,8 @@ async def test_editor_record_reaches_real_record_config(robot, teleop, tmp_path,
 
     # SO-100 and SO-101 are registry aliases for the same config class.
     assert type(config.robot) is RobotConfig.get_choice_class(robot["type"])
+    if robot["type"] == "bi_so107_follower":
+        assert config.robot.record_depth is True  # Omitted from this saved profile, required for FLASH.
     assert type(config.teleop) is TeleoperatorConfig.get_choice_class(teleop["type"])
     assert config.dataset.num_episodes == 1
     assert str(config.dataset.root) == response["root"]
@@ -438,11 +489,11 @@ def test_saved_keyframe_references_follow_playback_not_new_key_choice(gui_page, 
     page.locator("#flash-editor-demos .flash-demo-nav").click()
     keys = page.locator("#flash-editor-keys")
     expect(keys).to_contain_text("Keyframe 2")
-    expect(keys).to_contain_text("Relative to World (robot base)")
+    expect(keys).to_contain_text("Relative to World (fixed workspace)")
     expect(keys).to_contain_text("Frames 5–7 · 3 keyframes")
     expect(keys).to_contain_text("Relative to cube")
     current = page.locator("#flash-editor-current-key")
-    expect(current).to_have_text("Keyframe 2 · Relative to World (robot base)")
+    expect(current).to_have_text("Keyframe 2 · Relative to World (fixed workspace)")
     page.locator("#flash-editor-position").fill("6")
     expect(current).to_have_text("Keyframe 6 · Relative to cube")
     expect(keys.locator('[aria-current="true"]')).to_contain_text("Frames 5–7")
@@ -560,12 +611,12 @@ def test_editor_ui_edits_real_episode(gui_page, episode):
     page.locator("#flash-editor-position").fill("3")
     page.wait_for_function("flashEditor.frame === 3")
     page.locator("#flash-editor-range-start").click()
-    expect(page.locator("#flash-editor-range-hint")).to_contain_text("Relative to World (robot base)")
+    expect(page.locator("#flash-editor-range-hint")).to_contain_text("Relative to World (fixed workspace)")
     page.locator("#flash-editor-position").fill("6")
     page.wait_for_function("flashEditor.frame === 6")
     page.locator("#flash-editor-range-end").click()
     expect(page.locator("#flash-editor-status")).to_contain_text("Frame 5 uses another reference: cube")
-    expect(page.locator("#flash-editor-status")).to_contain_text("This range uses World (robot base)")
+    expect(page.locator("#flash-editor-status")).to_contain_text("This range uses World (fixed workspace)")
     # The rejected edit changes nothing, so there is nothing new to save.
     expect(page.locator("#flash-editor-save")).to_be_disabled()
     expect(page.locator("#flash-editor-save-state")).to_have_text("Saved")
@@ -1435,3 +1486,55 @@ def test_divider_sizes_the_other_cameras_and_is_remembered(gui_page, tmp_path, n
     )
     assert width("#flash-editor-cameras") > 0
     assert errors == []
+
+
+def test_object_arm_choice_persists_and_separates_adjacent_stages(gui_page, episode):
+    from playwright.sync_api import expect
+
+    from lerobot.datasets.io_utils import write_info
+    from lerobot.policies.flash.demo_preview import demo_stages
+
+    episode.meta.info.robot_cartesian = {"model_id": "independent-arms", "arms": {"right": {}, "left": {}}}
+    write_info(episode.meta.info, episode.root)
+    doc, _ = load_document(episode, 0)
+    doc.objects = [DemoObject(id="object_1", name="cube")]
+    save_document(episode, 0, doc)
+    root = _listed_demos(episode, "two")["two"]
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    expect(page.locator("#flash-editor-play")).to_be_enabled()
+    arms = page.get_by_role("group", name="Arms for new keyframes")
+    expect(arms).to_be_hidden()
+    page.locator("#flash-editor-references").get_by_role("button", name="cube").click()
+    expect(arms.get_by_role("button", name="Both")).to_have_attribute("aria-pressed", "true")
+    arms.get_by_role("button", name="Left").click()
+    page.locator("#flash-editor-range-start").click()
+    page.locator("#flash-editor-position").fill("2")
+    page.wait_for_function("flashEditor.frame === 2")
+    page.locator("#flash-editor-range-end").click()
+    arms.get_by_role("button", name="Right").click()
+    page.locator("#flash-editor-position").fill("3")
+    page.wait_for_function("flashEditor.frame === 3")
+    page.locator("#flash-editor-mark").click()
+    rows = page.locator(".flash-editor-key")
+    expect(rows).to_have_count(2)
+    expect(rows.first.locator("select")).to_have_value("Left")
+    expect(rows.last.locator("select")).to_have_value("Right")
+    rows.first.locator("select").focus()
+    page.evaluate("pollFlashDemo()")
+    expect(rows.first.locator("select")).to_be_focused()
+    rows.first.locator("select").select_option(label="Both")
+    page.locator("#flash-editor-save").click()
+    expect(page.locator("#flash-editor-save-state")).to_have_text("Saved")
+    saved, _ = load_document(LeRobotDataset("test/editor", root=root), 0)
+    assert [(s["start"], s["end"], s["arms"]) for s in demo_stages(saved)] == [
+        (0, 2, ["left", "right"]),
+        (3, 3, ["right"]),
+    ]
+    expect(page.locator("#flash-editor-current-key")).to_contain_text("cube · Right")
+    rows.last.locator("select").select_option(label="Both")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Frames 0–3")

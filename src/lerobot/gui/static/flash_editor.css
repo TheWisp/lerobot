@@ -54,6 +54,12 @@
 #flash-editor-workspace .flash-editor-key button[aria-current="true"] {background:#213e5b;border-color:#72b7ff;}
 #flash-editor-current-key {padding-top:8px;min-height:18px;color:#dce8f4;}
 #flash-editor-keys {margin-bottom:14px;}
+#flash-editor-arm-choice {margin:0 0 12px;}
+#flash-editor-edit-tools .training-field-hint {color:#aabdce;}
+#flash-editor-arms {display:flex; margin:6px 0;}
+#flash-editor-arms button {flex:1;}
+#flash-editor-workspace .flash-editor-key select {align-self:center; padding:5px; font-size:12px;}
+.flash-editor-key button:first-child {min-width:0; overflow-wrap:anywhere;}
 #flash-editor-references {margin:7px 0 12px; flex-wrap:wrap;}
 #flash-editor-tracking-status {font-size:12px; line-height:1.5; color:#b8c7d8;}
 .flash-editor-stage {flex:1; min-height:0; display:flex;}
