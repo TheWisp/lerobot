@@ -212,6 +212,7 @@ function renderEditor() {
         html += renderRestPositionSection();
         html += renderGripperSection();
         html += renderSafeTrajectorySection();
+        html += CameraCalibration.render();
     }
 
     // Save/discard bar (hidden until dirty)
@@ -221,6 +222,7 @@ function renderEditor() {
     html += '</div>';
 
     editorEl.innerHTML = html;
+    if (currentProfile.kind === 'robot') CameraCalibration.init();
 
     // Listen for input changes to track dirty state
     const form = document.getElementById('editor-form');

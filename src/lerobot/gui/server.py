@@ -31,6 +31,7 @@ from lerobot.gui.api import (
     ai_setup,
     bridge,
     bug_reports,
+    camera_calibration,
     chunk_playback,
     datasets,
     edits,
@@ -359,6 +360,7 @@ app.include_router(playback.router)
 app.include_router(chunk_playback.router)
 app.include_router(edits.router)
 app.include_router(robot.router)
+app.include_router(camera_calibration.router)
 app.include_router(run.router)
 app.include_router(flash_tracking.router)
 app.include_router(flash_editor.router)

@@ -35,10 +35,19 @@
   #view-menu button { font-size: 11px; font-family: monospace; color: #4dd0ff; background: none; border: 0;
                       padding: 4px 10px; text-align: left; cursor: pointer; white-space: nowrap; border-radius: 6px; }
   #view-menu button:hover, #view-menu button.current { background: rgba(77, 208, 255, 0.18); }
+  /* Calibration jog: one button per gizmo mode. */
+  #jog-modes { position: absolute; bottom: 8px; right: 8px; display: none; gap: 6px; }
+  #jog-modes button { font-size: 11px; font-family: monospace; color: #4dd0ff; background: rgba(10, 22, 34, 0.7);
+                      border: 1px solid #4dd0ff; border-radius: 12px; padding: 4px 10px; cursor: pointer; }
+  #jog-modes button.on { color: #0a1622; background: #4dd0ff; font-weight: 600; }
 </style>
 </head>
 <body>
 <div id="status">starting…</div>
+<div id="jog-modes">
+  <button id="jog-mode-move" class="on" title="drag the arrows along the base frame's axes (T)">move</button>
+  <button id="jog-mode-rotate" title="drag the rings about the gripper's own axes (R)">rotate</button>
+</div>
 <div id="tile-controls">
   <button id="cloud-toggle" class="tile-toggle" hidden title="Draw the scene the depth camera saw as a point cloud beside the robot, back-projected through the intrinsics the dataset carries">scene</button>
   <button id="ghost-toggle" class="tile-toggle" title="Overlay the commanded action as a translucent robot on top of the recorded state">action</button>
@@ -79,12 +88,13 @@
 //                          dataset endpoint on demand.
 import * as THREE from 'three';
 import { OrbitControls } from '/static/vendor/OrbitControls.js';
+import { TransformControls } from '/static/vendor/TransformControls.js';
 import { STLLoader } from '/static/vendor/STLLoader.js';
 import { ColladaLoader } from '/static/vendor/ColladaLoader.js';
 import URDFLoader from 'urdf-loader';
 
 const PARAMS = new URLSearchParams(location.search);
-const MODE = PARAMS.get('mode') || 'live';  // 'live' | 'dataset'
+const MODE = PARAMS.get('mode') || 'live';  // 'live' | 'dataset' | 'calibration'
 // Live poses can come either way: this tile fetches them itself, or the
 // parent pushes them from the stream that carries the cameras, which is what
 // keeps the robot and the pictures showing the same moment.
@@ -114,6 +124,13 @@ const TRAJECTORY_HORIZON = 5000;
 // Endpoints are mode-specific only in their URL prefix; the response shape
 // is identical (meta vs source = frames).
 const endpoints = (() => {
+  if (MODE === 'calibration') {
+    // A calibration session's arms, from the worker that owns the robot.
+    return {
+      meta: () => '/api/robot/calibration/urdf-viz/meta',
+      source: (name) => `/api/robot/calibration/urdf-viz?source=${encodeURIComponent(name)}`,
+    };
+  }
   if (MODE === 'live') {
     return {
       meta: () => '/api/run/urdf-viz/meta',
@@ -1151,7 +1168,7 @@ async function init() {
   // before the polling/event loop spins up. A pushed tile is sent the state
   // every cycle, so it has nothing to fetch and nothing to wait for; the
   // action ghost is not pushed, so it is still fetched, once.
-  if (MODE === 'live') {
+  if (MODE === 'live' || MODE === 'calibration') {
     if (!PUSHED) await _fetchSource('state');
     if (_ghostOn && _meta.sources.length > 1) {
       for (const arm of _arms) await _ensureGhost(arm);
@@ -1180,6 +1197,10 @@ async function init() {
 
   _label = (_meta.name || 'robot') + (_meta.bimanual ? ' (bimanual)' : '');
   setStatus(_label);
+  if (MODE === 'calibration') {
+    _pollLive();
+    _initCalibrationJog();
+  }
   if (MODE === 'live') {
     // Hz is a meaningful signal in live mode (dropped polls = stale obs).
     // In dataset mode we only refresh on scrubber moves, so steady-state
@@ -1190,6 +1211,90 @@ async function init() {
     }, 1000);
     if (!PUSHED) _pollLive();
   }
+}
+
+// ── driver: calibration jog (drag the fingertip) ─────────────────────────
+// The handle lives in the picked arm's base frame: a group placed and rotated
+// like that arm's model, so its local pose is the pose the worker walks to.
+// Except while dragged, the handle sits on the real fingertip; a dot marks the
+// goal while the arm is still heading there.
+const _jog = { group: null, target: null, goal: null, tc: null, axes: null, dragging: false, prefix: null,
+               lastPost: 0, postPending: false };
+
+function _initCalibrationJog() {
+  const group = new THREE.Group();
+  group.rotation.x = -Math.PI / 2;
+  scene.add(group);
+  const target = new THREE.Object3D();
+  const axes = new THREE.AxesHelper(0.04);
+  target.add(axes);
+  group.add(target);
+  const goal = new THREE.Mesh(new THREE.SphereGeometry(0.005, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthTest: false }));
+  goal.visible = false;
+  group.add(goal);
+  const tc = new TransformControls(camera, renderer.domElement);
+  tc.setSize(0.7);
+  tc.rotationSnap = THREE.MathUtils.degToRad(5);
+  tc.attach(target);
+  scene.add(tc.getHelper ? tc.getHelper() : tc);
+  tc.addEventListener('dragging-changed', (e) => {
+    _jog.dragging = e.value;
+    controls.enabled = !e.value;
+    if (!e.value) _postJogTarget(true);
+  });
+  tc.addEventListener('objectChange', () => _postJogTarget(false));
+  const setMode = (mode) => {
+    tc.setMode(mode);
+    tc.setSpace(mode === 'rotate' ? 'local' : 'world');
+    document.getElementById('jog-mode-move').classList.toggle('on', mode === 'translate');
+    document.getElementById('jog-mode-rotate').classList.toggle('on', mode === 'rotate');
+  };
+  document.getElementById('jog-modes').style.display = 'flex';
+  document.getElementById('jog-mode-move').addEventListener('click', () => setMode('translate'));
+  document.getElementById('jog-mode-rotate').addEventListener('click', () => setMode('rotate'));
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (k === 't') setMode('translate');
+    if (k === 'r') setMode('rotate');
+  });
+  Object.assign(_jog, { group, target, goal, tc, axes });
+  _pollCalibrationJog();
+}
+
+async function _postJogTarget(force) {
+  const now = performance.now();
+  if (!force && (now - _jog.lastPost < 50 || _jog.postPending)) return;
+  _jog.lastPost = now;
+  _jog.postPending = true;
+  const p = _jog.target.position, q = _jog.target.quaternion;
+  try {
+    await fetch('/api/robot/calibration/command', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: 'target', position: [p.x, p.y, p.z], quaternion: [q.x, q.y, q.z, q.w] }),
+    });
+  } catch (e) { /* the next drag event retries */ }
+  _jog.postPending = false;
+}
+
+async function _pollCalibrationJog() {
+  try {
+    const st = await (await fetch('/api/robot/calibration/state')).json();
+    const arm = _arms.find((a) => a.prefix === (st.picked ? `${st.picked}_` : '')) || _arms[0];
+    if (arm && _jog.prefix !== arm.prefix) {
+      _jog.group.position.copy(arm.basePos);
+      _jog.prefix = arm.prefix;
+    }
+    if (st.tip && !_jog.dragging) {
+      _jog.target.position.set(...st.tip.position);
+      _jog.target.quaternion.set(...st.tip.quaternion);
+    }
+    _jog.goal.visible = Boolean(st.target) && !_jog.dragging;
+    if (st.target) _jog.goal.position.set(...st.target.position);
+    const red = st.holding || st.frozen || st.pressing;
+    _jog.axes.setColors(...(red ? [0xff4040, 0xff4040, 0xff4040] : [0xff4040, 0x40ff40, 0x4060ff]));
+  } catch (e) { /* transient */ }
+  setTimeout(_pollCalibrationJog, 100);
 }
 
 init();

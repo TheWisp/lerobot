@@ -2898,3 +2898,18 @@ canvas.mask-layer { object-fit: contain; background: none; }
 .app-dialog-btn.primary.danger { background: #c0392b; border-color: #c0392b; color: #fff; }
 .app-dialog-btn.primary.danger:hover { background: #e74c3c; border-color: #e74c3c; }
 .app-dialog-btn:focus-visible { outline: 2px solid #4fc3f7; outline-offset: 2px; }
+
+/* Camera Calibration section */
+.calib-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.calib-link { color: #4fc3f7; }
+.calib-status { color: #aaa; font-size: 12px; }
+.calib-views { display: flex; gap: 8px; margin-bottom: 8px; }
+.calib-3d { flex: 1; min-height: 360px; }
+.calib-3d iframe { width: 100%; height: 360px; border: 1px solid #0f3460; }
+.calib-image { flex: 1; max-width: 50%; border: 1px solid #0f3460; cursor: crosshair; object-fit: contain; }
+.calib-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px;
+             border: 1px solid #4fc3f7; border-radius: 4px; }
+.calib-detail { color: #aaa; font-size: 12px; margin-top: 2px; }
+.calib-details { margin-top: 8px; color: #ccc; font-size: 12px; }
+.calib-detail-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.calib-touch { margin: 2px 0; }
