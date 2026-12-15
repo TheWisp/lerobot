@@ -28,6 +28,7 @@ from .depth_enhancement import (
     needs_stereo_pair,
     preferred_depth_source,
 )
+from .live_camera import open_live_camera
 from .live_surface_io import (
     image_snapshot,
     new_selection,
@@ -141,9 +142,6 @@ def run(
     journal=None,
     on_camera_ready=None,
 ):
-    import pyrealsense2 as rs
-
-    from lerobot.cameras.realsense import RealSenseCamera, RealSenseCameraConfig
     from lerobot.gui.flash_group_overlay import SceneGroupOverlay
     from lerobot.gui.flash_live_scene import (
         encode_rgbd_image,
@@ -313,48 +311,18 @@ def run(
         if warm is not None:
             warm.preview_recordings = preview_recordings
         state("opening_camera")
-        serial = config["serial"]
-        if not serial:
-            cameras = RealSenseCamera.find_cameras()
-            if len(cameras) != 1:
-                raise ValueError("Select a camera serial")
-            serial = cameras[0]["id"]
-        camera = RealSenseCamera(
-            RealSenseCameraConfig(
-                serial_number_or_name=serial,
-                width=config["width"],
-                height=config["height"],
-                fps=config["fps"],
-                use_depth=True,
-                # Decimation changes the aligned pixel grid; FLASH requires a
-                # one-to-one depth/color correspondence for mask grounding.
-                enable_decimation=False,
-                enable_spatial=config.get("depth_processing", {}).get("spatial", False),
-                enable_temporal=config.get("depth_processing", {}).get("temporal", False),
-                enable_hole_filling=config.get("depth_processing", {}).get("hole_filling", False),
-                enable_infrared=capture_stereo,
-            )
-        )
+        camera = open_live_camera(config, stereo_pair=capture_stereo)
         if history:
             # The camera calls this for every aligned hardware grab. Tracking
             # may skip frames in its latest-only slot, but recording does not.
-            recording_geometry = []
-
             def record_capture(rgb, depth, before_filters, stamp, sequence, left=None, right=None):
-                if not recording_geometry:
-                    profile = camera.rs_profile
-                    intr = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
-                    intrinsics = np.array([[intr.fx, 0, intr.ppx], [0, intr.fy, intr.ppy], [0, 0, 1]], float)
-                    unit = profile.get_device().first_depth_sensor().get_depth_scale()
-                    recording_geometry.append((intrinsics, unit))
-                intrinsics, unit = recording_geometry[0]
                 depth_processing, revision = camera.last_applied_depth_processing
                 captured_frame = RGBDFrame(
                     sequence,
                     rgb,
                     tracker_depth_layout(rgb, depth),
-                    intrinsics,
-                    unit,
+                    camera.intrinsics,
+                    camera.depth_m_per_unit,
                     np.eye(4),
                     stamp,
                     time.perf_counter(),
@@ -371,14 +339,7 @@ def run(
                 if depth_source_name == "sensor" and not sam_active.is_set():
                     history.attach_processed_frame(sequence, "sensor")
 
-            if capture_stereo:
-                camera.aligned_frame_with_stereo_listener = (
-                    lambda rgb, depth, before, left, right, stamp, sequence: record_capture(
-                        rgb, depth, before, stamp, sequence, left, right
-                    )
-                )
-            else:
-                camera.aligned_frame_with_raw_listener = record_capture
+            camera.listen(record_capture)
         if depth_source_name != "sensor":
             # ONNX/PyTorch initialization can hold the GIL for seconds. Load
             # before the camera read thread starts, or acquisition can time out.
@@ -386,40 +347,8 @@ def run(
             depth_source = make_depth_source(depth_source_name)
         _freeze_startup_heap()
         camera.connect()
-        intr = camera.rs_profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
-        k = np.array([[intr.fx, 0, intr.ppx], [0, intr.fy, intr.ppy], [0, 0, 1]], float)
-        scale = camera.rs_profile.get_device().first_depth_sensor().get_depth_scale()
-        streams = {}
-        for name, stream in (("color", rs.stream.color), ("depth", rs.stream.depth)):
-            profile = camera.rs_profile.get_stream(stream).as_video_stream_profile()
-            streams[name] = {
-                "width": profile.width(),
-                "height": profile.height(),
-                "fps": profile.fps(),
-                "format": str(profile.format()),
-            }
-        streams["depth_m_per_unit"] = scale
-        if capture_stereo:
-            left_profile = camera.rs_profile.get_stream(rs.stream.infrared, 1).as_video_stream_profile()
-            right_profile = camera.rs_profile.get_stream(rs.stream.infrared, 2).as_video_stream_profile()
-            left_intr = left_profile.get_intrinsics()
-            left_k = np.array(
-                [[left_intr.fx, 0, left_intr.ppx], [0, left_intr.fy, left_intr.ppy], [0, 0, 1]], float
-            )
-            to_color = left_profile.get_extrinsics_to(camera.rs_profile.get_stream(rs.stream.color))
-            color_from_left = np.eye(4)
-            color_from_left[:3, :3] = np.asarray(to_color.rotation).reshape(3, 3, order="F")
-            color_from_left[:3, 3] = to_color.translation
-            baseline = abs(left_profile.get_extrinsics_to(right_profile).translation[0])
-            stereo_geometry = (left_k, color_from_left, baseline)
-            streams["infrared"] = {
-                "width": left_profile.width(),
-                "height": left_profile.height(),
-                "fps": left_profile.fps(),
-                "left_intrinsics": left_k.tolist(),
-                "color_from_left": color_from_left.tolist(),
-                "baseline_m": baseline,
-            }
+        k, scale = camera.intrinsics, camera.depth_m_per_unit
+        streams, stereo_geometry = camera.streams()
         camera_streams = streams
         if history:
             write_snapshot(history.directory / "camera_streams.json", streams)
@@ -428,17 +357,11 @@ def run(
             last_stamp, published = None, 0
             try:
                 while not stop.is_set():
-                    grabbed = camera.read_color_and_aligned_depth_with_timestamp(
+                    (rgb, depth, stamp, sequence, processing, revision, before_filters, left, right) = (
                         # Model startup can briefly starve the capture thread.
                         # Keep the normal tracking timeout after the first result.
-                        timeout_ms=5000 if last_row is None else 1000,
-                        include_sequence=True,
-                        include_processing=True,
-                        include_before_filters=True,
-                        include_infrared=stereo_geometry is not None,
+                        camera.read(timeout_ms=5000 if last_row is None else 1000)
                     )
-                    rgb, depth, stamp, sequence, processing, revision, before_filters = grabbed[:7]
-                    left, right = grabbed[7:] if stereo_geometry is not None else (None, None)
                     depth = tracker_depth_layout(rgb, depth)
                     if stamp == last_stamp:
                         stop.wait(0.005)

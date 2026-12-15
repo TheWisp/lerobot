@@ -1637,3 +1637,19 @@ def test_overlapping_arm_ranges_save_and_delete_independently(gui_page, episode)
         DemoKeyframe(frame=i, arms=["right"], reference="object_2", end_reference="object_1")
         for i in range(2, 5)
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_camera_without_a_stereo_pair_saves_its_own_depth():
+    """The stereo-model default is chosen before any camera is; a ZED keeps sensor depth, a RealSense the model."""
+    from lerobot.gui.api import robot as robot_api
+
+    cameras = {
+        "top": {"type": "zed", "serial_number": 1, "width": 64, "height": 48},
+        "scene": {"type": "intelrealsense", "serial_number_or_name": "1", "width": 64, "height": 48},
+    }
+    atomic_json(robot_api.ROBOT_PROFILES_DIR / "arm.json", {"type": "so107_follower", "cameras": cameras})
+    for camera, kept in (("top", "sensor"), ("scene", "foundation_stereo")):
+        chosen = flash_editor.EditorSettings(robot="arm", camera=camera, depth_source="foundation_stereo")
+        assert (await flash_editor.save_settings(chosen)).depth_source == kept
+        assert (await flash_editor.settings()).depth_source == kept
