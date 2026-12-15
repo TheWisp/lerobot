@@ -135,4 +135,29 @@ assert.doesNotMatch(grid.innerHTML, /src=""/);
 assert.match(grid.innerHTML, /onload="handleCameraPreviewLoaded\(0\)"/);
 assert.match(grid.innerHTML, /onerror="handleCameraPreviewError\(0\)"/);
 
+// The two identical wrist cameras are identified by USB port, even after
+// Linux renumbers the video nodes. Swapping roles must keep both paths.
+vm.runInContext(`
+  currentProfile.data.cameras = {
+    left_wrist: {type:"opencv", index_or_path:"/dev/v4l/by-path/left"},
+    right_wrist: {type:"opencv", index_or_path:"/dev/v4l/by-path/right"}
+  };
+  detectedCameras = [
+    {type:"OpenCV", id:"/dev/video0", aliases:["/dev/v4l/by-path/right"]},
+    {type:"OpenCV", id:"/dev/video2", aliases:["/dev/v4l/by-path/left"]}
+  ];
+  renderCameraPreview();
+`, context);
+const pickers = grid.innerHTML.split("</select>");
+assert.match(pickers[0], /value="right_wrist" selected/);
+assert.match(pickers[1], /value="left_wrist" selected/);
+vm.runInContext(`
+  _rerender = () => {};
+  _updateDirtyState = () => {};
+  showToast = () => {};
+  assignCameraRole(0, "left_wrist");
+`, context);
+assert.strictEqual(vm.runInContext("currentProfile.data.cameras.left_wrist.index_or_path", context), "/dev/v4l/by-path/right");
+assert.strictEqual(vm.runInContext("currentProfile.data.cameras.right_wrist.index_or_path", context), "/dev/v4l/by-path/left");
+
 console.log("robot_camera_errors.test.js: all assertions passed");
