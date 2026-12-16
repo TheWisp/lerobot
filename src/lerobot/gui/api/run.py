@@ -338,7 +338,7 @@ def _append_output(line: str) -> None:
     updates and not appended to the terminal. Any subprocess can set
     the camera-feed overlay by printing this format to stdout.
     """
-    global _output_lines, _overlay_state
+    global _overlay_state
     _track_run_phase(line)
     if line.startswith("##OVERLAY:"):
         parts = line.strip().strip("#").split(":")
@@ -350,7 +350,9 @@ def _append_output(line: str) -> None:
         return
     _output_lines.append(line)
     if len(_output_lines) > _OUTPUT_MAX_LINES:
-        _output_lines = _output_lines[-_OUTPUT_MAX_LINES:]
+        # Keep the same buffer for the lifetime of this launch. The FLASH
+        # editor holds its own recording's buffer across subsequent launches.
+        del _output_lines[:-_OUTPUT_MAX_LINES]
     _output_event.set()
 
 
@@ -477,9 +479,10 @@ def _reason_from(lines: list[str]) -> str | None:
     and the frames above it are noise to everyone but whoever fixes the code.
     """
     for line in reversed(lines):
-        match = _EXCEPTION_LINE.match(line.strip())
+        line = line.removeprefix("[stderr] ").strip()
+        match = _EXCEPTION_LINE.match(line)
         if match:
-            return f"{line.strip().split(':', 1)[0]}: {match.group(1).strip()}"
+            return f"{line.split(':', 1)[0]}: {match.group(1).strip()}"
     return None
 
 

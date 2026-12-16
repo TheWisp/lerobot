@@ -1538,3 +1538,45 @@ def test_object_arm_choice_persists_and_separates_adjacent_stages(gui_page, epis
     rows.last.locator("select").select_option(label="Both")
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("Frames 0–3")
+
+
+def test_record_failure_shows_camera_and_own_output(gui_page, monkeypatch, tmp_path):
+    """A dropped wrist camera must not send the operator to a previous rollout's output."""
+    from playwright.sync_api import expect
+
+    page = gui_page
+    profile = calibrated_profile(tmp_path)
+    profile["cameras"]["right_wrist"] = {"type": "opencv", "index_or_path": "/dev/video7"}
+    process = SimpleNamespace(pid=9123, returncode=1, wait=AsyncMock(return_value=1))
+    monkeypatch.setattr(run, "_active_process", process)
+    monkeypatch.setattr(run, "_output_lines", [])
+    monkeypatch.setattr(run, "start_record", AsyncMock(return_value={"pid": process.pid}))
+    monkeypatch.setattr(flash_editor, "_record_process", None)
+    monkeypatch.setattr(flash_editor, "_recording", None)
+    page.route(
+        "**/api/run/flash/editor/execution",
+        lambda route: route.fulfill(
+            json={"running": False, "state": "complete", "returncode": 0, "log_url": "/old-log"}
+        ),
+    )
+    page.route("**/old-log", lambda route: route.fulfill(json={"text": "previous simulation"}))
+    response = page.request.post(
+        page.url.split("#")[0].rstrip("/") + "/api/run/flash/editor/record",
+        data={
+            "robot": profile,
+            "teleop": {"type": "scripted_bimanual_ee", "fields": {}},
+            "repo_id": "test/dropout",
+            "root": str(tmp_path / "dropout"),
+            "single_task": "demo",
+        },
+    )
+    assert response.ok, response.text()
+    run._append_output("[stderr] RuntimeError: OpenCVCamera(/dev/video7) read thread is not running.")
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    expect(page.locator("#flash-editor-status")).to_contain_text("Right wrist camera stopped")
+    expect(page.locator("#flash-editor-execution")).to_be_hidden()
+    terminal = page.locator("#flash-editor-terminal")
+    expect(terminal).to_be_visible()
+    expect(terminal).to_contain_text("OpenCVCamera(/dev/video7)")
+    expect(terminal).not_to_contain_text("previous simulation")
