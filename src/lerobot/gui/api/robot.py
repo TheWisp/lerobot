@@ -443,6 +443,14 @@ def _linux_video_capture_candidates() -> list[dict[str, Any]]:
     if platform.system() != "Linux":
         return []
 
+    # Profiles can use a stable USB path while OpenCV reports /dev/videoN.
+    # Only match links to this exact node, never cameras by model name.
+    aliases: dict[str, list[str]] = {}
+    for folder in ("by-path", "by-id"):
+        for link in sorted((Path("/dev/v4l") / folder).glob("*")):
+            with contextlib.suppress(OSError, RuntimeError):
+                aliases.setdefault(str(link.resolve(strict=True)), []).append(str(link))
+
     candidates: list[dict[str, Any]] = []
     for device in sorted(Path("/dev").glob("video*"), key=lambda path: path.name):
         sysfs_dir = Path("/sys/class/video4linux") / device.name
@@ -463,7 +471,9 @@ def _linux_video_capture_candidates() -> list[dict[str, Any]]:
         except OSError:
             pass
 
-        candidates.append({"name": name, "type": "OpenCV", "id": str(device)})
+        candidates.append(
+            {"name": name, "type": "OpenCV", "id": str(device), "aliases": aliases.get(str(device), [])}
+        )
 
     return candidates
 
@@ -551,7 +561,7 @@ def _merge_opencv_discovery_errors(discovered: list[dict[str, Any]]) -> list[dic
         camera_id = str(candidate["id"])
         candidate_ids.add(camera_id)
         if camera_id in discovered_by_id:
-            results.append(discovered_by_id[camera_id])
+            results.append({**candidate, **discovered_by_id[camera_id]})
             continue
 
         if not os.access(camera_id, os.R_OK | os.W_OK):

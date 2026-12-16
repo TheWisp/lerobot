@@ -638,6 +638,18 @@ async function detectCameras() {
     }
 }
 
+function assignedCameraRole(detected, cameras) {
+    return Object.keys(cameras).find(role => {
+        const saved = cameras[role];
+        if (detected.type === 'OpenCV') {
+            if (saved.type !== 'opencv') return false;
+            const path = String(saved.index_or_path);
+            return path === String(detected.id) || detected.aliases?.includes(path);
+        }
+        return String(saved.serial_number_or_name ?? saved.serial_number ?? '') === String(detected.id);
+    });
+}
+
 function renderCameraPreview() {
     const grid = document.getElementById('camera-preview-grid');
     if (!grid) return;
@@ -649,13 +661,7 @@ function renderCameraPreview() {
     // Default camera role names
     const roles = ['front', 'left_wrist', 'right_wrist', 'top'];
 
-    // Build a reverse lookup: camera id -> assigned role
-    const assignedRoles = {};
     const cameras = currentProfile?.data?.cameras || {};
-    for (const [role, cam] of Object.entries(cameras)) {
-        const camId = String(cam.index_or_path ?? cam.serial_number_or_name ?? cam.serial_number ?? '');
-        if (camId) assignedRoles[camId] = role;
-    }
 
     function errorSummary(cam, error) {
         if (cam.error_summary) return String(cam.error_summary);
@@ -692,10 +698,10 @@ function renderCameraPreview() {
     const cardsHtml = detectedCameras.map((cam, i) => {
         const profile = cam.default_stream_profile || {};
         // Build identifier: serial number for RealSense, path for OpenCV
-        const camId = String(cam.id || '');
+        const camId = String(cam.id ?? '');
         const identifier = cam.type === 'RealSense' ? `S/N: ${camId}` : camId;
         // Check if this camera is already assigned to a role
-        const currentRole = assignedRoles[camId] || '';
+        const currentRole = assignedCameraRole(cam, cameras) || '';
         const error = cam.error ? String(cam.error) : '';
         const summary = error ? errorSummary(cam, error) : '';
         const preview = error
@@ -870,16 +876,9 @@ async function assignCameraRole(cameraIndex, role) {
     if (!currentProfile || !cam || cam.error) return;
     if (!currentProfile.data.cameras) currentProfile.data.cameras = {};
 
-    const camId = String(cam.id || '');
-
-    // Find the old role this physical camera was assigned to
-    let oldRole = null;
-    for (const [r, c] of Object.entries(currentProfile.data.cameras)) {
-        if (String(c.index_or_path ?? c.serial_number_or_name ?? c.serial_number ?? '') === camId && r !== role) {
-            oldRole = r;
-            break;
-        }
-    }
+    const oldRole = assignedCameraRole(cam, currentProfile.data.cameras);
+    if (oldRole === role) return;
+    const savedPath = currentProfile.data.cameras[oldRole]?.index_or_path;
 
     // Find the physical camera currently occupying the target role
     const targetConfig = currentProfile.data.cameras[role] || null;
@@ -917,7 +916,7 @@ async function assignCameraRole(cameraIndex, role) {
     const camConfig = { ...existing };
     if (cam.type === 'OpenCV') {
         camConfig.type = 'opencv';
-        camConfig.index_or_path = cam.id;
+        camConfig.index_or_path = savedPath ?? cam.id;
         delete camConfig.serial_number_or_name;
     } else if (cam.type === 'RealSense') {
         camConfig.type = 'intelrealsense';
