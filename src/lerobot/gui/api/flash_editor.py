@@ -557,16 +557,31 @@ async def preview_match(request: DemoPreviewRequest):
     return result
 
 
-def _calibrated_cameras(profile: dict) -> list[str]:
+def _robot_config(profile):
+    from lerobot.robots.config import RobotConfig
+
+    from .robot import _ensure_configs_loaded
+
+    _ensure_configs_loaded()
+    return RobotConfig.get_known_choices().get(profile.get("type"))
+
+
+def _calibrated_cameras(profile: dict, *, expected_geometry=None) -> list[str]:
     from lerobot.robots.geometry import RobotGeometry
 
+    arms = getattr(_robot_config(profile), "cartesian_arms", ())
     fields = profile.get("fields", {})
-    geometry = RobotGeometry.load(fields.get("geometry_path"), robot_id=fields.get("id"))
-    if geometry is None:
+    geometry = RobotGeometry.load(fields.get("geometry_path"), robot_id=fields.get("id"), arm_names=arms)
+    measured = geometry.to_dict() if geometry else {}
+    if arms and "shared_camera" not in measured:
+        raise ValueError(f"Set geometry_path to measurements for {', '.join(arms)} in Robot Setup.")
+    if not measured:
         raise ValueError("This robot needs camera-to-base calibration. Set geometry_path in Robot Setup.")
+    if expected_geometry is not None and measured != expected_geometry:
+        raise ValueError("Robot geometry differs from the demo. Check the arm and camera calibrations.")
     cameras = []
     for name, config in profile.get("cameras", {}).items():
-        if name in geometry.to_dict()["cameras"]:
+        if name in measured["cameras"]:
             geometry.camera_pose(name, config)
             cameras.append(name)
     if not cameras:
@@ -606,9 +621,6 @@ async def record(request: run.RecordRequest):
                 enable_hole_filling=False,
             )
             camera.pop("record_depth", None)  # This is a robot field, not a camera setting.
-    if "record_depth" in robot.get("fields", {}):
-        robot["fields"]["record_depth"] = True
-    request = request.model_copy(update={"robot": robot})
     if request.fps != DEMO_FPS:
         raise HTTPException(400, f"FLASH demos are recorded at {DEMO_FPS} fps")
     if len(request.repo_id.split("/")) != 2 or any(
@@ -618,12 +630,20 @@ async def record(request: run.RecordRequest):
     root = Path(request.root).expanduser() if request.root else HF_LEROBOT_HOME / request.repo_id
     if await asyncio.get_running_loop().run_in_executor(_io, root.exists):
         raise HTTPException(409, "This dataset already exists. Choose a new dataset name for this demo.")
+
+    def prepare():
+        _calibrated_cameras(robot)
+        # Some profiles omit record_depth because the robot defaults to a depth overlay.
+        if hasattr(_robot_config(robot), "record_depth") or "record_depth" in robot.get("fields", {}):
+            robot.setdefault("fields", {})["record_depth"] = True
+
     try:
-        await asyncio.get_running_loop().run_in_executor(_io, _calibrated_cameras, request.robot)
+        await asyncio.get_running_loop().run_in_executor(_io, prepare)
     except (ValueError, OSError) as exc:
         raise HTTPException(400, str(exc)) from exc
     request = request.model_copy(
         update={
+            "robot": robot,
             "root": str(root),
             "num_episodes": 1,
             "reset_time_s": 0,
@@ -1504,13 +1524,13 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
             "MoSE3 only has no robot-scale pose. Choose MoSE3 + robot scale or MoSE3 + RGB-D fit to Apply."
         )
     profile, _ = _profiles(setup, require_teleop=False)
-    if setup.camera not in _calibrated_cameras(profile):
-        raise ValueError("Choose a calibrated camera in Settings")
     entries = _read_library()["demos"]
     entry = next((item for item in entries if item["id"] == request.id), None)
     if entry is None:
         raise ValueError("Choose a saved demo")
     dataset = _open_demo(entry)
+    if setup.camera not in _calibrated_cameras(profile, expected_geometry=dataset.meta.info.robot_geometry):
+        raise ValueError("Choose a calibrated camera in Settings")
     document, _ = load_document(dataset, entry["episode"])
     from lerobot.policies.flash.demo_execution import PLAN_VERSION
     from lerobot.policies.flash.mose3_execution import execution_protocol
@@ -1592,6 +1612,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
             {
                 "frame": k["frame"],
                 "reference": k["reference"],
+                "arms": k["arms"],
                 "reference_frame": k["reference_frame"],
                 "gripper": k["gripper"],
             }
@@ -1661,7 +1682,7 @@ async def _start_demo(request, identity, client):
         document, _ = load_document(dataset, entry["episode"])
         if document.model_dump(mode="json") != plan["document"]:
             raise ValueError("Demo changed; prepare it again")
-        if setup.camera not in _calibrated_cameras(profile):
+        if setup.camera not in _calibrated_cameras(profile, expected_geometry=plan["robot_geometry"]):
             raise ValueError("Selected camera is not calibrated")
         camera = profile["cameras"][setup.camera]
         if camera["type"] != "intelrealsense":

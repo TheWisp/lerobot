@@ -25,6 +25,9 @@ from ..config import RobotConfig
 @RobotConfig.register_subclass("bi_so107_follower")
 @dataclass
 class BiSO107FollowerConfig(RobotConfig):
+    # The same names prefix joint actions and identify per-arm geometry.
+    cartesian_arms = ("left", "right")
+
     #: Two SO-107 arms, so two Feetech buses.
     required_extras = ("feetech", "pyserial-dep", "deepdiff-dep")
     left_arm_port: str

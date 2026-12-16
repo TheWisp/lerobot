@@ -1501,8 +1501,9 @@ Fit / initialization / IK / command feedback → separate diagnostic distributio
           Recorded rollout and live-history results retain their original version and evidence;
           a server restart does not rewrite what happened during a run.</p>
         <p>The editor obtains a live object pose from the tracker above. A recorded robot episode
-          supplies marked tool poses and gripper commands; each tool pose is stored relative to
-          its selected object or the robot base.</p>
+          supplies measured joints and gripper commands. FLASH computes each tool pose relative to
+          its selected object or World, the fixed workspace. It adapts the paths in camera coordinates
+          and converts each target to its own arm base for IK. The camera and arm bases must stay fixed.</p>
         <svg viewBox="0 0 1080 220" role="img" aria-label="Recorded tool poses and live object poses form Cartesian targets, which robot kinematics convert to joint commands for the motor loop" style="width:100%;height:auto">
           <defs><marker id="demo-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#88a6bb"/></marker></defs>
           <g fill="none" stroke="#88a6bb" stroke-width="2" marker-end="url(#demo-arrow)">
@@ -1522,9 +1523,9 @@ Fit / initialization / IK / command feedback → separate diagnostic distributio
             <text x="130" y="155">Live tracker</text>
             <text x="130" y="182" font-size="14">Current object pose</text>
             <text x="415" y="65">Cartesian tool targets</text>
-            <text x="415" y="95" font-size="14">In the robot base frame</text>
+            <text x="415" y="95" font-size="14">In the camera frame</text>
             <text x="655" y="65">Robot kinematics</text>
-            <text x="655" y="95" font-size="14">IK → joint actions</text>
+            <text x="655" y="95" font-size="14">Arm base → IK → joints</text>
             <text x="932" y="65">Action queue → motor loop</text>
             <text x="932" y="95" font-size="14">30 Hz → Robot.send_action</text>
           </g>

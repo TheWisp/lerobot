@@ -189,6 +189,7 @@ outputs/
 !.claude/skills/remote-rig
 !.claude/skills/verifying-changes
 !.claude/skills/openarm2
+!.claude/skills/arm-calibration
 !.claude/skills/gui-async-hygiene
 !.claude/skills/design-doc
 !.claude/skills/flash-terminology

@@ -11,6 +11,8 @@ from scipy.interpolate import PchipInterpolator
 
 from lerobot.robots.cartesian_model import CartesianModel
 
+from .geometry import stage_tool_targets
+
 
 def read_trajectory(directory):
     commands, publications = [], {}
@@ -59,9 +61,10 @@ def read_trajectory(directory):
                     ):
                         pending["receipt"] = receipt
                         pending = None
-    points = []
+    points, description = [], {}
     if commands:
         plan = json.loads((directory / "plan.json").read_text())
+        description = plan.get("robot_cartesian", {})
         camera_from_base = np.linalg.inv(np.asarray(plan["base_from_camera"]))
         keys = {key["frame"]: key for key in plan["keyframes"]}
         model, gaps = None, 0
@@ -83,10 +86,30 @@ def read_trajectory(directory):
                 if key["reference"] != "world" and not evidence:
                     gaps += 1
                     continue
-                reference = (
-                    np.eye(4) if key["reference"] == "world" else np.asarray(evidence["base_from_reference"])
-                )
-                tool = reference @ np.asarray(key["reference_from_tool"])
+                if plan.get("planning_frame") == "camera":
+                    reference = (
+                        plan["camera_from_world"]
+                        if key["reference"] == "world"
+                        else evidence["camera_from_reference"]
+                    )
+                    selected = None
+                    if key.get("arms"):
+                        names = sorted(description["arms"])
+                        selected = [names.index(name) for name in key["arms"]]
+                    tool = stage_tool_targets(
+                        np.asarray(plan["base_from_camera"]),
+                        np.asarray(reference),
+                        np.asarray(key["reference_from_tool"]),
+                        key.get("demo_tool"),
+                        selected,
+                    )
+                else:
+                    reference = (
+                        np.eye(4)
+                        if key["reference"] == "world"
+                        else np.asarray(evidence["base_from_reference"])
+                    )
+                    tool = reference @ np.asarray(key["reference_from_tool"])
                 source = "adapted_target"
             else:
                 # Reset and approach are joint-space transitions. Their intended
@@ -101,12 +124,25 @@ def read_trajectory(directory):
             points.append(
                 {key: command[key] for key in ("time_s", "relative_s", "sequence")}
                 | {
-                    "position": (camera_from_base @ tool)[:3, 3].tolist(),
+                    "position": (camera_from_base @ tool)[..., :3, 3].tolist(),
                     "segment": command["segment"] + gaps,
                     "source": source,
                 }
             )
-    return {"origin_s": origin, "points": points, "spans": fit_trajectory(points)}
+    return {"origin_s": origin, **tool_trajectories(points, description)}
+
+
+def tool_trajectories(points, description):
+    """Fit each tool independently so a curve can never bridge two arms."""
+    if not points or "arms" not in description:
+        return {"points": points, "spans": fit_trajectory(points)}
+    paths = []
+    for i, name in enumerate(sorted(description["arms"])):
+        paths.append([{**point, "tool": name, "position": point["position"][i]} for point in points])
+    return {
+        "points": [point for path in paths for point in path],
+        "spans": [span for path in paths for span in fit_trajectory(path)],
+    }
 
 
 def fit_trajectory(points):

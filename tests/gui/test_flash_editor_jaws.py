@@ -301,7 +301,7 @@ def test_a_demo_run_judges_the_gripper_with_the_measurement_in_its_profile(robot
 
     folder = tmp_path / "rollout"
     atomic_json(folder / "run.json", {"state": "running"})
-    atomic_json(folder / "plan.json", {**plan_for(robot, reference="world"), "document": {"objects": []}})
+    atomic_json(folder / "plan.json", plan_for(robot, reference="world"))
     profile = {
         "type": "so107_follower_gravity",
         "fields": {},

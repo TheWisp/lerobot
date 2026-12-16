@@ -14,11 +14,12 @@ PREVIEW_VERSION = 7
 
 
 def demo_stages(document):
-    """The editor/compiler's contiguous, same-reference ranges, including single frames."""
+    """The editor/compiler's contiguous ranges with the same object and arms, including single frames."""
     names = {obj.id: obj.name for obj in document.objects}
     stages = []
+    previous = None
     for key in document.keyframes:
-        if stages and key.frame == stages[-1]["end"] + 1 and key.reference == stages[-1]["reference"]:
+        if not key.starts_stage(previous):
             stages[-1]["end"] = key.frame
         else:
             stages.append(
@@ -26,10 +27,12 @@ def demo_stages(document):
                     "start": key.frame,
                     "end": key.frame,
                     "reference": key.reference,
+                    "arms": key.arms,
                     "name": names.get(key.reference, "World"),
                     "label": key.label,
                 }
             )
+        previous = key
     return stages
 
 

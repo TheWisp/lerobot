@@ -91,6 +91,11 @@ def plan_for(robot, *, reference="object_1"):
     ref = camera if reference != "world" else np.eye(4)
     return {
         "version": PLAN_VERSION,
+        "planning_frame": "camera",
+        "document": {"camera": "observation.images.camera", "objects": []},
+        # Choose a World aligned with this test robot to exercise a nonidentity
+        # camera-from-world transform independently of object motion.
+        "camera_from_world": np.linalg.inv(camera).tolist(),
         "base_from_camera": camera.tolist(),
         "robot_geometry": robot.geometry.to_dict(),
         "robot_cartesian": model.description(),
@@ -332,7 +337,6 @@ def test_worker_terminal_records_agree_after_cleanup(motor_robot, tmp_path, monk
     from lerobot.policies.flash import demo_live_worker as worker
 
     plan = plan_for(motor_robot, reference="world")
-    plan["document"] = {"objects": []}
     atomic_json(tmp_path / "plan.json", plan)
     atomic_json(tmp_path / "run.json", {"state": "running"})
     np.savez(
@@ -584,7 +588,7 @@ def test_running_simulation_retargets_while_motor_queue_keeps_moving(robot, tmp_
             sleep(0.01)
         assert loop.status == "complete", loop.error
         assert loop._revision >= 2  # Initial queue and at least one replacement.
-        assert loop.evidence["base_from_reference"] == (np.asarray(plan["base_from_camera"]) @ moved).tolist()
+        assert loop.evidence["camera_from_reference"] == moved.tolist()
     finally:
         loop.close()
     robot.connect.assert_not_called()
@@ -790,7 +794,9 @@ def test_record_reopen_compile_uses_actual_measured_joints_and_selected_referenc
     assert len(plan["keyframes"]) == 3
     for key in plan["keyframes"]:
         np.testing.assert_allclose(
-            np.asarray(key["demo_base_from_reference"]) @ key["reference_from_tool"],
+            np.asarray(plan["base_from_camera"])
+            @ key["demo_camera_from_reference"]
+            @ key["reference_from_tool"],
             model.forward(state),
             atol=1e-8,
         )

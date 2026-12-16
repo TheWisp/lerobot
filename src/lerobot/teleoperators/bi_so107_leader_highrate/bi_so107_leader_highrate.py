@@ -58,6 +58,7 @@ class BiSO107LeaderHighRate(BiSO107Leader):
             id=f"{config.id}_left" if config.id else None,
             calibration_dir=config.calibration_dir,
             port=config.left_arm_port,
+            use_degrees=config.left_arm_use_degrees,
             gripper_bounce=config.gripper_bounce,
             intervention_enabled=config.intervention_enabled,  # left arm owns the keyboard listener
             read_rate_hz=config.read_rate_hz,
@@ -66,6 +67,7 @@ class BiSO107LeaderHighRate(BiSO107Leader):
             id=f"{config.id}_right" if config.id else None,
             calibration_dir=config.calibration_dir,
             port=config.right_arm_port,
+            use_degrees=config.right_arm_use_degrees,
             gripper_bounce=config.gripper_bounce,
             intervention_enabled=False,  # no keyboard listener on right arm
             read_rate_hz=config.read_rate_hz,

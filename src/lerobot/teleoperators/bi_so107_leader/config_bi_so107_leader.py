@@ -14,7 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..config import TeleoperatorConfig
 
@@ -29,3 +29,8 @@ class BiSO107LeaderConfig(TeleoperatorConfig):
     gripper_bounce: bool = False
     # Enable intervention mode (hold SPACE to take control during policy execution)
     intervention_enabled: bool = False
+
+    # Match the follower's body-joint units independently on each side.
+    # Preserve the existing SO107 leader default. Grippers always use 0–100.
+    left_arm_use_degrees: bool = field(default=True, kw_only=True)
+    right_arm_use_degrees: bool = field(default=True, kw_only=True)

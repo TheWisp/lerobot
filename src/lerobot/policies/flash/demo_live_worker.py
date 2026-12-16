@@ -21,9 +21,11 @@ from .demo_document import atomic_json
 from .demo_execution import (
     DemoRunTracker,
     PreparedDemoPlan,
+    gripper_values,
     load_reference,
     plan_demo_range,
     reference_available,
+    tool_steps,
 )
 from .demo_rest import move_to_rest_position
 from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
@@ -38,6 +40,8 @@ from .rollout_recording import RecordedRobot, RunJournal, finish_run
 def pose_residual(actual, target):
     """Kinematic residual, not physical object/grasp error; base-frame metres."""
     target = np.asarray(target)
+    if actual.ndim == 3:
+        return {"tools": [pose_residual(a, b) for a, b in zip(actual, target, strict=True)]}
     xyz = actual[:3, 3] - target[:3, 3]
     cosine = np.clip((np.trace(actual[:3, :3] @ target[:3, :3].T) - 1) / 2, -1, 1)
     return {
@@ -98,6 +102,13 @@ class ExecutionLoop:
             or self.model.description() != plan["robot_cartesian"]
         ):
             raise ValueError("Robot geometry or joint units changed since preparation")
+        if len(self.model.gripper_names) > 1 and (not simulate or self.rest_position):
+            expected = set(self.model.joint_names) | set(self.model.gripper_names)
+            if (
+                self.rest_position.keys() != expected
+                or not np.isfinite(list(self.rest_position.values())).all()
+            ):
+                raise ValueError("Save a complete rest position for all arms and grippers before Apply")
         self._planning_plan = PreparedDemoPlan(plan)
         self.plan = self._planning_plan.data
         self.state = dict(plan["keyframes"][0]["state"])
@@ -245,7 +256,7 @@ class ExecutionLoop:
 
     def _entry_gripper(self):
         issued = self._queue.snapshot().last_issued
-        return float((issued if issued is not None else self.state)[self.model.gripper])
+        return gripper_values(self.model, issued if issued is not None else self.state)
 
     def _reference_locked(self):
         first = self.plan["keyframes"][self.index]
@@ -254,10 +265,15 @@ class ExecutionLoop:
         # Once a demo changes its gripper command, the range may carry a
         # grasped object. Keep the range-entry object frame through that motion.
         range_first = self.plan["keyframes"][self._range_start_index]
-        return any(
-            key["gripper"] != range_first["gripper"]
-            for key in self.plan["keyframes"][self._range_start_index : self.index]
-        )
+        selected = self._planning_plan.arm_indices.get(first["reference_frame"])
+        for key in self.plan["keyframes"][self._range_start_index : self.index]:
+            if selected is None:
+                changed = key["gripper"] != range_first["gripper"]
+            else:
+                changed = any(key["gripper"][i] != range_first["gripper"][i] for i in selected)
+            if changed:
+                return True
+        return False
 
     def _target_changed(self, observations):
         if self._planned is None or self._future is not None or self.index >= self._planned.next_index:
@@ -269,7 +285,7 @@ class ExecutionLoop:
         if not reference_available(self.plan, first, observed, now=time.perf_counter()):
             return False
         return not np.array_equal(
-            np.asarray(self.plan["base_from_camera"]) @ transform(observed["pose"]),
+            transform(observed["pose"]),
             self._planned.reference_pose,
         )
 
@@ -449,13 +465,13 @@ class ExecutionLoop:
 
     def _record_status(self, now):
         tool = self._status_model.forward(self.state)
-        self._measurements.append((now, tool[:3, 3].copy()))
+        self._measurements.append((now, tool[..., :3, 3].copy()))
         speed = None
         if len(self._measurements) > 1:
             elapsed = self._measurements[-1][0] - self._measurements[0][0]
             if elapsed > 0:
                 positions = np.asarray([point for _, point in self._measurements])
-                speed = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum() / elapsed)
+                speed = float(tool_steps(positions).sum() / elapsed)
         atomic_json(
             self.directory / "execution.json",
             {

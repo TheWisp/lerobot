@@ -42,3 +42,14 @@ def interpolate(a: np.ndarray, b: np.ndarray, fraction: float) -> np.ndarray:
     rotations = Rotation.from_matrix(np.stack([a[:3, :3], b[:3, :3]]))
     result[:3, :3] = Slerp([0, 1], rotations)(u).as_matrix()
     return result
+
+
+def stage_tool_targets(base_from_camera, camera_from_reference, reference_from_tool, recorded, selected):
+    """Adapt the selected tools in the scene camera, then return each target in its own base."""
+    tools = camera_from_reference @ reference_from_tool
+    if selected is not None and len(selected) < len(tools):
+        # Other hands replay the demonstration in the fixed workspace.
+        workspace = np.array(recorded, dtype=float)
+        workspace[selected] = tools[selected]
+        tools = workspace
+    return base_from_camera @ tools

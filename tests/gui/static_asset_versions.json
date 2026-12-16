@@ -64,12 +64,12 @@
     "v": "89"
   },
   "flash_editor.css": {
-    "sha256_16": "721b63f88ebfd77b",
-    "v": "27"
+    "sha256_16": "a348de7bd790f7e7",
+    "v": "28"
   },
   "flash_editor.js": {
-    "sha256_16": "c721809cfc4e5ad7",
-    "v": "55"
+    "sha256_16": "ff31ba591a47f106",
+    "v": "57"
   },
   "flash_editor_preview.js": {
     "sha256_16": "433bf61a3b84c35f",
@@ -96,8 +96,8 @@
     "v": "3"
   },
   "flash_trajectory.js": {
-    "sha256_16": "67f70f873a780f41",
-    "v": "5"
+    "sha256_16": "4993e34c273f912c",
+    "v": "6"
   },
   "live_video.js": {
     "sha256_16": "6c7352e2876a04e6",

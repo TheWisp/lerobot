@@ -28,7 +28,7 @@ class RobotConfig(draccus.ChoiceRegistry, abc.ABC):
     geometry_path: Path | None = field(
         default=None,
         metadata={
-            "description": "Measured camera-to-base geometry for this robot. Required for FLASH demos; separate from motor calibration."
+            "description": "Measured camera-to-base geometry file for FLASH. Bi-SO107 also accepts a folder with <id>_left.json and <id>_right.json. Keep motor calibration separate."
         },
     )
 
