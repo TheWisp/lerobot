@@ -142,6 +142,8 @@ async function showFlashEditor() {
     for(const id of ['examples','editor'])document.getElementById('flash-source-'+id).setAttribute('aria-pressed',String(id==='editor'));
     flashEditor.visible=true;
     history.replaceState(null,'','#/flash/editor');
+    // Return the existing Run viewer before waiting for settings, library or log requests.
+    if(flashEditor.recording)mountFlashDemoViewer();
     const generation=flashEditor.generation;
     try {
         await loadFlashEditorSettings({refresh:true});
@@ -435,7 +437,10 @@ async function pollFlashRecordingJaws(){
 async function showFlashDemoViewer(){
     if(flashEditor.viewerHome||!flashEditor.visible)return;
     await runTabInit();
-    if(!flashEditor.visible||flashEditor.viewerHome)return;
+    mountFlashDemoViewer();
+}
+function mountFlashDemoViewer(){
+    if(!flashEditor.visible||flashEditor.viewerHome||!flashEditor.recording)return;
     const viewer=document.getElementById('rerun-viewer');
     flashEditor.viewerHome=document.createComment('shared Run viewer');viewer.replaceWith(flashEditor.viewerHome);
     editorElement('live-host').append(viewer);editorElement('live-host').hidden=false;editorElement('image-host').hidden=true;
@@ -785,7 +790,7 @@ function renderFlashEditor({poll=false}={}){
     const doc=flashEditor.document, busy=flashEditor.busy;
     const live=flashEditor.mode==='live', rollout=flashEditor.mode==='rollout';
     if(!rollout&&flashLive.onShownImage)clearFlashRolloutCameras();
-    editorElement('execution').hidden=(!live&&!flashEditor.execution?.running)||(!flashEditor.execution?.running&&flashEditor.execution?.returncode===undefined);
+    editorElement('execution').hidden=!!flashEditor.recordOutput||(!live&&!flashEditor.execution?.running)||(!flashEditor.execution?.running&&flashEditor.execution?.returncode===undefined);
     editorElement('workspace').classList.toggle('flash-editor-rollout',rollout);
     editorElement('live-actions').hidden=!live;editorElement('demo-actions').hidden=live||rollout;
     editorElement('edit-view').hidden=live||rollout||!doc;
@@ -979,7 +984,7 @@ async function recordFlashDemo(){
         // The normal recorder becomes the sole hardware owner, including its cameras.
         const response=await editorRequest('/api/run/flash/editor/record-current',{});
         flashEditor.player?.pause();flashEditor.mode='live';
-        flashEditor.recording=response;
+        flashEditor.recording=response;flashEditor.recordOutput=response;
         await showFlashDemoViewer();editorStatus('Recording. Use teleoperation, then choose Finish recording.');
     }catch(error){editorStatus(error.message);}
     finally{flashEditor.busy=false;void pollFlashDemo();}
@@ -1016,6 +1021,7 @@ async function returnFlashRobotToRest(){
     finally{flashEditor.busy=false;await pollFlashDemo();}
 }
 function flashEditorLogUrl(){
+    if(flashEditor.mode==='live'&&flashEditor.recordOutput)return flashEditor.recordOutput.log_url;
     return flashEditor.mode==='rollout'&&flashEditor.entry?
         `/api/run/flash/editor/rollouts/${flashEditor.entry.id}/log`:
         flashEditor.mode==='live'?(flashEditor.execution?.running?flashEditor.execution.log_url:
@@ -1023,12 +1029,24 @@ function flashEditorLogUrl(){
 }
 async function refreshFlashEditorOutput(){
     const url=flashEditorLogUrl();
-    if(!url){if(flashEditor.mode==='live')editorElement('terminal').textContent='No robot output yet.';return;}
+    const recording=flashEditor.mode==='live'&&flashEditor.recordOutput;
+    if(!url&&flashEditor.mode!=='live')return;
     const changed=flashEditor.logUrl!==url;
-    if(changed){flashEditor.logUrl=url;editorElement('terminal').textContent='Loading output…';}
-    const failed=flashEditor.mode==='rollout'?flashEditor.entry?.state==='failed':flashEditor.execution?.state==='failed';
-    const failureKey=flashLive.cameraError?`${url}:${flashLive.cameraError}`:failed?url:null;
-    if(changed&&url!=='/api/run/flash/tracking/log'||failureKey&&flashEditor.logFailure!==failureKey)editorElement('run-log').open=true;
+    if(changed){
+        flashEditor.logUrl=url;
+        const label=recording?'Recording output':'Robot output';
+        const header=editorElement('run-log').querySelector('.run-terminal-header');
+        header.querySelector('span').textContent=label;
+        header.querySelector('button').setAttribute('aria-label',recording?'Copy recording log':'Copy robot log');
+        editorElement('terminal').setAttribute('aria-label',label);
+        editorElement('terminal').textContent='Loading output…';
+    }
+    if(!url){editorElement('terminal').textContent='No robot output yet.';return;}
+    if(recording&&!recording.returncode&&!editorElement('run-log').open)return;
+    const failed=recording?recording.returncode:flashEditor.mode==='rollout'?flashEditor.entry?.state==='failed':flashEditor.execution?.state==='failed';
+    const failureKey=!recording&&flashLive.cameraError?`${url}:${flashLive.cameraError}`:failed?url:null;
+    const newFailure=failureKey&&flashEditor.logFailure!==failureKey;
+    if((changed&&!recording&&url!=='/api/run/flash/tracking/log')||newFailure)editorElement('run-log').open=true;
     flashEditor.logFailure=failureKey;
     try{
         const result=await editorRequest(url);
@@ -1039,7 +1057,7 @@ async function refreshFlashEditorOutput(){
             const line=document.createElement('div');line.className='terminal-line';line.textContent=result.text;
             terminal.replaceChildren(line);
         }
-        if(atEnd)terminal.scrollTop=terminal.scrollHeight;
+        if(atEnd||newFailure)terminal.scrollTop=terminal.scrollHeight;
     }catch(error){if(flashEditorLogUrl()===url)editorElement('terminal').textContent=error.message;}
 }
 async function pollFlashDemo(){
@@ -1048,6 +1066,7 @@ async function pollFlashDemo(){
         const data=await editorRequest('/api/run/flash/editor/recording'),status=data.run,own=data.recording;
         flashEditor.runActive=!!status.running;
         flashEditor.recording=own?.running?own:null;
+        flashEditor.recordOutput=own?.log_url&&(own.running||own.returncode)?own:null;
         const wasExecuting=flashEditor.execution?.running;
         flashEditor.previewRunning=!!data.preview_running;
         flashEditor.execution=await editorRequest('/api/run/flash/editor/execution');
@@ -1058,22 +1077,21 @@ async function pollFlashDemo(){
         else if(flashEditor.mode==='live'&&flashLive.visible&&flashEditor.previewRunning)showFlashRunCameras(null);
         else stopFlashRunCameras();
         if(editorElement('status').textContent==='Failed to fetch')editorStatus('Connected.');
-        editorElement('execution').hidden=(flashEditor.mode!=='live'&&!execution.running)||(!execution.running&&execution.returncode===undefined);
         const rest=execution.operation==='rest';
         const executionState=execution.state==='complete'?(rest||!execution.running?'complete':'complete — saving final scene'):execution.state;
         editorElement('execution').textContent=execution.reason||`${rest?'Reset robot':execution.mode==='robot'?'Robot':execution.mode==='simulation'?'Test run · no motion':'Run'} · ${executionState||'idle'}${execution.total?` · ${Math.min((execution.keyframe||0)+1,execution.total)} / ${execution.total}`:''}${execution.running&&execution.state==='complete'&&!rest?' · Stopping automatically':''}`;
         if(wasExecuting&&!execution.running&&flashEditor.mode==='live')editorStatus(execution.reason||(rest?'Robot reset ended.': 'Rollout saved. Check placement in the recorded frames.'));
-        await refreshFlashEditorOutput();
         for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','tracking-method','queue-actions','settings-save'])editorElement(id).disabled=!!status.running||!!data.preview_running;
         flashEditor.settingsForm?.update();
         if(own?.running){flashEditor.mode='live';await showFlashDemoViewer();}
         else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashLive.visible && !flashEditor.busy)mountFlashEditorPreview();
-        if(own && !own.running && flashEditor.completedPid!==own.pid){
-            flashEditor.completedPid=own.pid;restoreFlashDemoViewer();
+        if(own && !own.running && flashEditor.completedRecording!==own.id){
+            flashEditor.completedRecording=own.id;restoreFlashDemoViewer();
             if(own.returncode===0){await openFlashDemoEntry(flashEditor.library.demos.find(d=>d.id===own.id));}
-            else editorStatus('Recording failed. Open Run to see the error.');
+            else if(own.log_url)editorStatus('Recording failed. '+(own.reason||'See the recording output below.'));
         }
         renderFlashEditor({poll:true});
+        await refreshFlashEditorOutput();
     }catch(error){editorStatus(error.message);}
     if(flashEditor.visible||flashEditor.recording)flashEditor.timer=setTimeout(pollFlashDemo,1000);
 }

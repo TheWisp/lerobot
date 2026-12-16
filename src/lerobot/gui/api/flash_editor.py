@@ -40,6 +40,8 @@ router = APIRouter(prefix="/api/run/flash/editor", tags=["flash-editor"])
 _io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-editor")
 _recording: dict | None = None
 _record_process = None
+_record_output: list[str] = []
+_record_camera_names: dict[str, str] = {}
 _tracking_job = None
 _preview_process = None
 _preview_request_id = None
@@ -603,7 +605,7 @@ async def record(request: run.RecordRequest):
     """Use the ordinary recorder and its hardware ownership, factories and processors."""
     from lerobot.utils.constants import HF_LEROBOT_HOME
 
-    global _recording, _record_process
+    global _recording, _record_process, _record_output, _record_camera_names
     if request.teleop is None or request.policy_path is not None:
         raise HTTPException(400, "Select a teleoperator to demonstrate the task")
     # A demo retains model inputs even when preview uses sensor depth. Keep the
@@ -651,6 +653,12 @@ async def record(request: run.RecordRequest):
     )
     launched = await run.start_record(request)
     _record_process = run._active_process
+    _record_output = run._output_lines
+    _record_camera_names = {
+        f"OpenCVCamera({camera['index_or_path']})": name.replace("_", " ").capitalize()
+        for name, camera in robot.get("cameras", {}).items()
+        if camera.get("type") == "opencv" and "index_or_path" in camera
+    }
     _recording = {
         "id": uuid.uuid4().hex,
         "created_at": time.time(),
@@ -662,7 +670,28 @@ async def record(request: run.RecordRequest):
     task = asyncio.create_task(_record_finished(dict(_recording), _record_process))
     _record_tasks.add(task)
     task.add_done_callback(_record_tasks.discard)
-    return {**launched, **_recording}
+    return {**launched, **_recording, "log_url": _record_log_url()}
+
+
+def _record_log_url():
+    return f"/api/run/flash/editor/recording/log?id={_recording['id']}"
+
+
+@router.get("/recording/log")
+async def recording_log(id: str):
+    if not _recording or _recording["id"] != id:
+        raise HTTPException(409, "The recording changed. Refresh its output.")
+    return {"text": "\n".join(_record_output)}
+
+
+def _record_failure(code: int) -> str:
+    reason = run._reason_from(_record_output)
+    if not reason:
+        return f"Recorder exited with code {code}."
+    for camera, name in _record_camera_names.items():
+        if camera in reason and "read" in reason.lower().split():
+            return f"{name} camera stopped sending frames. Check its connection and record again."
+    return reason
 
 
 @router.get("/recording")
@@ -679,6 +708,10 @@ async def recording():
             "running": _record_process.returncode is None,
             "returncode": _record_process.returncode,
         }
+        if _record_output is run._output_lines:
+            own["log_url"] = _record_log_url()
+            if own["returncode"]:
+                own["reason"] = _record_failure(own["returncode"])
     return {
         "run": status,
         "recording": own,
