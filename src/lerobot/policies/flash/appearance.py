@@ -66,9 +66,14 @@ class Sam3MaskSource:
     def last_frame_id(self) -> int | None:
         return self._last_frame_id
 
-    def reset_tracking(self) -> None:
+    def reset_tracking(self, *, clear_clicks: bool = False) -> None:
         """Start an independent reference view without reloading the detector."""
         if self._adapter is not None:
+            # SAM preserves clicked names on a scrub and skips text detection for
+            # them. A new scene must find those objects independently.
+            if clear_clicks and self.seed_points_by_role:
+                self._adapter.set_control({"click_seq": self._next_click_seq, "clicks": {self.camera_id: []}})
+                self._next_click_seq += 1
             self._adapter.reset()
         self._last_frame_id = None
         self._calibration_version = None

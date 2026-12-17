@@ -14,26 +14,42 @@ PREVIEW_VERSION = 7
 
 
 def demo_stages(document):
-    """The editor/compiler's contiguous ranges with the same object and arms, including single frames."""
+    """Each simultaneously required object is independently selectable for inspection."""
+    from .demo_ranges import demo_windows
+
     names = {obj.id: obj.name for obj in document.objects}
-    stages = []
-    previous = None
-    for key in document.keyframes:
-        if not key.starts_stage(previous):
-            stages[-1]["end"] = key.frame
-        else:
-            stages.append(
-                {
-                    "start": key.frame,
-                    "end": key.frame,
-                    "reference": key.reference,
-                    "arms": key.arms,
-                    "name": names.get(key.reference, "World"),
-                    "label": key.label,
+    return [stage for window in demo_windows(document) for stage in window.stages(names)]
+
+
+def preview_tracks(document, arm_names, stages):
+    """Show each marked range on its own arm, reusing the matching reference from Apply."""
+    from .demo_ranges import demo_windows
+
+    if len(arm_names) < 2:
+        return {}
+    names = {"world": "World", **{obj.id: obj.name for obj in document.objects}}
+    indices = {(stage["start"], stage["reference"]): i for i, stage in enumerate(stages)}
+    tracks = {name: [] for name in sorted(arm_names)}
+    for window in demo_windows(document):
+        for lane in window.lanes:
+            label = lane.label
+            if lane.reference != lane.destination:
+                label = f"{names[lane.reference]} → {names[lane.destination]}"
+            # Two objects can participate in a single transition. They share
+            # the clip but have different saved reference images.
+            roles = dict.fromkeys(r for r in (lane.reference, lane.destination) if r != "world")
+            for role in roles or ["world"]:
+                item = {
+                    "start": lane.start,
+                    "end": lane.end,
+                    "reference": role,
+                    "name": names[role],
+                    "label": label,
+                    "reference_index": indices[window.start, role] if role != "world" else None,
                 }
-            )
-        previous = key
-    return stages
+                for arm in lane.arms or arm_names:
+                    tracks[arm].append(item)
+    return tracks
 
 
 def prepare_preview(dataset, entry, stage_index, revision, directory):

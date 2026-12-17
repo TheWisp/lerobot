@@ -7,7 +7,7 @@
 #flash-editor-sidebar > .sidebar-header,#flash-editor-sidebar > .flash-demo-nav {flex:none;}
 #flash-editor-sidebar .sidebar-header {display:flex; justify-content:space-between; align-items:center; padding:16px 12px;}
 #flash-editor-sidebar h1 {margin:0; font-size:17px;}
-#flash-editor-workspace :where(button:not(.btn-launch):not(.btn-stop):not(.btn-terminal):not(.flash-group-modes button):not(.flash-viewer-transport button):not(#flash-live-panel button)), #flash-editor-settings-dialog button {padding:7px 10px; border:1px solid #3b526a; border-radius:5px; background:#20344b; color:#edf3fa; cursor:pointer; font:inherit; white-space:nowrap;}
+#flash-editor-workspace :where(button:not(.btn-launch):not(.btn-stop):not(.btn-terminal):not(.flash-group-modes button):not(.flash-viewer-transport button):not(.controls-bar button):not(#flash-live-panel button)), #flash-editor-settings-dialog button {padding:7px 10px; border:1px solid #3b526a; border-radius:5px; background:#20344b; color:#edf3fa; cursor:pointer; font:inherit; white-space:nowrap;}
 #flash-editor-workspace button:disabled, #flash-editor-settings-dialog button:disabled {opacity:.45; cursor:default;}
 #flash-editor-workspace #flash-editor-sidebar .flash-demo-nav {display:block; width:calc(100% - 16px); margin:4px 8px; padding:12px; text-align:left; background:transparent; border-color:transparent; white-space:normal;}
 #flash-editor-workspace #flash-editor-sidebar .flash-demo-nav:hover {background:#20344b;}
@@ -25,7 +25,7 @@
 .flash-editor-header {min-height:36px; gap:20px;}
 #flash-editor-title {font-size:17px; flex:none;}
 .flash-editor-toolbar-divider {height:24px; border-left:1px solid #34465b; margin:0 3px;}
-#flash-editor-workspace input:not([type="range"]):not([type="checkbox"]), #flash-editor-workspace select, #flash-editor-settings-dialog input:not([type="checkbox"]), #flash-editor-settings-dialog select {box-sizing:border-box; min-width:0; padding:7px; border:1px solid #31516c; border-radius:4px; background:#101923; color:#e4ecf5; font:inherit;}
+#flash-editor-workspace input:not([type="range"]):not([type="checkbox"]):not([type="button"]), #flash-editor-workspace select, #flash-editor-settings-dialog input:not([type="checkbox"]), #flash-editor-settings-dialog select {box-sizing:border-box; min-width:0; padding:7px; border:1px solid #31516c; border-radius:4px; background:#101923; color:#e4ecf5; font:inherit;}
 #flash-editor-workspace input:focus, #flash-editor-workspace select:focus {outline:1px solid #4fc3f7;}
 #flash-editor-apply-demo {max-width:200px;}
 #flash-editor-status {margin:0; min-height:19px; color:#aabdce;}
@@ -224,3 +224,46 @@
 #flash-editor-reference-portal > * {pointer-events:auto;}
 
 #flash-editor-reference-portal[hidden], #flash-editor-reference-portal [hidden] {display:none!important;}
+
+.flash-editor-destination {display:flex;align-items:center;gap:8px;margin:8px 0 12px;font-size:12px;color:#b8c7d8;}
+.flash-editor-destination select {flex:1;}
+#flash-editor-timeline {flex:none;--cursor:0%;}
+#flash-editor-transport.controls-bar {padding:5px 8px;}
+#flash-editor-transport.controls-bar #flash-editor-time {font-size:12px;color:#aabdce;font-variant-numeric:tabular-nums;}
+/* Data owns the scrubber and row geometry. FLASH supplies the playhead and arm annotations. */
+#flash-editor-arm-stack .row-track {margin-right:8px;}
+#flash-editor-scrubber .timeline-progress {width:var(--cursor);}
+#flash-editor-scrubber .timeline-scrubber {left:var(--cursor);}
+#flash-editor-scrubber input {position:absolute;inset:0 -8px;width:calc(100% + 16px);height:100%;margin:0;opacity:0;cursor:ew-resize;}
+#flash-editor-scrubber:has(:focus-visible) .timeline {outline:2px solid #81d4fa;outline-offset:3px;}
+#flash-editor-lanes .row-label {display:flex;align-items:center;}
+#flash-editor-lanes .row-label button {background:transparent;border:none;padding:0;height:100%;color:#aaa;font-size:16px;width:22px;}
+#flash-editor-lanes .row-label .row-name {text-align:left;font-size:11px;font-weight:600;flex:1;}
+#flash-editor-lanes .row-label button[aria-pressed=true] {color:#ddd;}
+#flash-editor-lanes .row-label button:hover {color:#4fc3f7;}
+.flash-arm-track {touch-action:none;}
+.flash-arm-track::after {content:'';position:absolute;pointer-events:none;left:var(--cursor);inset-block:0;width:1px;background:#fff;}
+.flash-arm-segment {position:absolute;inset-block:8px;min-width:1px;container-type:inline-size;}
+#flash-editor-lanes .flash-arm-segment button {display:block;width:100%;height:100%;padding:0 5px;border:0;border-radius:0;overflow:hidden;text-overflow:ellipsis;
+    background:color-mix(in srgb,var(--tint) 80%,#0a1626);color:#0a1626;box-shadow:inset -1px 0 #0a1626;text-align:left;font-size:11px;}
+#flash-editor-lanes .flash-arm-segment:is(:hover,:focus-within) button {outline:1px solid #fff;outline-offset:-1px;}
+.flash-arm-segment .mask-seg-kill {visibility:hidden;pointer-events:auto;top:50%;left:100%;}
+@container (min-width:40px) {
+    .flash-arm-segment:is(:hover,:focus-within) .mask-seg-kill:enabled {visibility:visible;}
+    #flash-editor-lanes .flash-arm-segment:is(:hover,:focus-within) button {padding-right:18px;}
+}
+@container (max-width:24px) {#flash-editor-lanes .flash-arm-segment button {padding:0;font-size:0;}}
+#flash-editor-lanes .flash-arm-segment.is-key button {position:absolute;top:4px;width:11px;height:11px;transform:translateX(-50%) rotate(45deg);font-size:0;padding:0;background:var(--tint);}
+#flash-editor-reference-widget:has(#flash-editor-stage-objects:not([hidden])) #flash-editor-stage-count {font-size:13px;color:#edf3fa;text-align:center;margin:0;}
+.flash-stage-choices {display:flex;gap:3px;margin:0 8px 8px;background:#0b1725;border-radius:6px;padding:3px;}
+#flash-editor-reference-portal .flash-stage-choices button {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:7px 4px;font-size:12px;color:#b9ccdf;}
+#flash-editor-reference-portal .flash-stage-choices button[aria-pressed=true] {background:#285070;color:#fff;}
+#flash-editor-range-dialog {color:#e4ecf5;background:#142236;border:1px solid #415b74;border-radius:10px;padding:20px;}
+#flash-editor-range-dialog::backdrop {background:#050c1780;}
+#flash-editor-range-dialog form {display:grid;grid-template-columns:100px minmax(140px,220px);gap:14px;}
+#flash-editor-range-dialog label {display:grid;gap:6px;min-width:0;font-size:12px;color:#b8c7d8;}
+#flash-editor-range-dialog :is(h2,footer,p) {grid-column:1/-1;margin:0;}
+#flash-editor-range-dialog h2 {font-size:16px;}
+#flash-editor-range-dialog p {color:#ffb4a8;}
+#flash-editor-range-dialog footer {display:flex;justify-content:flex-end;gap:8px;}
+#flash-editor-workspace #flash-editor-range-dialog button[type=submit] {background:#196593;}

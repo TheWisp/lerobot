@@ -23,6 +23,7 @@ from .demo_execution import (
     PreparedDemoPlan,
     gripper_values,
     load_reference,
+    missing_reference,
     plan_demo_range,
     reference_available,
     tool_steps,
@@ -260,7 +261,7 @@ class ExecutionLoop:
 
     def _reference_locked(self):
         first = self.plan["keyframes"][self.index]
-        if first["reference"] == "world":
+        if first["reference"] == "world" or "lanes" in first:
             return True
         # Once a demo changes its gripper command, the range may carry a
         # grasped object. Keep the range-entry object frame through that motion.
@@ -295,12 +296,11 @@ class ExecutionLoop:
             return
         observations = self._current_observations()
         first = self.plan["keyframes"][self.index]
-        if first["reference"] != "world":
-            observed = observations.get(first["reference"])
-            if not reference_available(self.plan, first, observed, now=time.perf_counter()):
-                if self._planned is None:
-                    self.status = f"waiting: {first['reference']} needs a pose"
-                return
+        missing = missing_reference(self.plan, first, observations, now=time.perf_counter())
+        if missing:
+            if self._planned is None:
+                self.status = f"waiting: {missing} needs a pose"
+            return
         self._future_append = False
         self._future = self._planner.submit(
             plan_demo_range,
@@ -354,11 +354,10 @@ class ExecutionLoop:
         if (
             self.plan.get("tracking_method") == "mose3"
             and (self._planned is None or not self._reference_locked())
-            and not reference_available(
-                self.plan,
-                first,
-                self._current_observations().get(first["reference"]),
-                now=time.perf_counter(),
+            and (
+                missing := missing_reference(
+                    self.plan, first, self._current_observations(), now=time.perf_counter()
+                )
             )
         ):
             # A refill has already consumed the lazy continuation. Keep its
@@ -366,7 +365,7 @@ class ExecutionLoop:
             # it here would silently skip those demo samples on the next refill.
             if self._future_append:
                 self._future = future
-            self.status = f"waiting: {first['reference']} needs a current metric match"
+            self.status = f"waiting: {missing} needs a current metric match"
             return
         append = self._future_append
         if (

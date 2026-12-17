@@ -237,6 +237,49 @@ def test_later_missing_reference_fails_factory_before_execution(mose3_episode, r
     robot.send_action.assert_not_called()
 
 
+def test_demo_clicks_do_not_block_live_detection(mose3_episode, robot, tmp_path):  # noqa: F811
+    """Keep SAM's real click memory and prompt selection, replacing only model inference."""
+    import torch
+
+    from lerobot.overlays.adapters import ConceptMaskAdapter, Sam3TrackByDetectionAdapter
+
+    class Adapter(Sam3TrackByDetectionAdapter):
+        def __init__(self):
+            ConceptMaskAdapter.__init__(self, device="cpu")
+            self._torch = torch
+            self._tracks = {}
+
+        def _pv(self, frame):
+            return None
+
+        def _mask_from_prompt(self, pv, h, w, *, points):
+            x = int(points[0][0])
+            mask = np.zeros((h, w), dtype=bool)
+            mask[15:65, x - 20 : x + 20] = True
+            return mask
+
+        def _seed(self, track, seeds, pv, h, w):
+            track.update(masks=seeds, scores=dict.fromkeys(seeds, 1.0))
+
+        def _detect_many(self, frame, concepts, h, w):
+            return {name: np.eye(h, w, dtype=bool) for name in concepts}
+
+    ds, doc = mose3_episode
+    doc.objects[0].point = (30, 40)
+    doc.objects.append(DemoObject(id="object_2", name="ring", point=(90, 40)))
+    doc.keyframes[2].reference = "object_2"
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    adapter = Adapter()
+    source = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: adapter)
+    tracker = make_demo_tracker(plan, tmp_path, source, IdentityImageModel(), None, None, lambda: None)
+    try:
+        _, masks, _ = tracker.measure_masks(next(iter(DemoFrames(ds, 0, doc))))
+        for role in ("object_1", "object_2"):
+            np.testing.assert_array_equal(masks[role], np.eye(80, 120, dtype=bool))
+    finally:
+        tracker.close()
+
+
 def test_revisited_stage_uses_its_object_prompt_and_external_depth(mose3_episode, robot, tmp_path):  # noqa: F811
     from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
 

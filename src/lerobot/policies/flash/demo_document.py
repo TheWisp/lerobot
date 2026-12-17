@@ -36,6 +36,7 @@ class DemoKeyframe(BaseModel):
     model_config = ConfigDict(extra="forbid")
     frame: int = Field(ge=0, strict=True)
     reference: str = Field(pattern=r"^(world|object_[1-3])$")
+    end_reference: str | None = Field(default=None, pattern=r"^(world|object_[1-3])$")
     label: str = Field(default="", max_length=80)
     # Older annotations applied the object transform to every tool.
     arms: list[str] | None = Field(default=None, min_length=1)
@@ -43,20 +44,10 @@ class DemoKeyframe(BaseModel):
     @model_validator(mode="after")
     def check_arms(self):
         if self.arms is not None:
-            if self.reference == "world":
-                raise ValueError("Only object-relative stages can select arms")
             if len(set(self.arms)) != len(self.arms):
                 raise ValueError("Select each arm only once")
             self.arms.sort()
         return self
-
-    def starts_stage(self, previous):
-        return (
-            previous is None
-            or self.frame != previous.frame + 1
-            or self.reference != previous.reference
-            or self.arms != previous.arms
-        )
 
 
 class DemoDocument(BaseModel):
@@ -81,13 +72,30 @@ class DemoDocument(BaseModel):
         names = [obj.name for obj in self.objects]
         if len(set(ids)) != len(ids) or len(set(names)) != len(names):
             raise ValueError("Objects need distinct names and IDs")
-        if any(key.reference not in {"world", *ids} for key in self.keyframes):
+        if any(
+            ref not in {"world", *ids}
+            for key in self.keyframes
+            for ref in (key.reference, key.end_reference or key.reference)
+        ):
             raise ValueError("A keyframe refers to an object that is not selected")
-        frames = [key.frame for key in self.keyframes]
-        if len(set(frames)) != len(frames):
-            raise ValueError("Only one keyframe per image")
         self.keyframes.sort(key=lambda key: key.frame)
+        _validate_lanes(self.keyframes)
         return self
+
+
+def _validate_lanes(keys):
+    from .demo_ranges import lane_ranges
+
+    occupied = {}
+    for key in keys:
+        if key.frame in occupied:
+            others = occupied[key.frame]
+            if not others or not key.arms or others.intersection(key.arms):
+                raise ValueError(f"Only one keyframe per image per arm (frame {key.frame})")
+        occupied.setdefault(key.frame, set()).update(key.arms or [])
+    for lane in lane_ranges(keys):
+        if lane.start == lane.end and lane.reference != lane.destination:
+            raise ValueError("A change of reference needs at least two frames")
 
 
 def aligned_depth_key(features: dict, camera: str) -> str | None:
@@ -166,10 +174,11 @@ def resolve_stage_arms(document, arm_names):
     """Bind selections to the recording, even when a different profile is open."""
     for key in document.keyframes:
         if key.arms is None:
-            if len(arm_names) > 1 and key.reference != "world":
+            if len(arm_names) > 1 and (key.reference != "world" or key.end_reference):
                 key.arms = list(arm_names)
-        elif key.reference == "world" or not key.arms or not set(key.arms) <= set(arm_names):
+        elif not key.arms or not set(key.arms) <= set(arm_names):
             raise ValueError(f"Invalid arm selection for frame {key.frame} in this demo")
+    _validate_lanes(document.keyframes)
 
 
 def load_document(dataset, episode: int) -> tuple[DemoDocument, dict]:

@@ -292,3 +292,86 @@ def test_only_gripping_with_selected_arm_locks_the_stage(episode, robot, tmp_pat
     assert not loop._reference_locked()
     loop.plan["keyframes"][1]["gripper"] = [50, 30]
     assert loop._reference_locked()
+
+
+def test_parallel_pushes_use_both_matches_then_end_at_recorded_tools(episode, robot):
+    from lerobot.policies.flash.demo_execution import missing_reference
+    from lerobot.policies.flash.demo_preview import demo_stages
+
+    ds, doc = episode
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    doc.keyframes = [
+        DemoKeyframe(frame=i, reference=role, end_reference="world", arms=[arm])
+        for i in range(3)
+        for arm, role in (("right", "object_2"), ("left", "object_1"))
+    ]
+    model = validate_demo(ds, doc, robot, "top")
+    assert {(s["start"], s["end"], s["reference"]) for s in demo_stages(doc)} == {
+        (0, 2, "object_1"),
+        (0, 2, "object_2"),
+    }
+    references, observed = {}, {}
+    for role, dx in (("object_1", -0.002), ("object_2", 0.003)):
+        demo = np.eye(4)
+        demo[0, 3] = dx * 50
+        references[0, role] = {"pose": demo, "status": "depth_supported", "reference_key": role}
+        live = demo.copy()
+        live[0, 3] += dx
+        observed[role] = {
+            "pose": live,
+            "status": "depth_supported",
+            "reference_key": role,
+            "diagnostics": {"action_eligible": True},
+            "source_time_s": 1.0,
+        }
+    plan = compile_actions(ds, 0, doc, robot, "top", model, references, {"tracking_method": "mose3"})
+    assert [key["frame"] for key in plan["keyframes"]] == [0, 1, 2]
+    first = plan["keyframes"][0]
+    assert missing_reference(plan, first, {"object_2": observed["object_2"]}, now=1) == "object_1"
+    wrong = {**observed, "object_1": observed["object_2"]}
+    assert missing_reference(plan, first, wrong, now=1) == "object_1"
+    with pytest.raises(ValueError, match="object_1 needs a pose"):
+        plan_demo_range(plan, model, 0, first["state"], wrong, 1)
+    result = plan_demo_range(plan, model, 0, first["state"], observed, 1, include_entry=False)
+    assert len(result.actions) == 3
+    for i, action in enumerate(result.actions):
+        targets = np.linalg.inv(plan["base_from_camera"]) @ action.tool_target
+        expected = np.array(plan["keyframes"][i]["demo_tool"])
+        expected[:, 0, 3] += np.array([-0.002, 0.003]) * [1, 0.5, 0][i]
+        np.testing.assert_allclose(targets, expected, atol=1e-10)
+        assert [action.action[name] for name in model.gripper_names] == [50 - i, 40 + i]
+    robot.connect.assert_not_called()
+
+
+def test_lane_conflicts_and_transition_length(episode, robot):
+    ds, doc = episode
+    first = DemoKeyframe(frame=0, reference="object_1", arms=["left"])
+    for arms in (None, ["left"], ["left", "right"]):
+        doc.keyframes = [first, DemoKeyframe(frame=0, reference="world", arms=arms)]
+        with pytest.raises(ValueError, match="per arm"):
+            validate_demo(ds, doc, robot, "top")
+    doc.keyframes = [DemoKeyframe(frame=0, reference="object_1", end_reference="world", arms=["right"])]
+    with pytest.raises(ValueError, match="at least two frames"):
+        validate_demo(ds, doc, robot, "top")
+
+
+def test_offset_ranges_share_one_approach_regardless_of_annotation_order():
+    from lerobot.policies.flash.demo_document import DemoDocument
+    from lerobot.policies.flash.demo_ranges import demo_windows
+
+    # The ring was annotated first. At frame 2 the left tool starts a
+    # transition from an earlier approach, alongside the right tool.
+    keys = [DemoKeyframe(frame=i, reference="object_2", arms=["right"]) for i in range(2, 5)] + [
+        DemoKeyframe(frame=i, reference="object_1", arms=["left"], end_reference="world" if i >= 2 else None)
+        for i in range(5)
+    ]
+    objects = [DemoObject(id="object_1", name="pad"), DemoObject(id="object_2", name="ring")]
+    for order in (keys, list(reversed(keys))):
+        doc = DemoDocument(source="test", objects=objects, keyframes=order)
+        (window,) = demo_windows(doc)
+        assert (window.start, window.end) == (0, 4)
+        tracks = window.targets(["left", "right"])
+        assert tracks[0][1] == {"start": "world", "end": "object_2", "weight": 0.0}
+        assert tracks[1][1]["weight"] == 0.5
+        assert tracks[3][0] == {"start": "object_1", "end": "world", "weight": 0.5}
+        assert tracks[4][0]["weight"] == 1.0

@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=40">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=28">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=31">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -583,6 +583,8 @@
                                 <button id="flash-editor-stage-label" aria-live="polite" aria-expanded="false" aria-controls="flash-editor-match-reference" onclick="FlashStagePreview.toggle()"><small id="flash-editor-stage-count"></small><span id="flash-editor-stage-name"></span></button>
                                 <button id="flash-editor-stage-next" onclick="stepFlashPreviewStage(1)" class="flash-preview-icon" aria-label="Next demo stage" title="Next demo stage"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m10 6 6 6-6 6"/></svg></button>
                             </div>
+                            <div id="flash-editor-stage-arms" class="flash-stage-choices" role="group" aria-label="Preview arm" hidden></div>
+                            <div id="flash-editor-stage-objects" class="flash-stage-choices" role="group" aria-label="Preview one reference in this stage" hidden></div>
                         </div>
                     </div>
                 </div>
@@ -609,7 +611,36 @@
                             <label id="flash-editor-trajectory-tools" title="Demonstrated tool path; waypoint times are relative to playback"><input id="flash-editor-trajectory" type="checkbox" checked disabled onchange="drawFlashDemoTrajectory()">Actions</label>
                         </div>
                         <div class="flash-editor-stage"><div id="flash-editor-image-host" class="flash-viewer-canvas"><canvas id="flash-editor-image" aria-label="Demo image; choose Pick on an object to select its location" onclick="pickFlashDemoObject(event)"></canvas><canvas id="flash-editor-marks"></canvas><div id="flash-editor-scene-host" hidden><canvas id="flash-editor-scene" aria-label="Demo 3D scene" hidden></canvas></div><canvas id="flash-editor-depth" aria-label="Demo processed depth" hidden></canvas><span id="flash-editor-depth-info" hidden></span><span id="flash-editor-resolution" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span></div><div id="flash-editor-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div><div id="flash-editor-cameras" aria-label="Other cameras in this demo" hidden></div></div>
-                        <div class="flash-editor-playback flash-viewer-transport"><button id="flash-editor-play" onclick="playFlashDemo()" disabled>Play</button><input id="flash-editor-position" type="range" min="0" max="0" value="0" aria-label="Demo frame" oninput="seekFlashDemo(Number(this.value))" disabled><span id="flash-editor-time">0.0 s</span></div>
+                        <div id="flash-editor-timeline">
+                            <div id="flash-editor-transport" class="flash-viewer-transport">
+                                <button id="flash-editor-play" onclick="playFlashDemo()" disabled>Play</button>
+                                <input id="flash-editor-position" type="range" min="0" max="0" value="0" aria-label="Demo frame" oninput="updateFlashLaneCursor(this.valueAsNumber);seekFlashDemo(this.valueAsNumber)" disabled>
+                                <span id="flash-editor-time">0.0 s</span>
+                            </div>
+                            <div class="timeline-stack" id="flash-editor-arm-stack" hidden>
+                                <div class="scrubber-row">
+                                    <div class="row-label"><div class="row-name">time</div></div>
+                                    <div class="row-track" id="flash-editor-scrubber">
+                                        <div class="timeline" aria-hidden="true">
+                                            <div class="timeline-progress"></div>
+                                            <div class="timeline-scrubber"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="flash-editor-lanes" aria-label="Arm timelines"></div>
+                            </div>
+                        </div>
+                        <dialog id="flash-editor-range-dialog" aria-labelledby="flash-editor-range-title">
+                            <form>
+                                <h2 id="flash-editor-range-title"></h2>
+                                <label>First frame<input type="number" name="first" min="0" required></label>
+                                <label>Start reference<select name="source"></select></label>
+                                <label>Last frame<input type="number" name="last" min="0" required></label>
+                                <label>End reference<select name="destination"></select></label>
+                                <p role="alert" hidden></p>
+                                <footer><button type="button" onclick="editorElement('range-dialog').close()">Cancel</button><button type="submit">Update range</button></footer>
+                            </form>
+                        </dialog>
                     </div>
                     <aside id="flash-editor-edit-tools">
                         <section><h2>Objects <span id="flash-editor-object-count">0 / 3</span></h2>
@@ -624,15 +655,17 @@
                         <section><h2>Keyframes <small id="flash-editor-key-count"></small></h2>
                             <div id="flash-editor-current-key"></div>
                             <div class="flash-editor-playback-scope"><span id="flash-editor-valid-span"></span><label><input id="flash-editor-full-recording" type="checkbox" onchange="updateFlashDemoPlaybackRange()">Full recording</label></div>
-                            <div id="flash-editor-keys"></div><div class="training-field-hint">Reference for new keyframes</div><div id="flash-editor-references" class="flash-group-modes" role="group" aria-label="Keyframe reference"></div>
+                            <div class="training-field-hint">Start reference</div><div id="flash-editor-references" class="flash-group-modes" role="group" aria-label="Keyframe reference"></div>
+                            <label class="flash-editor-destination">End reference <select id="flash-editor-end-reference" onchange="flashEditor.endReference=this.value||null;renderFlashEditor()" title="Over the range, smoothly change from the start reference to this one. World ends at the recorded workspace pose."></select></label>
                             <div id="flash-editor-arm-choice" hidden>
-                                <div class="training-field-hint">Which arms follow the object?</div>
+                                <div class="training-field-hint">Arms for this range</div>
                                 <div id="flash-editor-arms" class="flash-group-modes" role="group" aria-label="Arms for new keyframes"></div>
                                 <div id="flash-editor-arm-hint" class="training-field-hint"></div>
                             </div>
                             <button id="flash-editor-mark" onclick="markFlashDemoKeyframe()" disabled>+ Keyframe</button>
                             <div class="flash-editor-range-actions"><button id="flash-editor-range-start" onclick="startFlashDemoRange()" disabled>Mark start</button><button id="flash-editor-range-end" onclick="finishFlashDemoRange()" disabled>Mark end</button><button id="flash-editor-range-cancel" onclick="flashEditor.rangeStart=null;renderFlashEditor()" hidden>Cancel</button></div>
                             <p id="flash-editor-range-hint" class="training-field-hint"></p>
+                            <div id="flash-editor-keys"></div>
                         </section>
                     </aside>
                 </div>
@@ -1105,8 +1138,8 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_trajectory.js?v=6"></script>
     <script src="/static/flash_live.js?v=81"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=58"></script>
-    <script src="/static/flash_editor_preview.js?v=26"></script>
+    <script src="/static/flash_editor.js?v=61"></script>
+    <script src="/static/flash_editor_preview.js?v=28"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>
