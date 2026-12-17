@@ -29,6 +29,7 @@ async function saveFlashLiveTrackingDefaults(){
         depth_source:liveElement('geometry-source').value,
         mose3_window_images:Number(liveElement('mose3-window').value),
         mose3_shared_crop:liveElement('shared-crop').checked,
+        foundation_stereo_crop:liveElement('depth-crop').checked,
         retain_visible_frame:liveElement('context-strategy').value==='visible_memory'};
     const setup=await editorRequest('/api/run/flash/editor/settings');
     const pipeline=structuredClone(setup.pipeline_settings);
@@ -191,6 +192,8 @@ function syncFlashLiveControls(){
     liveElement('mose3-window').disabled=locked;
     liveElement('crop-control').hidden=!mose3||liveElement('depth-assistance').value!=='rgbd';
     liveElement('shared-crop').disabled=locked;
+    liveElement('depth-crop-control').hidden=liveElement('crop-control').hidden||liveElement('geometry-source').value!=='foundation_stereo';
+    liveElement('depth-crop').disabled=locked;
     for(const id of ['depth-assistance','geometry-source','mose3-window'])liveElement(id).title=locked?'Stop the camera or run to change this option':'';
     const poseMode=liveElement('depth-assistance');
     poseMode.title=(poseMode.selectedOptions[0]?.title||'')+(locked?' Stop the camera or run to change.':'');

@@ -520,6 +520,7 @@
                             <span id="flash-live-initial-depth" hidden title="Recorded initial sensor depth converts model coordinates to metres. No ongoing depth inference.">Initial depth: Sensor</span><label id="flash-live-depth-model-control">Depth source <select id="flash-live-geometry-source" onchange="setFlashLiveGeometry()"><option value="sensor">Sensor</option><option value="foundation_stereo">FoundationStereo</option><option value="lingbot">LingBot</option><option value="lite_any_stereo_v2_s">Lite stereo S</option><option value="lite_any_stereo_v2_m">Lite stereo M</option><option value="lite_any_stereo_v2_l">Lite stereo L</option><option value="lite_any_stereo_v2">Lite stereo H</option></select></label>
                             <label id="flash-live-window-control" hidden>Input images <select id="flash-live-mose3-window" onchange="setFlashLiveGeometry()"><option value="4">4 frames</option><option value="8">8 frames</option></select></label>
                             <label id="flash-live-crop-control" hidden title="Crop all MoSE3 demo images to one growing region. Off uses the full view. Stop the camera to change."><input id="flash-live-shared-crop" type="checkbox" checked onchange="setFlashLiveGeometry()">MoSE3 crop</label>
+                            <label id="flash-live-depth-crop-control" hidden title="Use the smaller FoundationStereo engine when it can cover both infrared views of the demo objects. Falls back to full depth. Stop the camera to change."><input id="flash-live-depth-crop" type="checkbox" checked onchange="setFlashLiveGeometry()">Depth crop</label>
                             <label id="flash-live-memory-control" hidden title="Uses the configured 4 or 8 images. Recent frames uses the original reference and three latest images. Retain last visible frame uses the original, last confidently visible, previous and current images; it may help occlusion but hurt recovery after motion.">Frame strategy <select id="flash-live-context-strategy" onchange="setFlashLiveContextStrategy(this.value)"><option value="recent">Recent</option><option value="visible_memory">Retain visible</option></select><span id="flash-live-memory-status" role="status"></span></label>
                         </div>
                         <div class="flash-experiment-tools flash-viewer-toolbar">
@@ -1138,9 +1139,9 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_experiments.js?v=58"></script>
     <script src="/static/flash_pipeline_settings.js?v=3"></script>
     <script src="/static/flash_trajectory.js?v=6"></script>
-    <script src="/static/flash_live.js?v=84"></script>
+    <script src="/static/flash_live.js?v=85"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=62"></script>
+    <script src="/static/flash_editor.js?v=63"></script>
     <script src="/static/flash_editor_preview.js?v=28"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>

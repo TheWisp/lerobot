@@ -96,25 +96,30 @@ class LiveWindow:
 
     def __init__(self):
         self.grid = None
+        self.bounds = None
         self.region = None
         self.features = {}
         self.hits = 0
 
-    def update(self, masks):
+    def update(self, masks, *, crop=True):
         masks = tuple(masks)
         if not masks:
             return
         if self.grid is None:
             self.grid = ImageGrid(masks[0].shape[::-1])
-        region = grow_region(self.region, masks, self.grid)
-        if region != self.region:
+        # Stereo can use the object bounds even when MoSE3 sees the full view.
+        self.bounds = grow_region(self.bounds, masks, self.grid)
+        region = self.bounds if crop else None
+        if region == self.region:
+            return
+        if region is not None:
             x, y, right, bottom = region
             if not (0 <= x < right <= self.grid.size[0] and 0 <= y < bottom <= self.grid.size[1]) or any(
                 edge % PATCH for edge in region
             ):
                 raise ValueError("MoSE3 crop must fit the full image on the 14-pixel patch grid")
-            self.features.clear()
-            self.region = region
+        self.features.clear()
+        self.region = region
 
     def crop(self, images):
         if self.grid is None or any(im.shape[-2:] != self.grid.size[::-1] for im in images):
