@@ -51,24 +51,7 @@ class MoSE3DemoSession:
         self.context_images = MoSE3Context(window_images, context_strategy)
         self.input_debug = None
         self.recent = self.context_images.recent
-        self.last_id = self.last_time = None
-        self.live_calibration = None
-        self.initialized = False
-        self.live_reference_image = None
-        self.live_reference_frame = None
-        self.live_reference_capture = None
-        self.live_reference_mask = None
-        self.mapping_valid = None
-        self.initial_mapping = None
-        self.initial_evidence = None
-        self.initial_alignment_checked = False
-        self.initial_pose_cpu = None
-        self.initial_origin_cpu = None
-        self.initial_queries = None
         self.prediction_observer = None
-        self.metric_reference = None
-        self.motion_prediction = None
-        self.reference_pixel_error = None
         self.raw_bundle = bundle
         self.prepare_bundle = prepare_bundle or (lambda path: path)
         bundle = self.prepare_bundle(bundle) if self.graph.needs("depth") else bundle
@@ -115,11 +98,34 @@ class MoSE3DemoSession:
         self.k = self.tensor(self.demo.intrinsics)
         self.queries = self.tensor(self.reference.query_xy)
         self.landmark_ids = torch.as_tensor(self.reference.landmark_indices.copy(), device=self.device)
-        self.demo_rgb = self.tensor(self.demo.rgb).permute(2, 0, 1) / 255
-        self.model_query = None
+        self.reset_live()
         self._reference_geometry(mask)
         y, x = np.nonzero(mask)
         self.context["bounds_xyxy"] = [int(x.min()), int(y.min()), int(x.max()) + 1, int(y.max()) + 1]
+
+    def reset_live(self):
+        """Keep the authored demo points, but map them anew in the next live image."""
+        self.context_images.clear()
+        self.context.pop("live_reference_frame", None)
+        self.demo_rgb = self.tensor(self.demo.rgb).permute(2, 0, 1) / 255
+        self.model_query = None
+        self.last_id = self.last_time = None
+        self.live_calibration = None
+        self.initialized = False
+        self.live_reference_image = None
+        self.live_reference_frame = None
+        self.live_reference_capture = None
+        self.live_reference_mask = None
+        self.mapping_valid = None
+        self.initial_mapping = None
+        self.initial_evidence = None
+        self.initial_alignment_checked = False
+        self.initial_pose_cpu = None
+        self.initial_origin_cpu = None
+        self.initial_queries = None
+        self.metric_reference = None
+        self.motion_prediction = None
+        self.reference_pixel_error = None
 
     def set_context_strategy(self, strategy):
         self.context_images.set_strategy(strategy)
