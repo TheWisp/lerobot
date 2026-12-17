@@ -148,6 +148,12 @@ class MoSE3RunTracker:
         self.strategy = "visible_memory" if options.get("retain_visible_frame", False) else "recent"
         self.window_images = options.get("mose3_window_images", 4)
 
+    def reset_live(self):
+        """Start independent SAM and MoSE3 tracks without repeating demo preparation."""
+        self.mask_source.reset_tracking(clear_clicks=True)
+        for session in self.sessions.values():
+            session.reset_live()
+
     def set_context_strategy(self, strategy):
         self.strategy = strategy
         self.plan.setdefault("tracking_options", {})["retain_visible_frame"] = strategy == "visible_memory"

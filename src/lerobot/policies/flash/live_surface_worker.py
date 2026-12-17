@@ -190,6 +190,7 @@ def run(
                     {
                         "plan_directory": str(warm.plan_directory),
                         "execution_running": warm.active,
+                        "prepared_for": warm.prepared_for,
                         "ready": bool(not paused and last_row and last_row.get("execution_ready")),
                     }
                     if warm is not None and live is warm.tracker and warm.tracker is not None
@@ -479,7 +480,7 @@ def run(
                         if warm is None or live is not warm.tracker or paused:
                             raise ValueError("Preview the prepared MoSE3 demo before applying it")
                         warm.start(command["directory"], command["setup"], config)
-                        state("tracking", message="Starting robot from the current preview")
+                        state("tracking", message="Starting robot with fresh object matches")
                     elif command["action"] == "end_execution":
                         if warm is not None and warm.active:
                             warm.finish()
@@ -617,20 +618,26 @@ def run(
                             depth_processing=applied,
                             depth_filter_revision=camera.depth_filter_revision,
                         )
+                    elif (
+                        command["action"] == "demo_preview"
+                        and warm is not None
+                        and command.get("plan_directory")
+                        and live is warm.tracker
+                        and warm.matches(command["plan_directory"])
+                    ):
+                        paused = False
+                        # Apply refreshes every object without changing the editor's selected stage
+                        # or the request ID it uses to accept preview frames.
+                        if not command.get("prepare_for"):
+                            preview_context = command["context"]
+                            warm.context = dict(preview_context)
+                            warm.prepared_for = None
+                            state("tracking", message="Inspecting stage with the existing object identities")
+                            continue
                     elif command["action"] in ("select", "demo_preview"):
                         if command["action"] == "demo_preview" and tracking_method != "mose3":
                             raise ValueError("Demo matching preview requires MoSE3")
                         preview_context = command.get("context")
-                        if (
-                            warm is not None
-                            and command.get("plan_directory")
-                            and live is warm.tracker
-                            and warm.matches(command["plan_directory"])
-                        ):
-                            warm.context = dict(preview_context)
-                            paused = False
-                            state("tracking", message="Inspecting stage with the existing object identities")
-                            continue
                         displayed = frozen
                         if command.get("point") is not None:
                             frame_id = command.get("frame_id")
@@ -756,6 +763,16 @@ def run(
                         frame_rate = ProcessedFrameRate()
                     else:
                         raise ValueError("Unsupported control for this inspector")
+                    if command["action"] == "demo_preview" and command.get("prepare_for"):
+                        last_row = None
+                        warm.prepare_apply(command["prepare_for"])
+                        # Skip the selected preview and any depth result still in flight
+                        # for the old scene. Start from the next complete camera capture.
+                        selected = frozen = None
+                        last_id = latest.snapshot().frame_id
+                        frame_rate = ProcessedFrameRate()
+                        state("tracking", message="Matching objects for this run…")
+                        continue
                 except Exception as exc:
                     if command["action"] == "apply_demo":
                         from .rollout_recording import finish_run

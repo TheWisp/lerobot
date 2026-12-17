@@ -103,8 +103,10 @@ at the current capture. Demo images never enter the live temporal window.
 Selecting a demo prepares its references and robot kinematics without connecting
 motors. Every required object has a persistent session. Stage navigation changes
 which reference is shown; it does not replace those sessions or their points.
-Apply attaches execution and recording to the same camera worker. The first
-metric result must identify the expected reference before a range can execute.
+Each **Apply** keeps the camera, loaded models and prepared demo points. It
+discards the live matches and frame history, then matches every required object
+again on fresh captures. Moving the objects between runs needs no camera restart.
+Only a ready result for this rollout can start execution and recording.
 The existing surface execution path remains separately available.
 
 | Processing  | Recorded preparation and initial match                                   | Live execution                                                          |

@@ -158,6 +158,9 @@ def test_apply_button_uses_mose3_without_rebuilding_surface(gui_page, prepared_m
     monkeypatch.setattr(run, "_launch_subprocess", launch)
     monkeypatch.setattr(robot_api, "release_preview_cameras", lambda: None)
     page = gui_page
+    # Exercise Apply with a stopped camera. A preview stage would start a
+    # separate worker while this test is still choosing the run settings.
+    page.route("**/api/run/flash/editor/preview/stages?*", lambda route: route.fulfill(json={"stages": []}))
     requests, errors = [], []
     page.on("request", lambda request: requests.append(request.url))
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -365,7 +368,7 @@ def test_rollout_reuses_reference_clip_and_recorded_model_window(gui_page, prepa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["native", "model", "rgbd"])
-async def test_warm_preview_apply_retains_point_identity_and_finishes_without_closing_tracker(
+async def test_warm_apply_rematches_live_points_and_preserves_prepared_demo(
     prepared_mose3,
     robot,  # noqa: F811
     monkeypatch,
@@ -404,6 +407,9 @@ async def test_warm_preview_apply_retains_point_identity_and_finishes_without_cl
     row, _, _ = tracker.step(frame)
     original_session = tracker.sessions["object_1"]
     original_identity = original_session.model_query.clone()
+    demo_queries = original_session.queries
+    original_session.context_images.append(101, original_session.live_reference_image)
+    original_session.context_images.memory = original_session.recent[-1]
     assert warm.select(folder, plan["stages"][-1]["context"], masks, tracker.model, None) is tracker
     run_folder = tmp_path / "rollout"
     run_folder.mkdir()
@@ -430,7 +436,41 @@ async def test_warm_preview_apply_retains_point_identity_and_finishes_without_cl
                 commands.append(json.loads(value))
 
             async def drain(self):
-                pass
+                command = commands[-1]
+                if command["action"] != "demo_preview":
+                    return
+                warm.prepare_apply(command["prepare_for"])
+                assert tracker.mask_source.last_frame_id is None
+                assert not original_session.recent and original_session.context_images.memory is None
+                assert original_session.metric_reference is None
+                assert original_session.initial_mapping is None
+                assert original_session.model_query is None
+                assert original_session.queries is demo_queries
+                missing = replace(
+                    frame,
+                    frame_id=102,
+                    rgb=frame.rgb * 0,
+                    source_time_s=perf_counter(),
+                    available_time_s=perf_counter(),
+                )
+                assert not tracker.step(missing)[0]["execution_ready"]
+                fresh = replace(
+                    frame, frame_id=103, source_time_s=perf_counter(), available_time_s=perf_counter()
+                )
+                result = tracker.step(fresh)[0]
+                assert result["execution_ready"]
+                assert result["mose3"]["input_frame_ids"] == [103]
+                atomic_json(
+                    tmp_path / "state.json",
+                    {
+                        "command_id": command["id"],
+                        "warm_demo": {
+                            "plan_directory": str(folder),
+                            "prepared_for": warm.prepared_for,
+                            "ready": True,
+                        },
+                    },
+                )
 
         process = SimpleNamespace(pid=876, returncode=None, stdin=Input())
         monkeypatch.setattr(run, "_active_process", process)
@@ -467,13 +507,13 @@ async def test_warm_preview_apply_retains_point_identity_and_finishes_without_cl
         )
         applied = await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=prepared["plan"], simulate=True))
         assert applied["warm_camera"] and applied["pid"] == process.pid
-        assert len(commands) == 1 and commands[0]["action"] == "apply_demo"
-        command = commands[0]
+        assert [c["action"] for c in commands] == ["demo_preview", "apply_demo"]
+        command = commands[-1]
         run_folder = Path(command["directory"])
         warm.start(run_folder, command["setup"], settings.model_dump())
         assert warm.active
         deadline = perf_counter() + 12
-        i = 101
+        i = 104
         while warm.active and perf_counter() < deadline:
             frame = replace(frame, frame_id=i, source_time_s=perf_counter(), available_time_s=perf_counter())
             row, _, _ = tracker.step(frame)
@@ -485,7 +525,12 @@ async def test_warm_preview_apply_retains_point_identity_and_finishes_without_cl
         assert json.loads((run_folder / "run.json").read_text())["state"] == "complete"
         assert tracker.sessions["object_1"] is original_session
         assert original_session.model_query.equal(original_identity)
-        assert (run_folder / "mose3-identity-object_1.npz").is_file()
+        import numpy as np
+
+        with np.load(run_folder / "mose3-identity-object_1.npz") as saved:
+            assert int(saved["live_frame"]) == 103
+        with pytest.raises(ValueError, match="fresh"):
+            warm.start(run_folder, command["setup"], settings.model_dump())
         assert tracker.step(
             replace(frame, frame_id=i, source_time_s=perf_counter(), available_time_s=perf_counter())
         )[0]["objects"]

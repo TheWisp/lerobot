@@ -1,7 +1,7 @@
 """Prepare and inspect the execution tracker before explicitly enabling motors.
 
-The camera worker owns this lifecycle. Starting or ending an application never
-replaces its camera, model, object identities, or temporal tracking histories.
+The camera, models and prepared demo stay warm. Each Apply must obtain its
+own live matches before the worker can attach motor execution.
 """
 
 import json
@@ -22,6 +22,7 @@ class WarmDemo:
         self.worker_directory = Path(worker_directory)
         self.input_debug = input_debug
         self.tracker = None
+        self.prepared_for = None
         self.plan_directory = None
         self.context = None
         self.motor = None
@@ -67,6 +68,7 @@ class WarmDemo:
     def select(self, directory, context, source, model, prepare_bundle):
         if self.active:
             raise ValueError("End the robot run before changing its reference")
+        self.prepared_for = None
         self.context = dict(context)
         if self.matches(directory):
             return self.tracker
@@ -93,6 +95,14 @@ class WarmDemo:
         self.tracker.validate_demo_images()
         return self.tracker
 
+    def prepare_apply(self, rollout_id):
+        """Invalidate preview evidence before matching for this specific rollout."""
+        if self.active or self.tracker is None:
+            raise ValueError("Select an idle demo before applying it")
+        self.prepared_for = None
+        self.tracker.reset_live()
+        self.prepared_for = rollout_id
+
     def start(self, directory, setup, config):
         from .demo_live_worker import ExecutionLoop
         from .rollout_cameras import open_other_cameras
@@ -103,11 +113,17 @@ class WarmDemo:
             raise ValueError("Preview this prepared demo before applying it")
         if not self.tracker.plan.get("demo_motion_resolved"):
             raise ValueError("MoSE3 only has no robot-scale pose")
+        if self.prepared_for != Path(directory).name or not all(
+            session.initialized and session.metric_reference is not None
+            for session in self.tracker.sessions.values()
+        ):
+            raise ValueError("Apply requires fresh live matches for this rollout")
+        self.prepared_for = None
         self.directory = Path(directory)
         self.stop = Event()
         self.journal = RunJournal(self.directory)
         try:
-            # Persist exactly the plan and references already inspected in preview.
+            # Save the prepared demo and this rollout’s fresh live references.
             atomic_json(self.directory / "plan.json", self.tracker.plan)
             for path in self.plan_directory.glob("mose3-reference-*.json"):
                 shutil.copyfile(path, self.directory / path.name)

@@ -1881,41 +1881,44 @@ async def _apply_warm_demo(process, camera, extra, prepared_directory, destinati
         ):
             raise HTTPException(409, "The camera stopped or another operation started")
 
-    state = await asyncio.get_running_loop().run_in_executor(_io, read_state)
-    warm = state.get("warm_demo") or {}
-    command_id = None
-    if warm.get("plan_directory") == prepared_directory and state.get("status") == "error":
-        raise HTTPException(409, state.get("message") or "Preview tracking failed")
-    if warm.get("plan_directory") != prepared_directory:
-        command_id = "apply-prepare-" + uuid.uuid4().hex
+    # Even an already-ready preview can describe a previous scene. Ask for an
+    # independent match and wait for the acknowledgement for this rollout only.
+    command_id = "apply-prepare-" + destination.name
 
-        def selection():
-            plan = json.loads((Path(prepared_directory) / "plan.json").read_text())
-            stage = plan["stages"][0]
-            return {
-                "id": command_id,
-                "action": "demo_preview",
-                "plan_directory": prepared_directory,
-                "bundle": str(Path(prepared_directory) / stage["bundle"]),
-                "prompt": stage["context"]["stage"]["name"],
-                "context": {
-                    **stage["context"],
-                    "demo_id": source["entry"]["id"],
-                    "request_id": command_id,
-                },
-            }
+    def selection():
+        plan = json.loads((Path(prepared_directory) / "plan.json").read_text())
+        stage = plan["stages"][0]
+        return {
+            "id": command_id,
+            "action": "demo_preview",
+            "prepare_for": destination.name,
+            "plan_directory": prepared_directory,
+            "bundle": str(Path(prepared_directory) / stage["bundle"]),
+            "prompt": stage["context"]["stage"]["name"],
+            "context": {
+                **stage["context"],
+                "demo_id": source["entry"]["id"],
+                "request_id": command_id,
+            },
+        }
 
-        command = await asyncio.get_running_loop().run_in_executor(_io, selection)
+    command = await asyncio.get_running_loop().run_in_executor(_io, selection)
+    await check_pending()
+    process.stdin.write((json.dumps(command) + "\n").encode())
+    await process.stdin.drain()
+    while True:
         await check_pending()
-        process.stdin.write((json.dumps(command) + "\n").encode())
-        await process.stdin.drain()
-    while not (warm.get("plan_directory") == prepared_directory and warm.get("ready")):
-        await check_pending()
-        await asyncio.sleep(0.1)
         state = await asyncio.get_running_loop().run_in_executor(_io, read_state)
-        if state.get("status") == "error" and (command_id is None or state.get("command_id") == command_id):
+        if state.get("status") == "error" and state.get("command_id") == command_id:
             raise HTTPException(409, state.get("message") or "Preview preparation failed")
         warm = state.get("warm_demo") or {}
+        if (
+            warm.get("plan_directory") == prepared_directory
+            and warm.get("prepared_for") == destination.name
+            and warm.get("ready")
+        ):
+            break
+        await asyncio.sleep(0.1)
     config = {
         **camera.model_dump(),
         **extra,
