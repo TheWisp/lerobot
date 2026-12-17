@@ -68,8 +68,8 @@
     "v": "31"
   },
   "flash_editor.js": {
-    "sha256_16": "e93084a0958271ca",
-    "v": "61"
+    "sha256_16": "ff4ed70217df36fa",
+    "v": "62"
   },
   "flash_editor_preview.js": {
     "sha256_16": "65763a154aaa605c",
@@ -88,8 +88,8 @@
     "v": "4"
   },
   "flash_live.js": {
-    "sha256_16": "a059f35e3774bf23",
-    "v": "82"
+    "sha256_16": "6e58c941843cfc83",
+    "v": "84"
   },
   "flash_pipeline_settings.js": {
     "sha256_16": "66154a8997303a2f",

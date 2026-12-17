@@ -667,20 +667,22 @@
         <h2>MoSE3 live camera</h2>
         <p>Settings selects surface tracking or MoSE3. The camera toolbar selects image
           count, pose processing and depth source before the session starts.</p>
-        <pre>RGB + initial selection mask → fixed queries → chronological full-image window → MoSE3
+        <pre>RGB + initial selection mask → fixed queries → chronological image window → MoSE3
   ├─ Native: predicted image points, visibility and local axes (2D)
   ├─ Robot scale: initial sensor depth + predicted 3D clouds → rigid metric motion
   └─ RGB-D fit: current mask + selected depth + tracked pixels → rigid metric pose
                    └─ insufficient support: labelled model-motion prediction</pre>
         <p>Each branch preserves native output. Four images are the live default;
-          eight is selectable. The initial live image and current frame are retained,
-          with recent images and optionally a last-visible image between them in capture order.
+          eight is selectable. The initial live image is the fixed first input.
           Objects initialized on the same camera frame share a model call. The previous
           frame stays in the window. Remaining slots take the newest distinct last-visible
           images across those objects, then recent images. Windows stay in capture order.
           After initialization, RGB-D tracking runs MoSE3, segmentation and depth
           concurrently on one capture. The fit checks matching frame IDs. Stage times
           can overlap, so use frame age to assess latency.
+          MoSE3 crop is on by default for RGB-D demo tracking. The camera toolbar
+          can turn it off before startup. All MoSE3 images share one region at the same
+          pixel scale. A larger region or a new Apply clears cached image features.
           Retention uses model visibility, which can be confidently wrong during drift.
           It can change during camera inspection; provider, processing and image count cannot.</p>
         <p>Landmarks keep their initial IDs. Distinctive image features and coverage select

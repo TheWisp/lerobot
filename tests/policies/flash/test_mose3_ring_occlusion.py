@@ -20,9 +20,14 @@ def recorded():
     manifest = json.loads((experiment.FIXTURE / "manifest.json").read_text())
     with np.load(experiment.FIXTURE / "checkpoints.npz", allow_pickle=False) as data:
         images = {
-            int(fid): experiment.MoSE3DemoSession.full_image(
-                None, torch.from_numpy(rgb).permute(2, 0, 1).float() / 255
-            )
+            # Frozen predictions and initial queries use the historical stretched grid.
+            int(fid): torch.nn.functional.interpolate(
+                torch.from_numpy(rgb).permute(2, 0, 1)[None].float() / 255,
+                size=experiment.MODEL_SIZE[::-1],
+                mode="bilinear",
+                align_corners=False,
+                antialias=True,
+            )[0]
             for fid, rgb in zip(data["frame_ids"], data["rgb"], strict=True)
         }
     with np.load(experiment.FIXTURE / "predictions.npz", allow_pickle=False) as data:

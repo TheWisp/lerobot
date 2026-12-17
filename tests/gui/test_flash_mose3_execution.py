@@ -94,6 +94,19 @@ async def test_replacing_geometry_in_place_blocks_cached_prepare_and_apply(
 
 
 @pytest.mark.asyncio
+async def test_shared_crop_reuses_prepared_geometry_and_updates_live_plan(prepared_mose3):
+    setup = flash_editor._read_settings()
+    assert setup.mose3_shared_crop
+    request = flash_editor.PrepareDemo(id="mose3")
+    first = await flash_editor.prepare_demo(request)
+    plan = flash_editor.EDITOR_DIR / "plans" / first["plan"] / "plan.json"
+    assert json.loads(plan.read_text())["tracking_options"]["mose3_shared_crop"]
+    await flash_editor.save_settings(setup.model_copy(update={"mose3_shared_crop": False}))
+    assert (await flash_editor.prepare_demo(request))["plan"] == first["plan"]
+    assert not json.loads(plan.read_text())["tracking_options"]["mose3_shared_crop"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("assistance", [True, False])
 async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     prepared_mose3,
@@ -105,12 +118,20 @@ async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     setup = flash_editor._read_settings().model_copy(
         update={
             "mose3_window_images": 8,
+            "mose3_shared_crop": False,
             "retain_visible_frame": True,
             "rgbd_assistance": assistance,
             "mose3_pose_mode": "rgbd" if assistance else "model",
         }
     )
     await flash_editor.save_settings(setup)
+
+    async def capture_preview(request):
+        return request
+
+    monkeypatch.setattr(flash_tracking, "start", capture_preview)
+    preview = await flash_editor.preview()
+    assert not preview.mose3_shared_crop
     original = (document_path(ds, 0).with_suffix("") / "latest.json").read_bytes()
     result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
     launches = []
@@ -140,6 +161,7 @@ async def test_apply_writes_mose3_worker_config_and_stage_bundles(
         assert tracker.graph.needs("depth") == assistance
         assert tracker.graph.needs("current_mask") == assistance
         assert tracker.window_images == config["mose3_window_images"] == 8
+        assert tracker.shared_crop is config["mose3_shared_crop"] is False
         assert tracker.strategy == "visible_memory" and config["retain_visible_frame"]
         assert (document_path(ds, 0).with_suffix("") / "latest.json").read_bytes() == original
     finally:
@@ -408,6 +430,8 @@ async def test_warm_apply_rematches_live_points_and_preserves_prepared_demo(
     original_session = tracker.sessions["object_1"]
     original_identity = original_session.model_query.clone()
     demo_queries = original_session.queries
+    original_window = tracker.live_window
+    original_window.region = (0, 0, 518, 294)
     original_session.context_images.append(101, original_session.live_reference_image)
     original_session.context_images.memory = original_session.recent[-1]
     assert warm.select(folder, plan["stages"][-1]["context"], masks, tracker.model, None) is tracker
@@ -440,6 +464,8 @@ async def test_warm_apply_rematches_live_points_and_preserves_prepared_demo(
                 if command["action"] != "demo_preview":
                     return
                 warm.prepare_apply(command["prepare_for"])
+                assert tracker.live_window is not original_window
+                assert tracker.live_window.region is None
                 assert tracker.mask_source.last_frame_id is None
                 assert not original_session.recent and original_session.context_images.memory is None
                 assert original_session.metric_reference is None

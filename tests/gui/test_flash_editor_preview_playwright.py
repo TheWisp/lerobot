@@ -476,6 +476,8 @@ def test_live_reference_uses_initial_frame_and_survives_history_expiry(
         assert assistance.is_visible() and assistance.is_disabled()
         images = page.locator("#flash-live-mose3-window")
         assert images.is_visible() and images.is_disabled()
+        crop = page.locator("#flash-live-shared-crop")
+        assert crop.is_visible() and crop.is_checked() and crop.is_disabled()
         assert page.locator('#flash-live-view-mode [data-mode="3d"]').is_disabled()
         assert state["estimate"]["live_reference"]["key"] == key
         assert [c["action"] for c in controls] == ["select"]
@@ -527,13 +529,16 @@ def test_live_reference_uses_initial_frame_and_survives_history_expiry(
         assert images.is_visible() and images.is_enabled()
         assistance.select_option("rgbd")
         page.wait_for_function("!flashLive.optionsPending")
+        crop.uncheck()
+        page.wait_for_function("!flashLive.optionsPending")
+        assert settings_writes[-1]["mose3_shared_crop"] is False
         depth.select_option("foundation_stereo")
         page.wait_for_function("!flashLive.optionsPending")
         images.select_option("8")
         page.wait_for_function("!flashLive.optionsPending")
         assistance.select_option("native")
         page.wait_for_function("!flashLive.optionsPending")
-        assert depth.is_disabled()
+        assert depth.is_disabled() and crop.is_hidden()
         assert settings_writes[-1]["rgbd_assistance"] is False
         assert settings_writes[-1]["mose3_pose_mode"] == "native"
         assert settings_writes[-1]["depth_source"] == "foundation_stereo"
@@ -547,6 +552,7 @@ def test_live_reference_uses_initial_frame_and_survives_history_expiry(
         page.locator("#flash-editor-settings-save").click()
         page.wait_for_function("flashEditor.setup.live_tracking_method==='surface'")
         assert page.locator("#flash-live-assistance-control").is_hidden()
+        assert crop.is_hidden()
         assert depth.is_visible() and depth.is_enabled()
         depth.select_option("sensor")
         page.wait_for_function("!flashLive.optionsPending")

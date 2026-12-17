@@ -1,4 +1,4 @@
-"""Cropped demo-to-live initialization, then full-frame live point tracking."""
+"""Match the demo once and track on the fixed live camera pixel grid."""
 
 import time
 
@@ -19,12 +19,11 @@ from .mose3_geometry import (
 )
 from .mose3_prediction import prediction_geometry, sample
 from .mose3_session import MODEL_REVISION, SOURCE_REVISION
+from .mose3_window import ImageGrid
 from .observations import RGBDFrame
 from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .tracking_graph import tracking_graph
 from .vision_config import VisionPipelineConfig
-
-MODEL_SIZE = (518, 294)
 
 
 class MoSE3DemoSession:
@@ -106,11 +105,13 @@ class MoSE3DemoSession:
     def reset_live(self):
         """Keep the authored demo points, but map them anew in the next live image."""
         self.context_images.clear()
+        self.context_images.live_window = None
         self.context.pop("live_reference_frame", None)
         self.demo_rgb = self.tensor(self.demo.rgb).permute(2, 0, 1) / 255
         self.model_query = None
         self.last_id = self.last_time = None
         self.live_calibration = None
+        self.live_grid = None
         self.initialized = False
         self.live_reference_image = None
         self.live_reference_frame = None
@@ -159,9 +160,7 @@ class MoSE3DemoSession:
                 frame = reference_frame_transform(frame)
             with torch.inference_mode():
                 k = self.tensor(frame.intrinsics)
-                xy = (self.model_query + 0.5) * self.tensor(
-                    np.asarray(frame.rgb.shape[1::-1]) / MODEL_SIZE
-                ) - 0.5
+                xy = self.live_grid.to_camera(self.model_query)
                 pose, ok, *_ = measured_motion(
                     self.xyz,
                     self.depth_valid & self.mapping_valid,
@@ -234,19 +233,17 @@ class MoSE3DemoSession:
         return measure_frame_masks(self.mask_source, frame, self.mask_source.prompts)
 
     def full_image(self, rgb):
-        """Resize the entire RGB image on-device, independently of object location."""
-        return functional.interpolate(
-            rgb[None], size=MODEL_SIZE[::-1], mode="bilinear", align_corners=False, antialias=True
-        )[0]
+        """Keep the camera aspect ratio independently of object location."""
+        return ImageGrid(rgb.shape[-2:][::-1]).sample(rgb)
 
     def _initial_crop(self, rgb, intrinsics, center, extent):
         """Equal extents on the demo calibration grid; crop only at initialization."""
-        width, height = MODEL_SIZE
+        width, height = self.live_grid.size
         y, x = torch.meshgrid(
             torch.arange(height, device=self.device), torch.arange(width, device=self.device), indexing="ij"
         )
         origin = self.tensor(center - extent / 2 + 0.5)
-        xy = (torch.stack((x, y), -1) + 0.5) * self.tensor(extent / MODEL_SIZE) + origin - 0.5
+        xy = (torch.stack((x, y), -1) + 0.5) * self.tensor(extent / self.live_grid.size) + origin - 0.5
         native = (xy - self.k[:2, 2]) / self.k.diag()[:2] * intrinsics.diag()[:2] + intrinsics[:2, 2]
         grid = native / native.new_tensor([rgb.shape[2] - 1, rgb.shape[1] - 1]) * 2 - 1
         return functional.grid_sample(rgb[None], grid[None], align_corners=True)[0], origin
@@ -263,12 +260,13 @@ class MoSE3DemoSession:
         ) * ratio + self.demo.intrinsics[:2, 2]
         live_extent = np.array([np.ptp(x) + 1, np.ptp(y) + 1]) * ratio
         extent = np.maximum(demo_extent, live_extent) * 1.3
-        extent = np.asarray(MODEL_SIZE) * max(np.max(extent / MODEL_SIZE), 64 / min(MODEL_SIZE))
+        size = self.live_grid.size
+        extent = np.asarray(size) * max(np.max(extent / size), 64 / min(size))
         current_k = self.tensor(frame.intrinsics)
         rgb = self.tensor(frame.rgb).permute(2, 0, 1) / 255
         demo_crop, demo_origin = self._initial_crop(self.demo_rgb, self.k, demo_center, extent)
         live_crop, live_origin = self._initial_crop(rgb, current_k, live_center, extent)
-        crop_scale = self.tensor(extent / MODEL_SIZE)
+        crop_scale = self.tensor(extent / self.live_grid.size)
         query = (self.queries + 0.5 - demo_origin) / crop_scale - 0.5
         forward, visibility, initial_output = self.predict([demo_crop, live_crop], query, with_output=True)
         reverse, reverse_visibility = self.predict([live_crop, demo_crop], forward.nan_to_num())
@@ -277,7 +275,9 @@ class MoSE3DemoSession:
         live_xy = (canonical - self.k[:2, 2]) / self.k.diag()[:2] * current_k.diag()[:2] + current_k[:2, 2]
         valid = torch.isfinite(live_xy).all(1) & (visibility > 0) & (reverse_visibility > 0)
         valid &= torch.linalg.vector_norm(restored - self.queries, dim=1) <= 5
-        valid &= (forward >= 0).all(1) & (forward < forward.new_tensor(MODEL_SIZE)).all(1)
+        valid &= (forward >= 0).all(1) & (forward < forward.new_tensor(size)).all(1)
+        model_query = self.live_grid.to_model(live_xy)
+        valid &= self.live_grid.contains(model_query)
         valid &= (live_xy >= 0).all(1) & (live_xy < live_xy.new_tensor(frame.rgb.shape[1::-1])).all(1)
         valid &= sample(self.tensor(mask)[..., None], live_xy.nan_to_num(), mode="nearest")[:, 0] > 0.5
         # One small initialization readback decides whether to hand off. Dense
@@ -374,8 +374,7 @@ class MoSE3DemoSession:
                 }
             else:
                 return
-        live_scale = self.tensor(np.asarray(frame.rgb.shape[1::-1]) / MODEL_SIZE)
-        self.model_query = (live_xy.nan_to_num() + 0.5) / live_scale - 0.5
+        self.model_query = model_query.nan_to_num()
         self.live_reference_image = self.full_image(rgb)
         self.live_reference_frame = frame.frame_id
         self.live_reference_capture = frame
@@ -422,7 +421,7 @@ class MoSE3DemoSession:
             predictions=predictions,
         )
 
-    def predict(self, images, query, *, with_axes=False, with_output=False, output=None):
+    def predict(self, images, query, *, with_axes=False, with_output=False, output=None, region=None):
         # Cropped initialization calls never participate in full-frame sharing.
         if output is None:
             with torch.autocast(
@@ -445,6 +444,7 @@ class MoSE3DemoSession:
                     reference["intrinsics"],
                     reference["size"],
                     self.config,
+                    region=region,
                 )
                 self.motion_prediction = (delta @ reference["pose"], valid, count, error)
             if self.prediction_observer is not None:
@@ -467,9 +467,10 @@ class MoSE3DemoSession:
                 output["track_focal"][0].float(),
                 debug_output,
             )
+        size = images[0].shape[-2:][::-1]
         xy = (
-            sample(output["tracks_pix_norm"][0, -1], query) * (np.hypot(*MODEL_SIZE) / 2)
-            + query.new_tensor(MODEL_SIZE) / 2
+            sample(output["tracks_pix_norm"][0, -1], query) * (np.hypot(*size) / 2)
+            + query.new_tensor(size) / 2
             - 0.5
         )
         return (xy, visibility, output) if with_output else (xy, visibility)
@@ -494,6 +495,7 @@ class MoSE3DemoSession:
         if mask_id != frame.frame_id or (mask is not None and mask.shape != frame.depth.shape):
             raise ValueError("Preview masks must match the current RGB-D capture")
         if self.live_calibration is None:
+            self.live_grid = ImageGrid(frame.rgb.shape[1::-1])
             self.live_calibration = (frame.calibration_version, frame.rgb.shape, frame.intrinsics.copy())
         version, shape, intrinsics = self.live_calibration
         if (
@@ -529,11 +531,16 @@ class MoSE3DemoSession:
         else:
             with torch.inference_mode():
                 current_k = self.tensor(frame.intrinsics)
-                live_scale = self.tensor(np.asarray(frame.rgb.shape[1::-1]) / MODEL_SIZE)
                 prediction = rgb_prediction or self.infer_rgb(
                     frame, memories=memories, predictions=predictions
                 )
                 prediction.check_frame(frame)
+                region = prediction.region
+                model_size = tuple(prediction.images[0].shape[-2:][::-1])
+                query = self.model_query
+                if region is not None:
+                    origin = query.new_tensor(region[:2])
+                    query = query - origin
                 images, input_ids, retained_ids = (
                     prediction.images,
                     prediction.frame_ids,
@@ -549,9 +556,12 @@ class MoSE3DemoSession:
                     predicted_points,
                     predicted_focal,
                     debug_output,
-                ) = self.predict(images, self.model_query, with_axes=True, output=prediction.output)
-                xy = (xy_model + 0.5) * live_scale - 0.5
-                predicted_axes = (predicted_axes + 0.5) * live_scale - 0.5
+                ) = self.predict(images, query, with_axes=True, output=prediction.output, region=region)
+                if region is not None:
+                    xy_model = xy_model + origin
+                    predicted_axes = predicted_axes + origin
+                xy = self.live_grid.to_camera(xy_model)
+                predicted_axes = self.live_grid.to_camera(predicted_axes)
                 finite = torch.isfinite(xy).all(1)
                 safe_xy = xy.nan_to_num(nan=-1, posinf=-1, neginf=-1)
                 model_visible = finite & (visibility > 0) & self.mapping_valid
@@ -565,7 +575,7 @@ class MoSE3DemoSession:
                 # qualify a live frame for retention. All current checks stay on GPU.
                 inside_image = (
                     (xy_model >= 0).all(1)
-                    & (xy_model < xy_model.new_tensor(MODEL_SIZE)).all(1)
+                    & (xy_model < xy_model.new_tensor(self.live_grid.size)).all(1)
                     & (xy >= 0).all(1)
                     & (xy < xy.new_tensor(frame.rgb.shape[1::-1])).all(1)
                 )
@@ -767,7 +777,7 @@ class MoSE3DemoSession:
                         query_groups=[
                             {
                                 "role": "object",
-                                "query": self.model_query,
+                                "query": query,
                                 "valid": self.mapping_valid,
                                 "landmarks": self.landmark_ids,
                             }
@@ -862,11 +872,11 @@ class MoSE3DemoSession:
                         np.isfinite(predicted_points_cpu).all(1) & (predicted_points_cpu[:, 2] > 0)
                     ].tolist(),
                     "prediction_camera": {
-                        "width": MODEL_SIZE[0],
-                        "height": MODEL_SIZE[1],
+                        "width": model_size[0],
+                        "height": model_size[1],
                         "intrinsics": [
-                            [float(predicted_focal_cpu[0]), 0, MODEL_SIZE[0] / 2 - 0.5],
-                            [0, float(predicted_focal_cpu[1]), MODEL_SIZE[1] / 2 - 0.5],
+                            [float(predicted_focal_cpu[0]), 0, model_size[0] / 2 - 0.5],
+                            [0, float(predicted_focal_cpu[1]), model_size[1] / 2 - 0.5],
                             [0, 0, 1],
                         ],
                     },
@@ -925,8 +935,10 @@ class MoSE3DemoSession:
                     "initialization_frame": self.live_reference_frame,
                     "demo_reference_frame": self.context["reference_frame"],
                     "window_limit": self.context_images.window_images,
-                    "model_size": MODEL_SIZE,
-                    "image_region": "full_frame",
+                    "model_size": model_size,
+                    "image_region": "shared_crop" if region else "full_frame",
+                    "region_xyxy": region,
+                    "camera_region_xyxy": self.live_grid.camera_bounds(region).tolist() if region else None,
                     "gpu_resident_window": True,
                     "model_revision": MODEL_REVISION,
                     "expected_source_revision": SOURCE_REVISION,

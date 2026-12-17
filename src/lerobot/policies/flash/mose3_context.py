@@ -11,6 +11,7 @@ class RGBPrediction:
     images: list
     retained_ids: list[int]
     output: dict
+    region: tuple | None = None
 
     def check_frame(self, frame):
         if self.frame_ids[-1] != frame.frame_id:
@@ -40,6 +41,7 @@ class MoSE3Context:
             raise ValueError("MoSE3 needs room for the reference and current image")
         if strategy not in ("recent", "visible_memory"):
             raise ValueError(f"Unknown MoSE3 context strategy: {strategy}")
+        self.live_window = None
         self.window_images = window_images
         self.strategy = strategy
         self.recent = deque(maxlen=window_images - 1)
@@ -91,6 +93,9 @@ class MoSE3Context:
         ids = [reference_id, *(i for i, _ in context)]
         assert_live_frame_order(ids, frame_id)
         images = [reference_image, *(im for _, im in context)]
+        region = self.live_window.region if self.live_window is not None else None
+        if region is not None:
+            images = self.live_window.crop(images)
         window = tuple(ids)
         output = predictions.get(window) if predictions is not None else None
         if output is None:
@@ -100,13 +105,16 @@ class MoSE3Context:
                 torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"),
             ):
                 batch = torch.stack(images)[None]
-                output = model(batch, query_frame_idx=0)
+                if self.live_window is not None:
+                    output = self.live_window.predict(model, ids, batch)
+                else:
+                    output = model(batch, query_frame_idx=0)
             if predictions is not None:
                 predictions[window] = output
         retained = {i for i, _ in memories} if memories is not None else set()
         if memories is None and self.memory is not None:
             retained.add(self.memory[0])
-        return RGBPrediction(ids, images, [i for i, _ in context if i in retained], output)
+        return RGBPrediction(ids, images, [i for i, _ in context if i in retained], output, region)
 
     def observe(self, confidently_visible):
         """Retain the existing GPU tensor, never a model output or copied image."""
