@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
@@ -21,7 +22,12 @@ from threading import Event, Lock, Thread
 import cv2
 import numpy as np
 
-from .depth_enhancement import LiveDepthStream, make_depth_source, needs_stereo_pair, preferred_depth_source
+from .depth_enhancement import (
+    LiveDepthStream,
+    make_depth_source,
+    needs_stereo_pair,
+    preferred_depth_source,
+)
 from .live_surface_io import (
     image_snapshot,
     new_selection,
@@ -48,6 +54,58 @@ def _freeze_startup_heap():
     """
     gc.collect()
     gc.freeze()
+
+
+def _concurrent_sdpa(q, k, v, half_dtypes):
+    # Upstream MoSE3 temporarily forces FlashAttention process-wide. That
+    # disables the kernels SAM needs for masked attention on the other thread.
+    # Let PyTorch dispatch each call independently during concurrent inference.
+    import torch
+
+    return torch.nn.functional.scaled_dot_product_attention(q, k, v)
+
+
+class _MaskWorker:
+    """Overlap one RGB mask with tracking. Join before changing any session state."""
+
+    def __init__(self):
+        import torch
+        from mose3.models.layers import attention
+
+        self.stream = torch.cuda.Stream()
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-mask")
+        # This camera process has one mask worker. Scope the adapter to its
+        # lifetime and leave Torch's global attention settings untouched.
+        self.attention = attention
+        self.original_sdpa = attention._sdpa
+        attention._sdpa = _concurrent_sdpa
+
+    def _measure(self, live, frame):
+        import torch
+
+        with torch.cuda.stream(self.stream):
+            try:
+                return live.measure_masks(frame)
+            finally:
+                self.stream.synchronize()
+
+    def predict(self, live, frame):
+        import torch
+
+        self.stream.wait_stream(torch.cuda.current_stream())
+        masks = self.pool.submit(self._measure, live, frame)
+        try:
+            prediction = live.infer_rgb(frame)
+        finally:
+            # Drain even on failure so Clear or reinitialization cannot race SAM.
+            measured = masks.result()
+        return prediction, measured
+
+    def close(self):
+        try:
+            self.pool.shutdown()
+        finally:
+            self.attention._sdpa = self.original_sdpa
 
 
 class ProcessedFrameRate:
@@ -118,6 +176,7 @@ def run(
     sam_active, latest, commands = Event(), LatestRGBDFrameStore(), Queue(maxsize=8)
     camera = capture = live = adapter = pool = history = group_overlay = depth_stream = None
     parked_depth_stream = None
+    mask_worker = None
     model = None
     model_loaded = False
     frozen = None
@@ -202,6 +261,17 @@ def run(
                 **data,
             },
         )
+
+    def prepare_display(frame, masks):
+        masks_rle = mask_runs(masks)
+        if history:
+            history.attach_processed_frame(frame, depth_source_name, masks_rle=masks_rle)
+        return masks_rle, encode_rgbd_image(frame, "jpeg"), scene_depth(frame)
+
+    def depth_can_advance(published_id):
+        # Preview streams continuously. During MoSE3 tracking, run the depth model
+        # once per consumed frame instead of competing with the tracker on the GPU.
+        return paused or published_id <= last_id
 
     def prepare_recorded_bundle(path):
         from .mose3_recorded_depth import prepare_depth_bundle
@@ -413,6 +483,7 @@ def run(
                 depth_source,
                 stereo_geometry,
                 stop,
+                can_advance=depth_can_advance if tracking_method == "mose3" else None,
                 on_result=(
                     lambda frame: history.attach_processed_frame(
                         frame, depth_source_name, complete=not sam_active.is_set()
@@ -550,6 +621,7 @@ def run(
                                     depth_source,
                                     stereo_geometry,
                                     stop,
+                                    can_advance=depth_can_advance,
                                     on_result=(
                                         lambda frame: history.attach_processed_frame(
                                             frame,
@@ -824,8 +896,18 @@ def run(
                         )
                 stop.wait(0.02)
                 continue
+            # Until the live queries exist, initialization needs both the mask and depth.
+            overlap = (
+                selected is None
+                and tracking_method == "mose3"
+                and graph.needs("current_mask")
+                and getattr(live, "rgb_ready", False)
+            )
+            pending_depth = None
             if selected is not None:
                 frame, depth_ms = selected, selected_depth_ms
+            elif overlap and depth_stream is not None:
+                frame, depth_ms, pending_depth = depth_stream.tracking_input(after_id=last_id)
             elif depth_stream is not None:
                 frame, depth_ms = depth_stream.snapshot()
             else:
@@ -836,12 +918,19 @@ def run(
             try:
                 if selected is not None:
                     loading("Finding the selected object…")
-                measured_masks = live.measure_masks(frame)
-                masks_rle = mask_runs(measured_masks[1])
-                if history:
-                    history.attach_processed_frame(frame, depth_source_name, masks_rle=masks_rle)
-                display_rgb = encode_rgbd_image(frame, "jpeg")
-                display_depth = scene_depth(frame)
+                processing_started = time.perf_counter()
+                if overlap:
+                    if mask_worker is None:
+                        mask_worker = _MaskWorker()
+                    prediction, measured_masks = mask_worker.predict(live, frame)
+                    if pending_depth is not None:
+                        frame, depth_ms = pending_depth.result()
+                    # Record the inputs even if fitting fails. The mask thread
+                    # is free until the next capture and reads immutable arrays.
+                    display = mask_worker.pool.submit(prepare_display, frame, measured_masks[1])
+                else:
+                    measured_masks = live.measure_masks(frame)
+                    masks_rle, display_rgb, display_depth = prepare_display(frame, measured_masks[1])
                 # MoSE3 takes longer than acquisition. Keep its completed RGB and
                 # anchors paired instead of drawing old points on the next image.
                 if tracking_method == "surface":
@@ -868,7 +957,18 @@ def run(
                     state("processed", frame_id=frame.frame_id, depth_source=depth_source_name)
                 if selected is not None:
                     loading("Computing the first tracking result…")
-                row, matches, masks = live.step(frame, measured_masks=measured_masks)
+                if overlap:
+                    try:
+                        row, matches, masks = live.step(
+                            frame, measured_masks=measured_masks, rgb_prediction=prediction
+                        )
+                    finally:
+                        masks_rle, display_rgb, display_depth = display.result()
+                        del prediction
+                    # Avoid summing overlapping mask and RGB times.
+                    row["processing_ms"] = (time.perf_counter() - processing_started) * 1000
+                else:
+                    row, matches, masks = live.step(frame, measured_masks=measured_masks)
                 if tracking_method == "mose3":
                     for obj in row["objects"].values():
                         diagnostics = obj.setdefault("diagnostics", {})
@@ -919,6 +1019,7 @@ def run(
                     history={"dropped_frames": history.dropped, "error": history.error} if history else None,
                     timings={
                         "processed_fps": frame_rate.add(frame, completed),
+                        "overlap": overlap,
                         "processing_ms": row["processing_ms"],
                         "mask_ms": row["mask_ms"],
                         "depth_ms": depth_ms,
@@ -959,6 +1060,8 @@ def run(
             warm.close()
         for recording in preview_recordings:
             recording.close()
+        if mask_worker is not None:
+            mask_worker.close()
         input_debug.close()
         if depth_stream:
             depth_stream.join(timeout=2)

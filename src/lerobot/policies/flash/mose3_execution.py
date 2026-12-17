@@ -411,7 +411,26 @@ class MoSE3RunTracker:
                 memories.setdefault(session.live_reference_frame, []).append(session.context_images.memory)
         return memories
 
-    def step(self, frame, *, measured_masks=None):
+    @property
+    def rgb_ready(self):
+        return bool(self.sessions) and all(s.rgb_ready for s in self.sessions.values())
+
+    def infer_rgb(self, frame):
+        memories, predictions = self._memories(), {}
+        # Every object sees this same full capture, even if the older images
+        # differ. Keep distinct query histories and share the new image only.
+        image = next(iter(self.sessions.values())).current_image(frame)
+        return {
+            role: session.infer_rgb(
+                frame,
+                predictions=predictions,
+                memories=memories.get(session.live_reference_frame),
+                image=image,
+            )
+            for role, session in self.sessions.items()
+        }
+
+    def step(self, frame, *, measured_masks=None, rgb_prediction=None):
         if measured_masks is None:
             measured_masks = self.measure_masks(frame)
         started = time.perf_counter()
@@ -428,8 +447,11 @@ class MoSE3RunTracker:
         if display is None or display["reference"] == "world":
             display = next((key for key in self.plan["keyframes"] if key["reference"] != "world"), None)
         row["mose3_by_object"] = {}
-        memories = self._memories()
-        predictions = {} if len(self.sessions) > 1 else None
+        memories = self._memories() if rgb_prediction is None else {}
+        predictions = {} if rgb_prediction is None and len(self.sessions) > 1 else None
+        current_depth = None
+        if self.graph.needs("rigid_fit") and len(self.sessions) > 1:
+            current_depth = next(iter(self.sessions.values())).current_depth(frame)
         for role, session in self.sessions.items():
             active = required_references(current).get(role) if current else None
             displayed = display is not None and display["reference"] == role
@@ -445,6 +467,8 @@ class MoSE3RunTracker:
                 measured_masks=(mask_id, {"object": masks[role]} if role in masks else {}, 0.0),
                 predictions=predictions,
                 memories=memories.get(session.live_reference_frame),
+                rgb_prediction=rgb_prediction[role] if rgb_prediction is not None else None,
+                current_depth=current_depth,
             )
             obj = result["objects"]["object"]
             # Geometry, support gates and occlusion fallback are shared with

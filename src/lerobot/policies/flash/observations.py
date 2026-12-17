@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from threading import Lock
+from threading import Condition
 
 import numpy as np
 
@@ -69,7 +69,7 @@ class LatestRGBDFrameStore:
     """
 
     def __init__(self) -> None:
-        self._lock = Lock()
+        self._lock = Condition()
         self._latest: RGBDFrame | None = None
 
     def publish(self, frame: RGBDFrame) -> None:
@@ -110,6 +110,15 @@ class LatestRGBDFrameStore:
             ):
                 raise ValueError("camera frame IDs and capture times must increase")
             self._latest = snapshot
+            self._lock.notify_all()
+
+    def wait_next(self, after_id: int, timeout: float):
+        """Return the latest capture even if the next exposure misses the deadline."""
+        with self._lock:
+            self._lock.wait_for(
+                lambda: self._latest is not None and self._latest.frame_id > after_id, timeout
+            )
+            return self._latest
 
     def snapshot(self, *, no_later_than_s: float | None = None) -> RGBDFrame | None:
         with self._lock:

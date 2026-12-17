@@ -1,6 +1,7 @@
-"""Exercise picker commands through the running worker's actual frame loop."""
+"""Exercise selection and tracking through the running worker's actual frame loop."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
 from threading import Event
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ import numpy as np
 import pytest
 
 from lerobot.policies.flash import live_surface_worker as worker
-from lerobot.policies.flash.observations import RGBDFrame
+from lerobot.policies.flash.depth_enhancement import DepthOutput, LiveDepthStream
+from lerobot.policies.flash.observations import LatestRGBDFrameStore, RGBDFrame
 
 
 @pytest.mark.parametrize("clicked_frame", [2, 3, 0], ids=["delayed-display", "current-display", "expired"])
@@ -24,6 +26,7 @@ def test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pau
     fail_depth=False,
     toggle_memory=False,
     toggle_debug=False,
+    parallel_setup=None,
 ):
     from lerobot.cameras import realsense
     from lerobot.gui import flash_live_scene
@@ -162,6 +165,8 @@ def test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pau
         if path.name != "state.json":
             return
         states.append(value)
+        if parallel_setup and value["status"] == "error":
+            stop.set()
         if value["status"] == "preview_model":
             commands.put({"id": "first", "action": "select", "point": [4, 4], "frame_id": 1})
         elif value["status"] == "tracking":
@@ -230,6 +235,10 @@ def test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pau
         "live_scene_result",
         lambda frame, live, row, *args, **kwargs: (flash_live_scene.encode_rgbd_scene(frame, row), None),
     )
+    if parallel_setup is not None:
+        # The depth thread also waits on Stop, so it needs a real event.
+        monkeypatch.setattr(worker, "Event", Event)
+        parallel_setup(Session, frames, stop)
     worker.run(
         tmp_path,
         {
@@ -251,8 +260,13 @@ def test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pau
                 "shared_matching": {"backend": "lk"},
             },
         },
+        stop_event=stop if parallel_setup else None,
     )
     errors = [s for s in states if s["status"] == "error"]
+    if parallel_setup is not None:
+        assert not errors
+        assert [f.frame_id for f in processed] == [1, 2]
+        return
     assert len(processed) == 4, "A picker command must not freeze the existing processed stream"
     if toggle_memory:
         assert not errors and len(sessions) == 1
@@ -363,3 +377,90 @@ def test_reported_rate_counts_capture_and_completion_intervals():
     rate = worker.ProcessedFrameRate()
     rate.add(SimpleNamespace(frame_id=0, source_time_s=0), 1)
     assert rate.add(SimpleNamespace(frame_id=1, source_time_s=1 / 30), 1.001) == 30
+
+
+@pytest.mark.parametrize("last", ["depth", "mask"])
+def test_parallel_tracking_joins_one_capture_while_camera_advances(tmp_path, monkeypatch, last):
+    import torch
+
+    camera = LatestRGBDFrameStore()
+    # Events control ordering. Timeouts only bound a deadlock.
+    initial, started, advanced, depth_done, mask_done = (Event() for _ in range(5))
+    joined = []
+
+    class Depth:
+        def predict(self, incoming):
+            if incoming.rgb[0, 0, 0] == 2:
+                started.set()
+                assert advanced.wait(5)
+                if last == "depth":
+                    assert mask_done.wait(5)
+            return DepthOutput(incoming.sensor_depth_m + 0.1, "fixture", incoming.sensor_depth_m > 0)
+
+    class Stream(LiveDepthStream):
+        def start(self):
+            self.on_result = lambda _: initial.set()
+            super().start()
+            assert initial.wait(5)
+
+        def tracking_input(self, after_id=-1):
+            assert started.wait(5)
+            raw, elapsed, pending = super().tracking_input(after_id)
+            pending.add_done_callback(lambda _: depth_done.set())
+            return raw, elapsed, pending
+
+    class CPUMasks(worker._MaskWorker):
+        # Keep the real submit/join logic without requiring CUDA or MoSE3 weights.
+        def __init__(self):
+            self.pool = ThreadPoolExecutor(max_workers=1)
+            self.stream = SimpleNamespace(wait_stream=lambda _: None)
+
+        def _measure(self, live, frame):
+            assert advanced.wait(5)
+            if last == "mask":
+                assert depth_done.wait(5)
+            return live.measure_masks(frame)
+
+        def predict(self, live, frame):
+            result = super().predict(live, frame)
+            mask_done.set()
+            return result
+
+        def close(self):
+            self.pool.shutdown()
+
+    def setup(session, frames, stop):
+        camera.publish(frames[1])
+
+        class Tracking(session):
+            rgb_ready = True
+
+            def infer_rgb(self, frame):
+                # The model has read frame 2. Advance capture before either result can return.
+                prediction = int(frame.rgb[0, 0, 0])
+                camera.publish(frames[3])
+                camera.publish(frames[4])
+                advanced.set()
+                return prediction
+
+            def step(self, frame, *, measured_masks, rgb_prediction=None):
+                if self.reference_frame is None:
+                    camera.publish(frames[2])
+                else:
+                    joined.append((frame.rgb[0, 0, 0], rgb_prediction, measured_masks[0], frame.depth[0, 0]))
+                    stop.set()
+                return super().step(frame)
+
+        monkeypatch.setattr(worker, "make_live_session", lambda method, *args, **kw: Tracking(*args))
+        monkeypatch.setattr(worker, "LatestRGBDFrameStore", lambda: camera)
+        monkeypatch.setattr(worker, "make_depth_source", lambda _: Depth())
+        monkeypatch.setattr(worker, "LiveDepthStream", Stream)
+
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda: None)
+    monkeypatch.setattr(worker, "_MaskWorker", CPUMasks)
+    test_reselect_after_tracking_uses_processed_frame_and_bad_click_does_not_pause(
+        tmp_path, monkeypatch, 0, "mose3", parallel_setup=setup
+    )
+    assert camera.snapshot().frame_id == 4
+    # Raw depth is 0.402 m on frame 2. A stale model result would be 0.501 m.
+    assert joined == [(2, 2, 2, pytest.approx(0.502))]

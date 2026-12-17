@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from .live_surface_session import measure_frame_masks
-from .mose3_context import MoSE3Context, assert_live_frame_order
+from .mose3_context import MoSE3Context
 from .mose3_landmarks import LANDMARK_SELECTION_VERSION, select_landmarks
 from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .registration import unproject_pixels
@@ -486,7 +486,18 @@ class MoSE3Session:
             },
         }
 
-    def step(self, frame, *, measured_masks=None):
+    @property
+    def rgb_ready(self):
+        return self.reference is not None and self.reference["rgb"].is_cuda
+
+    def infer_rgb(self, frame):
+        reference = self.reference
+        image = self._image_tensor(frame.rgb) if frame.frame_id != reference["id"] else None
+        return self.context_images.infer(
+            self.model, (reference["id"], reference["rgb"]), frame.frame_id, image
+        )
+
+    def step(self, frame, *, measured_masks=None, rgb_prediction=None):
         import torch
 
         if self.last_frame_id is not None and (
@@ -528,19 +539,10 @@ class MoSE3Session:
                 or not np.array_equal(frame.intrinsics, self.reference["intrinsics"])
             ):
                 raise ValueError("Camera calibration changed; select the object again")
-            if frame.frame_id != self.reference["id"]:
-                self.context_images.append(frame.frame_id, self._image_tensor(frame.rgb))
-            context = self.context_images.inputs()
-            images = [self.reference["rgb"], *(im for _, im in context)]
-            ids = [self.reference["id"], *(i for i, _ in context)]
-            assert_live_frame_order(ids, frame.frame_id)
-            device = next(self.model.parameters()).device
+            prediction = rgb_prediction or self.infer_rgb(frame)
+            prediction.check_frame(frame)
+            images, ids, output = prediction.images, prediction.frame_ids, prediction.output
             with torch.inference_mode():
-                batch = torch.stack(images)[None]
-                with torch.autocast(
-                    device_type=device.type, dtype=torch.bfloat16, enabled=device.type == "cuda"
-                ):
-                    output = self.model(batch, query_frame_idx=0)
                 row["objects"] = {
                     role: self._object_result(frame, masks.get(role), role, output) for role in self.objects
                 }
@@ -557,7 +559,7 @@ class MoSE3Session:
                             for role, obj in self.objects.items()
                         ],
                     )
-                del output, batch
+                del output, prediction
             # Reuse the displayed-landmark readback; no additional GPU sync.
             anchors = [a for obj in row["objects"].values() for a in obj["anchors"]]
             memory_decision = self.context_images.observe(
@@ -580,7 +582,7 @@ class MoSE3Session:
                 "query_source": "live_reference",
                 "window_limit": self.window_images,
                 "model_size": self.size,
-                "gpu_resident_window": device.type == "cuda",
+                "gpu_resident_window": self.reference["rgb"].is_cuda,
                 "model_revision": MODEL_REVISION,
                 "expected_source_revision": SOURCE_REVISION,
                 "native_axes": "RGB model orientation; display-only 2D length",

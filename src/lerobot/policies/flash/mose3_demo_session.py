@@ -222,7 +222,11 @@ class MoSE3DemoSession:
             )
 
     def tensor(self, value):
-        return torch.as_tensor(np.array(value, copy=True), dtype=torch.float32, device=self.device)
+        # Queue transfers in stream order. Read-only camera buffers must
+        # be copied before the source can be reused by the capture thread.
+        return torch.from_numpy(np.array(value, copy=True)).to(
+            device=self.device, dtype=torch.float32, non_blocking=True
+        )
 
     def measure_masks(self, frame):
         if self.initialized and not self.graph.needs("current_mask"):
@@ -390,14 +394,25 @@ class MoSE3DemoSession:
         self.initialized = True
         self.demo_rgb = None
 
+    @property
+    def rgb_ready(self):
+        return self.initialized and self.device.type == "cuda"
+
     @torch.inference_mode()
     def current_image(self, frame):
         rgb = self.tensor(frame.rgb).permute(2, 0, 1) / 255
         return self.full_image(rgb)
 
     @torch.inference_mode()
-    def infer_rgb(self, frame, *, memories=None, predictions=None):
-        image = self.current_image(frame) if frame.frame_id != self.live_reference_frame else None
+    def current_depth(self, frame):
+        # Keep the recorded depth units through upload. Convert once on the
+        # device, using the same scale and precision as RGBDFrame.metric_depth.
+        return self.tensor(frame.depth) * frame.depth_m_per_unit
+
+    @torch.inference_mode()
+    def infer_rgb(self, frame, *, memories=None, predictions=None, image=None):
+        if image is None and frame.frame_id != self.live_reference_frame:
+            image = self.current_image(frame)
         return self.context_images.infer(
             self.model,
             (self.live_reference_frame, self.live_reference_image),
@@ -466,6 +481,8 @@ class MoSE3DemoSession:
         measured_masks=None,
         predictions=None,
         memories=None,
+        rgb_prediction=None,
+        current_depth=None,
     ):
         if self.last_id is not None and (
             frame.frame_id <= self.last_id or frame.source_time_s <= self.last_time
@@ -513,7 +530,9 @@ class MoSE3DemoSession:
             with torch.inference_mode():
                 current_k = self.tensor(frame.intrinsics)
                 live_scale = self.tensor(np.asarray(frame.rgb.shape[1::-1]) / MODEL_SIZE)
-                prediction = self.infer_rgb(frame, memories=memories, predictions=predictions)
+                prediction = rgb_prediction or self.infer_rgb(
+                    frame, memories=memories, predictions=predictions
+                )
                 prediction.check_frame(frame)
                 images, input_ids, retained_ids = (
                     prediction.images,
@@ -572,7 +591,7 @@ class MoSE3DemoSession:
                         initial_support,
                         safe_xy,
                         visible,
-                        self.tensor(frame.metric_depth()),
+                        current_depth if current_depth is not None else self.current_depth(frame),
                         mask_gpu,
                         current_k,
                         self.config,

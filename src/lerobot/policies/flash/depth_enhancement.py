@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import os
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, replace
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Lock, Thread
 
 import cv2
 import numpy as np
@@ -104,15 +105,17 @@ class LiveDepthStream:
     the camera recorder independently keeps every raw capture.
     """
 
-    def __init__(self, captured, source, stereo_geometry, stop: Event, on_result=None):
+    def __init__(self, captured, source, stereo_geometry, stop: Event, on_result=None, *, can_advance=None):
         self.captured = captured
         self.source = source
         self.inference_lock = Lock()
         self.stereo_geometry = stereo_geometry
         self.stop = stop
         self.on_result = on_result
-        self._lock = Lock()
+        self.can_advance = can_advance
+        self._changed = Condition()
         self._latest = None
+        self._pending = None
         self._elapsed_ms = 0.0
         self._enabled = True
         self._generation = 0
@@ -126,43 +129,92 @@ class LiveDepthStream:
         self._thread.join(timeout)
 
     def snapshot(self):
-        with self._lock:
+        with self._changed:
             return self._latest, self._elapsed_ms
+
+    def tracking_input(self, after_id=-1):
+        """Let RGB consumers start on the exact capture being processed for depth."""
+        with self._changed:
+            if self._pending is None and self._latest is not None and self._latest.frame_id <= after_id:
+                # The consumer is ready. Wake the gated producer and hand off
+                # directly, keeping the timeout for camera controls and Stop.
+                self._changed.notify()
+                self._changed.wait(timeout=0.005)
+            if self._pending is not None:
+                frame, result = self._pending
+                return frame, 0.0, result
+            return self._latest, self._elapsed_ms, None
 
     def set_enabled(self, enabled):
         """Pause inference and discard a result started before this transition."""
-        with self._lock:
+        with self._changed:
             self._enabled = enabled
             self._generation += 1
+            if self._pending is not None:
+                self._pending[1].cancel()
+                self._pending = None
             self._latest, self._elapsed_ms = None, 0.0
+            self._changed.notify_all()
 
     def _run(self):
         last_id = -1
         while not self.stop.is_set():
-            with self._lock:
+            with self._changed:
                 enabled, generation = self._enabled, self._generation
-            if not enabled:
-                self.stop.wait(0.01)
-                continue
+                # A paused preview can resume independently of consumption.
+                # Recheck periodically as well as on a direct handoff.
+                if not enabled:
+                    self._changed.wait(timeout=0.01)
+                    continue
+                if (
+                    self.can_advance is not None
+                    and self._latest is not None
+                    and not self.can_advance(self._latest.frame_id)
+                ):
+                    self._changed.wait(timeout=0.005)
+                    continue
             frame = self.captured.snapshot()
             if frame is None or frame.frame_id <= last_id:
                 self.stop.wait(0.005)
                 continue
+            # A 30 Hz exposure is often imminent when the previous pair
+            # finishes. Prefer it over launching inference on a 30 ms old image.
+            if (
+                self.can_advance is not None
+                and self._latest is not None
+                and 0.022 < time.perf_counter() - frame.source_time_s < 0.034
+                and hasattr(self.captured, "wait_next")
+            ):
+                frame = self.captured.wait_next(frame.frame_id, 0.012)
+            pending = None
+            if self.can_advance is not None:
+                with self._changed:
+                    if generation != self._generation:
+                        continue
+                    pending = Future()
+                    self._pending = frame, pending
+                    self._changed.notify()
             try:
                 started = time.perf_counter()
                 with self.inference_lock:
                     selected = tracking_frame_with_depth_source(frame, self.source, self.stereo_geometry)
                 elapsed_ms = (time.perf_counter() - started) * 1000
-                with self._lock:
+                with self._changed:
                     if generation != self._generation:
                         continue
                     self._latest, self._elapsed_ms = selected, elapsed_ms
                     if self.on_result is not None:
                         self.on_result(selected)
+                    if pending is not None:
+                        self._pending = None
+                        pending.set_result((selected, elapsed_ms))
             except Exception as exc:
-                with self._lock:
+                with self._changed:
                     if generation != self._generation:
                         continue
+                    if pending is not None:
+                        self._pending = None
+                        pending.set_exception(exc)
                 self.error = exc
                 self.stop.set()
                 return
@@ -454,9 +506,13 @@ class FoundationStereoDepth:
         inputs = {"left_image": self._image(stereo.left), "right_image": self._image(stereo.right)}
         gpu_result = _stereo_disparity_gpu(self.session, inputs)
         if gpu_result is not None:
-            return self._aligned_output_gpu(
-                frame, gpu_result[0, 0, : stereo.left.shape[0], : stereo.left.shape[1]], self.source
-            )
+            disparity = gpu_result[0, 0, : stereo.left.shape[0], : stereo.left.shape[1]]
+            # Keep alignment on the engine stream. The default stream may still
+            # have a full MoSE3 decoder queued for this same capture.
+            if isinstance(self.session, _TensorRtSession):
+                with self.session.torch.cuda.stream(self.session.stream):
+                    return self._aligned_output_gpu(frame, disparity, self.source)
+            return self._aligned_output_gpu(frame, disparity, self.source)
         result = self.session.run(None, inputs)[0]
         disparity = result[0, 0, : stereo.left.shape[0], : stereo.left.shape[1]]
         return self._aligned_output(frame, disparity, self.source)
