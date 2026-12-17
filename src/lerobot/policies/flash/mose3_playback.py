@@ -170,7 +170,7 @@ def _legacy_inputs(directory, frame):
                     else "Current"
                     if i == len(ids) - 1
                     else "Retained"
-                    if frame_id == model.get("memory_frame_id")
+                    if frame_id in model.get("retained_frame_ids", [model.get("memory_frame_id")])
                     else "Recent",
                 }
             )

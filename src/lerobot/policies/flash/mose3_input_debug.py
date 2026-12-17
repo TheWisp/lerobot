@@ -53,7 +53,16 @@ class MoSE3InputDebug:
             self._clear()
 
     def capture(
-        self, images, frame_ids, *, query_source, strategy, memory_frame_id, output=None, query_groups=()
+        self,
+        images,
+        frame_ids,
+        *,
+        query_source,
+        strategy,
+        memory_frame_id,
+        retained_frame_ids=None,
+        output=None,
+        query_groups=(),
     ):
         now = time.monotonic()
         with self.lock:
@@ -99,6 +108,9 @@ class MoSE3InputDebug:
             "query_source": query_source,
             "strategy": strategy,
             "memory_frame_id": memory_frame_id,
+            "retained_frame_ids": retained_frame_ids
+            if retained_frame_ids is not None
+            else ([memory_frame_id] if memory_frame_id is not None else []),
             "model_size": [width, height],
             "expires_at": expires,
             "capture_ms": (time.perf_counter() - started) * 1000,
@@ -179,7 +191,7 @@ class MoSE3InputDebug:
                 else "Current"
                 if index == len(pixels) - 1
                 else "Retained"
-                if frame_id == metadata["memory_frame_id"]
+                if frame_id in metadata["retained_frame_ids"]
                 else "Recent"
             )
             frames.append(

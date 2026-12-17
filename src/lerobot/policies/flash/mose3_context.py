@@ -1,7 +1,20 @@
 """Bounded causal RGB context; the original query image is owned by the session."""
 
 from collections import deque
+from dataclasses import dataclass
 from itertools import pairwise
+
+
+@dataclass
+class RGBPrediction:
+    frame_ids: list[int]
+    images: list
+    retained_ids: list[int]
+    output: dict
+
+    def check_frame(self, frame):
+        if self.frame_ids[-1] != frame.frame_id:
+            raise ValueError("MoSE3 prediction and RGB-D observation must use the same capture")
 
 
 def assert_live_frame_order(frame_ids, current_frame_id):
@@ -47,16 +60,53 @@ class MoSE3Context:
 
     def inputs(self):
         """Select before inference; memory comes only from an earlier result."""
+        return self.select([self.memory] if self.memory is not None else [])
+
+    def select(self, memories):
+        """Budget unique past captures after reserving the initial query, previous and current."""
         capacity = self.window_images - 1
-        if self.strategy == "recent" or self.memory is None or capacity < 3:
+        if self.strategy == "recent" or not memories or capacity < 3:
             return list(self.recent)
-        # Keep previous/current images and replace the oldest context slot.
-        chosen = dict([self.memory, *list(self.recent)[-(capacity - 1) :]])
+        chosen = dict(list(self.recent)[-2:])
+        # The previous frame may already be one object's last visible image.
+        # Share the remaining slots across objects, newest distinct memories first.
+        for frame_id, image in sorted(memories, key=lambda item: item[0], reverse=True):
+            if len(chosen) >= capacity:
+                break
+            chosen.setdefault(frame_id, image)
         for frame_id, image in reversed(self.recent):
             if len(chosen) >= capacity:
                 break
             chosen.setdefault(frame_id, image)
         return sorted(chosen.items())
+
+    def infer(self, model, reference, frame_id, image, *, memories=None, predictions=None):
+        """Run the RGB branch once per distinct image window in this update."""
+        import torch
+
+        reference_id, reference_image = reference
+        if frame_id != reference_id:
+            self.append(frame_id, image)
+        context = self.inputs() if memories is None else self.select(memories)
+        ids = [reference_id, *(i for i, _ in context)]
+        assert_live_frame_order(ids, frame_id)
+        images = [reference_image, *(im for _, im in context)]
+        window = tuple(ids)
+        output = predictions.get(window) if predictions is not None else None
+        if output is None:
+            device = reference_image.device.type
+            with (
+                torch.inference_mode(),
+                torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"),
+            ):
+                batch = torch.stack(images)[None]
+                output = model(batch, query_frame_idx=0)
+            if predictions is not None:
+                predictions[window] = output
+        retained = {i for i, _ in memories} if memories is not None else set()
+        if memories is None and self.memory is not None:
+            retained.add(self.memory[0])
+        return RGBPrediction(ids, images, [i for i, _ in context if i in retained], output)
 
     def observe(self, confidently_visible):
         """Retain the existing GPU tensor, never a model output or copied image."""
