@@ -18,6 +18,7 @@ from .demo_preview import demo_stages
 from .demo_tracking import DemoFrames
 from .mose3_recorded_depth import RECORDED_DEPTH_VERSION, save_recorded_bundle
 from .mose3_session import MODEL_REVISION
+from .mose3_window import LiveWindow
 from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .tracking_graph import tracking_graph
 
@@ -143,14 +144,17 @@ class MoSE3RunTracker:
             raise ValueError("MoSE3 only has no robot-scale pose; choose robot scale or RGB-D fit")
         self.graph = tracking_graph("mose3", pose_mode=mode)
         self.sessions = {}
+        self.live_window = LiveWindow()
         self.input_debug = None
         options = plan.get("tracking_options", {})
         self.strategy = "visible_memory" if options.get("retain_visible_frame", False) else "recent"
         self.window_images = options.get("mose3_window_images", 4)
+        self.shared_crop = options.get("mose3_shared_crop", True)
 
     def reset_live(self):
         """Start independent SAM and MoSE3 tracks without repeating demo preparation."""
         self.mask_source.reset_tracking(clear_clicks=True)
+        self.live_window = LiveWindow()
         for session in self.sessions.values():
             session.reset_live()
 
@@ -223,10 +227,10 @@ class MoSE3RunTracker:
         import torch
 
         from .demo_document import atomic_json
-        from .mose3_demo_session import MODEL_SIZE
         from .mose3_geometry import measured_motion, pose_disagreement, tracked_pixels
         from .mose3_metric_motion import metric_prediction
         from .mose3_prediction import sample
+        from .mose3_window import ImageGrid
         from .observations import RGBDFrame
 
         with torch.inference_mode():
@@ -275,8 +279,9 @@ class MoSE3RunTracker:
                         float(ids[-1]),
                         "demo-preview",
                     )
-                scale = session.tensor(np.asarray(session.demo.rgb.shape[1::-1]) / MODEL_SIZE)
-                query = (session.queries + 0.5) / scale - 0.5
+                grid = ImageGrid(session.demo.rgb.shape[1::-1])
+                query = grid.to_model(session.queries)
+                valid_depth = session.depth_valid & grid.contains(query)
                 with torch.autocast(
                     session.device.type, dtype=torch.bfloat16, enabled=session.device.type == "cuda"
                 ):
@@ -285,13 +290,13 @@ class MoSE3RunTracker:
                     output,
                     query,
                     session.xyz,
-                    session.depth_valid,
+                    valid_depth,
                     session.k,
                     session.demo.rgb.shape[1::-1],
                     session.config,
                 )
                 xy, self_error = tracked_pixels(output, query)
-                xy = (xy + 0.5) * scale - 0.5
+                xy = grid.to_camera(xy)
                 visibility = sample(output["visibility_logits"][0, -1, ..., None], query)[:, 0] > 0
                 measured_pose = torch.eye(4, device=session.device)
                 measured_ok = torch.tensor(False, device=session.device)
@@ -303,7 +308,7 @@ class MoSE3RunTracker:
                     )
                     measured_pose, measured_ok, measured_count, measured_error, valid_count = measured_motion(
                         session.xyz,
-                        session.depth_valid,
+                        valid_depth,
                         xy,
                         visibility,
                         session.tensor(entry.metric_depth()),
@@ -323,7 +328,7 @@ class MoSE3RunTracker:
                             predicted_count.float(),
                             predicted_error,
                             valid_count.float(),
-                            session.depth_valid.sum().float(),
+                            valid_depth.sum().float(),
                             self_error.nanmedian(),
                             difference_m,
                             difference_deg,
@@ -500,6 +505,16 @@ class MoSE3RunTracker:
                     "stage_index": active_stage["stage_index"],
                     "stage": active_stage["stage"],
                 }
+        if self.rgb_ready and hasattr(getattr(self.model, "base", None), "encoder"):
+            if self.shared_crop and self.graph.needs("rigid_fit"):
+                regions = list(masks.values())
+                if self.live_window.region is None:
+                    regions.extend(s.live_reference_mask for s in self.sessions.values())
+                self.live_window.update(regions)
+            for session in self.sessions.values():
+                session.context_images.live_window = self.live_window
+            for details in row["mose3_by_object"].values():
+                details["encoder_cache_hits"] = self.live_window.hits
         row["execution_ready"] = bool(self.sessions) and all(
             s.metric_reference is not None for s in self.sessions.values()
         )

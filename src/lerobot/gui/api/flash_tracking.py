@@ -47,6 +47,7 @@ class TrackingStart(BaseModel):
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     retain_visible_frame: bool = False
     mose3_window_images: Literal[4, 8] = 4
+    mose3_shared_crop: bool = True
     pipeline_settings: dict | None = None
     other_cameras: dict = Field(default_factory=dict)
     serial: str = ""

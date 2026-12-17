@@ -18,6 +18,7 @@ import numpy as np
 from .live_surface_session import measure_frame_masks
 from .mose3_context import MoSE3Context
 from .mose3_landmarks import LANDMARK_SELECTION_VERSION, select_landmarks
+from .mose3_window import MODEL_LONG_EDGE, ImageGrid
 from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .registration import unproject_pixels
 from .surface_observation import prepare_surface_frame
@@ -29,7 +30,6 @@ SOURCE_REVISION = "bfd2ab3dbda6b2808473855567137d37cd6413d4"
 LIVE_WINDOW_IMAGES = 4
 ANCHOR_COUNT = 5  # Display ceiling; selection may keep only one or two distinctive points.
 SUPPORT_COUNT = 512
-MODEL_LONG_EDGE = 518
 
 
 def load_model(progress=None):
@@ -152,13 +152,14 @@ class MoSE3Session:
 
     def _initialize(self, frame, masks):
         h, w = frame.rgb.shape[:2]
-        size = tuple(max(14, round(n * MODEL_LONG_EDGE / max(w, h) / 14) * 14) for n in (w, h))
-        self.size = size
+        self.grid = ImageGrid((w, h), MODEL_LONG_EDGE)
+        self.size = size = self.grid.size
         self.original_size = np.asarray([w, h])
-        self.scale = self.original_size / size
         gray = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY)
-        sample_x = np.rint((np.arange(size[0]) + 0.5) * self.scale[0] - 0.5).astype(int)
-        sample_y = np.rint((np.arange(size[1]) + 0.5) * self.scale[1] - 0.5).astype(int)
+        sample_x, sample_y = (
+            np.rint((np.arange(n) + 0.5) * self.grid.pitch + origin - 0.5).astype(int)
+            for n, origin in zip(size, self.grid.origin, strict=True)
+        )
         for role, mask in masks.items():
             usable = self._usable(frame, mask) if self.graph.needs("rigid_fit") else mask
             small = usable[sample_y[:, None], sample_x]
@@ -172,11 +173,11 @@ class MoSE3Session:
             corners = cv2.goodFeaturesToTrack(gray, ANCHOR_COUNT * 10, 0.01, 8, mask=usable.astype(np.uint8))
             if corners is not None:
                 candidates = np.concatenate(
-                    (np.rint((corners[:, 0] + 0.5) / self.scale - 0.5).astype(int), candidates)
+                    (np.rint(self.grid.to_model(corners[:, 0])).astype(int), candidates)
                 )
             candidates = np.unique(candidates, axis=0)
             candidates = candidates[((candidates >= 0) & (candidates < size)).all(axis=1)]
-            pixels = (candidates + 0.5) * self.scale - 0.5
+            pixels = self.grid.to_camera(candidates)
             ix = np.rint(pixels).astype(int)
             ix = np.clip(ix, 0, self.original_size - 1)
             keep = usable[ix[:, 1], ix[:, 0]]
@@ -215,14 +216,8 @@ class MoSE3Session:
     def _image_tensor(self, rgb):
         import torch
 
-        resized = cv2.resize(rgb, self.size, interpolation=cv2.INTER_AREA)
-        return (
-            torch.from_numpy(resized)
-            .to(next(self.model.parameters()).device)
-            .permute(2, 0, 1)
-            .float()
-            .div_(255)
-        )
+        image = torch.as_tensor(rgb, device=next(self.model.parameters()).device)
+        return self.grid.sample(image.permute(2, 0, 1).float().div_(255))
 
     def set_context_strategy(self, strategy):
         self.context_images.set_strategy(strategy)
@@ -243,7 +238,7 @@ class MoSE3Session:
                     obj["xyz"] = None
             for obj in self.objects.values():
                 if obj["xyz"] is None:
-                    pixels = (obj["pixels"] + 0.5) * self.scale - 0.5
+                    pixels = self.grid.to_camera(obj["pixels"])
                     xyz = unproject_pixels(frame.depth, frame.intrinsics, pixels, frame.depth_m_per_unit)
                     indices = np.clip(np.rint(pixels).astype(int), 0, self.original_size - 1)
                     valid = self._usable(frame, obj["reference_mask"])[indices[:, 1], indices[:, 0]]
@@ -264,7 +259,7 @@ class MoSE3Session:
                 return torch.as_tensor(np.array(value, copy=True), dtype=torch.float32, device=device)
 
             query = tensor(obj["pixels"])
-            pixels = (query + 0.5) * tensor(self.scale) - 0.5
+            pixels = self.grid.to_camera(query)
             xyz, valid = depth_points(
                 tensor(frame.metric_depth()), tensor(obj["reference_mask"]), pixels, tensor(frame.intrinsics)
             )
@@ -324,7 +319,7 @@ class MoSE3Session:
         visibility = visibility_gpu.cpu().numpy()
         query = torch.as_tensor(obj["pixels"], device=output["tracks_local"].device, dtype=torch.float32)
         xy_model, reference_error = tracked_pixels(output, query)
-        xy_gpu = (xy_model + 0.5) * query.new_tensor(self.scale) - 0.5
+        xy_gpu = self.grid.to_camera(xy_model)
         xy = xy_gpu.cpu().numpy()
         ids = torch.as_tensor(obj["anchors"], device=query.device)
         native_axes, native_valid, native_poses, native_lengths, native_points = prediction_geometry(
@@ -399,7 +394,7 @@ class MoSE3Session:
         for number, index in enumerate(obj["anchors"]):
             axes_xy = None
             if native[number, -1]:
-                projected = (native[number, :8].reshape(4, 2) + 0.5) * self.scale - 0.5
+                projected = self.grid.to_camera(native[number, :8].reshape(4, 2))
                 axes_xy = projected.tolist()
             camera_pose = None
             if pose is not None and np.isfinite(obj["xyz"][index]).all():

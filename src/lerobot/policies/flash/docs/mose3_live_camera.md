@@ -50,8 +50,37 @@ persists even when both objects become visible together
 ([#329](https://github.com/TheWisp/lerobot/issues/329)). The decoder processes
 the entire window on every update.
 
-Depth, masks and MoSE3 can run concurrently on the same capture in RGB-D fit.
-Use frame age for latency because the stage times overlap.
+**MoSE3 crop** is on by default for **MoSE3 + RGB-D fit** demo preview and
+Apply. Change it in the camera toolbar before starting the camera. Turn it off
+to use full images. The encoder reuses features of unchanged images with
+either setting. The initial demo-to-live match is unchanged. Other pose modes
+and manual point or name selection use full images for tracking.
+
+All MoSE3 tracking paths use one scale for both image axes. FLASH sets the
+long edge to 518 pixels, rounds the short edge to a whole 14-pixel patch,
+and trims the excess equally on opposite sides. At 1280 × 720 the resulting
+518 × 294 image omits 5.71 camera pixels on each side. At 1280 × 960 it
+is 518 × 392. This trim also applies with MoSE3 crop off. Camera pixels
+outside that grid cannot supply initial tracking points. FLASH maps points
+back to the original camera pixels before sampling depth.
+
+In the processed 2D view, select **View options → Crop region** to outline
+the area MoSE3 used for the displayed tracking result. The overlay is off
+by default and can change during tracking. Playback uses the saved rectangle
+when available. This display option has no effect on model inputs.
+
+MoSE3 crop takes a rectangle around all tracked objects. The minimum on
+each axis is two thirds of its patches, rounded down (336 × 196 for a
+518 × 294 image). The same slice goes to MoSE3 for every
+image in the update, including the initial reference. Pixel scale stays fixed.
+When a full-view mask comes within 28 pixels of an edge, FLASH expands the
+rectangle in 14-pixel steps on the next update and discards old features.
+The region never shrinks during a run. A sudden jump can miss an update.
+If segmentation also loses the object, the region stays put until new mask
+evidence arrives. A new Apply resets the region and features.
+
+Depth, masks and MoSE3 can run concurrently on the
+same capture. Use frame age for latency because the stage times overlap.
 
 Landmarks rank image corners, distinct local appearance and spatial coverage.
 Their IDs remain fixed after selection; a small or weakly textured object can
@@ -110,9 +139,8 @@ independent clip player with pause, seek and optional looping.
 
 The demo and live images are segmented for initial correspondence. Equal-size
 crops establish a set of shared point identities. After that match, the initial
-full live image becomes the fixed query. All temporal inputs come from that live
-camera: initial image, optional retained-visible image, and recent images ending
-at the current capture. Demo images never enter the live temporal window.
+live capture becomes the fixed query. The first and subsequent captures use
+the same image grid. Demo images never enter the live temporal window.
 
 Selecting a demo prepares its references and robot kinematics without connecting
 motors. Every required object has a persistent session. Stage navigation changes

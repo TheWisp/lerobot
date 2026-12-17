@@ -28,6 +28,7 @@ async function saveFlashLiveTrackingDefaults(){
         mose3_pose_mode:liveElement('depth-assistance').value,
         depth_source:liveElement('geometry-source').value,
         mose3_window_images:Number(liveElement('mose3-window').value),
+        mose3_shared_crop:liveElement('shared-crop').checked,
         retain_visible_frame:liveElement('context-strategy').value==='visible_memory'};
     const setup=await editorRequest('/api/run/flash/editor/settings');
     const pipeline=structuredClone(setup.pipeline_settings);
@@ -188,6 +189,8 @@ function syncFlashLiveControls(){
     liveElement('depth-model-control').title=mose3?'Used by RGB-D fit. Robot scale uses only the initial sensor depth.':'';
     liveElement('window-control').hidden=!mose3;
     liveElement('mose3-window').disabled=locked;
+    liveElement('crop-control').hidden=!mose3||liveElement('depth-assistance').value!=='rgbd';
+    liveElement('shared-crop').disabled=locked;
     for(const id of ['depth-assistance','geometry-source','mose3-window'])liveElement(id).title=locked?'Stop the camera or run to change this option':'';
     const poseMode=liveElement('depth-assistance');
     poseMode.title=(poseMode.selectedOptions[0]?.title||'')+(locked?' Stop the camera or run to change.':'');
@@ -199,6 +202,7 @@ function syncFlashLiveControls(){
     else if(flashLive.running&&flashLive.contextMemory&&!flashLive.optionsPending)liveElement('context-strategy').value=flashLive.contextMemory.enabled?'visible_memory':'recent';
     liveElement('memory-status').textContent=flashLive.memoryPending?'Applying…':flashLive.memoryError||'';
     liveElement('pose-source-control').hidden=!caps.anchors||caps.metric_pose===false;
+    liveElement('show-crop').closest('label').hidden=!flashLiveCropRegion();
     const predictions=Object.values(flashLive.overlay?.objects||{}).some(obj=>
         obj.anchors?.some(a=>Object.hasOwn(a,'prediction_axes_xy')));
     liveElement('pose-source').querySelector('[value="prediction"]').disabled=!predictions;
@@ -488,16 +492,33 @@ function drawFlashAnchors(ctx,anchors,name,{pixelSize=1,intrinsics=null,width=ct
         ctx.restore();
     }
 }
+function flashLiveCropRegion(){
+    if(flashLive.view!=='2d'||flashLive.streamMode!=='processed')return null;
+    const result=flashLive.overlay;
+    // Playback holds the latest available tracking result between updates.
+    if(!flashLive.historyActive&&result?.frame!==flashLive.frame?.frame_id)return null;
+    return result?.mose3?.camera_region_xyxy??
+        Object.values(result?.mose3_by_object||{}).find(item=>item.camera_region_xyxy)?.camera_region_xyxy;
+}
 function drawFlashAnchorOverlay(){
     const canvas=liveElement('anchors'),image=flashLive.episodePlayer?flashLive.episodeImage:flashLive.bitmap;
     const overlay=flashLive.streamMode==='processed'?flashLive.overlay:null;
-    canvas.hidden=!flashLive.visible||flashLive.view!=='2d'||!image||!overlay||!liveElement('pose').checked;
+    const crop=liveElement('show-crop').checked&&flashLiveCropRegion(),pose=liveElement('pose').checked;
+    canvas.hidden=!flashLive.visible||flashLive.view!=='2d'||!image||!overlay||(!pose&&!crop);
     if(canvas.hidden)return;
     const rect=liveElement('image').getBoundingClientRect(),ratio=window.devicePixelRatio||1;
     if(!rect.width||!rect.height)return;
     canvas.width=Math.round(rect.width*ratio);canvas.height=Math.round(rect.height*ratio);
     const scale=Math.min(rect.width/image.width,rect.height/image.height),ctx=canvas.getContext('2d');
     ctx.setTransform(ratio*scale,0,0,ratio*scale,(rect.width-image.width*scale)*ratio/2,(rect.height-image.height*scale)*ratio/2);
+    if(crop){
+        const [x,y,right,bottom]=crop;
+        ctx.beginPath();ctx.rect(0,0,image.width,image.height);ctx.rect(x,y,right-x,bottom-y);
+        ctx.fillStyle='#10192330';ctx.fill('evenodd');
+        ctx.strokeStyle='#10192399';ctx.lineWidth=3/scale;ctx.strokeRect(x,y,right-x,bottom-y);
+        ctx.strokeStyle='#69f5cc';ctx.lineWidth=1.5/scale;ctx.strokeRect(x,y,right-x,bottom-y);
+    }
+    if(!pose)return;
     for(const [role,obj] of Object.entries(overlay.objects))if(obj.anchors)
         drawFlashAnchors(ctx,flashDisplayAnchors(obj),flashObjectDisplayName(role,obj),
             {pixelSize:1/scale,intrinsics:overlay.camera?.intrinsics,width:image.width,height:image.height});

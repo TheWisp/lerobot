@@ -519,6 +519,7 @@
                             <label id="flash-live-assistance-control" hidden>Pose processing <select id="flash-live-depth-assistance" aria-label="MoSE3 pose processing" onchange="setFlashLiveGeometry()"><option value="native" title="RGB images → MoSE3 predictions. Segmentation only selects the object. No depth, metric fit or robot pose.">MoSE3 only</option><option value="model" title="Initial sensor depth sets metres. Fit one rigid object motion from MoSE3's predicted 3D tracks. No ongoing depth or segmentation.">MoSE3 + robot scale</option><option value="rgbd" title="Fit tracked pixels using current depth and segmentation. If that fit fails, use labelled model motion at the initial depth scale.">MoSE3 + RGB-D fit</option></select><span id="flash-live-assistance-status" role="status"></span></label>
                             <span id="flash-live-initial-depth" hidden title="Recorded initial sensor depth converts model coordinates to metres. No ongoing depth inference.">Initial depth: Sensor</span><label id="flash-live-depth-model-control">Depth source <select id="flash-live-geometry-source" onchange="setFlashLiveGeometry()"><option value="sensor">Sensor</option><option value="foundation_stereo">FoundationStereo</option><option value="lingbot">LingBot</option><option value="lite_any_stereo_v2_s">Lite stereo S</option><option value="lite_any_stereo_v2_m">Lite stereo M</option><option value="lite_any_stereo_v2_l">Lite stereo L</option><option value="lite_any_stereo_v2">Lite stereo H</option></select></label>
                             <label id="flash-live-window-control" hidden>Input images <select id="flash-live-mose3-window" onchange="setFlashLiveGeometry()"><option value="4">4 frames</option><option value="8">8 frames</option></select></label>
+                            <label id="flash-live-crop-control" hidden title="Crop all MoSE3 demo images to one growing region. Off uses the full view. Stop the camera to change."><input id="flash-live-shared-crop" type="checkbox" checked onchange="setFlashLiveGeometry()">MoSE3 crop</label>
                             <label id="flash-live-memory-control" hidden title="Uses the configured 4 or 8 images. Recent frames uses the original reference and three latest images. Retain last visible frame uses the original, last confidently visible, previous and current images; it may help occlusion but hurt recovery after motion.">Frame strategy <select id="flash-live-context-strategy" onchange="setFlashLiveContextStrategy(this.value)"><option value="recent">Recent</option><option value="visible_memory">Retain visible</option></select><span id="flash-live-memory-status" role="status"></span></label>
                         </div>
                         <div class="flash-experiment-tools flash-viewer-toolbar">
@@ -527,6 +528,7 @@
                             <button id="flash-live-camera-view" type="button" onclick="flashLive.viewer?.reset()" hidden>Reset 3D camera</button>
                             <div id="flash-live-stream-mode" class="flash-group-modes" data-mode="processed" role="group" aria-label="Frame stream"><button type="button" data-mode="raw" aria-pressed="false" onclick="setFlashLiveStream('raw')">Raw</button><button type="button" data-mode="processed" aria-pressed="true" onclick="setFlashLiveStream('processed')">Processed</button></div>
                             <label><input id="flash-live-mask" type="checkbox" checked onchange="drawFlashLive()">Mask (2D)</label>
+                            <label hidden title="Outline the camera region used for the displayed MoSE3 result"><input id="flash-live-show-crop" type="checkbox" onchange="drawFlashLive()">Crop region</label>
                             <label><input id="flash-live-surface" type="checkbox" checked onchange="drawFlashLive()">Surface</label>
                             <label><input id="flash-live-pose" type="checkbox" checked onchange="drawFlashLive()"><span id="flash-live-pose-label">Pose + axes</span></label>
                             <label title="Magenta: rejected fit. Blue: rejected fallback prediction. These are not published estimates."><input id="flash-live-rejected" type="checkbox" onchange="drawFlashLive()">Rejected poses</label>
@@ -539,7 +541,7 @@
                         <div class="flash-live-viewer flash-viewer-canvas">
                             <canvas id="flash-live-image" onclick="clickFlashLive(event)" onmousemove="inspectFlashLiveDepth(event)" onmouseleave="if(flashLive.view==='depth')liveElement('depth-info').textContent=flashLive.depthSummary" aria-label="Camera image or depth map; use Pick object to select an object in 2D"></canvas>
                             <canvas id="flash-live-scene" hidden onclick="clickFlashLive3D(event)" aria-label="Live 3D scene; drag to orbit or use Pick object to select a surface"></canvas>
-                            <canvas id="flash-live-anchors" hidden aria-label="Tracked point axes and identifiers"></canvas>
+                            <canvas id="flash-live-anchors" hidden aria-label="Tracking overlays"></canvas>
                             <span id="flash-live-depth-info" class="flash-live-depth-info" hidden></span>
                             <span id="flash-live-resolution-overlay" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span>
                         </div>
@@ -1136,9 +1138,9 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_experiments.js?v=58"></script>
     <script src="/static/flash_pipeline_settings.js?v=3"></script>
     <script src="/static/flash_trajectory.js?v=6"></script>
-    <script src="/static/flash_live.js?v=82"></script>
+    <script src="/static/flash_live.js?v=84"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=61"></script>
+    <script src="/static/flash_editor.js?v=62"></script>
     <script src="/static/flash_editor_preview.js?v=28"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>

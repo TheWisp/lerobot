@@ -9,6 +9,7 @@ import torch
 
 from .mose3_geometry import rigid_fit
 from .mose3_prediction import sample
+from .mose3_window import ImageGrid
 
 
 def metric_crop_prediction(
@@ -53,17 +54,23 @@ def metric_crop_prediction(
     )
 
 
-def metric_prediction(output, query, reference_xyz, reference_valid, intrinsics, image_size, config):
+def metric_prediction(
+    output, query, reference_xyz, reference_valid, intrinsics, image_size, config, *, region=None
+):
     """Return reference-camera → current-camera motion, in metres, on the GPU."""
     local = torch.stack([sample(output["tracks_local"][0, i], query) for i in (0, -1)])
     height, width = output["tracks_local"].shape[2:4]
     size = query.new_tensor([width, height])
-    scale_xy = query.new_tensor(image_size) / size
     valid = reference_valid & torch.isfinite(local).all((0, 2)) & (local[..., 2] > 0).all(0)
     valid &= torch.isfinite(reference_xyz).all(1) & (reference_xyz[:, 2] > 0)
     depth_scale = (reference_xyz[:, 2] / local[0, :, 2]).masked_fill(~valid, torch.nan).nanmedian()
     pixels = local[..., :2] / local[..., 2:] * output["track_focal"][0].float() + size / 2 - 0.5
-    native = (pixels + 0.5) * scale_xy - 0.5
+    if region is None:
+        grid = ImageGrid(image_size, size=(width, height))
+    else:
+        grid = ImageGrid(image_size)
+        pixels = pixels + query.new_tensor(region[:2])
+    native = grid.to_camera(pixels)
     z = local[..., 2:] * depth_scale
     metric = torch.cat(((native - intrinsics[:2, 2]) / intrinsics.diag()[:2] * z, z), -1)
     # Fit the two predicted clouds themselves. Adding predicted displacement to

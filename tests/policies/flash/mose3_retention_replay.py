@@ -16,9 +16,20 @@ import numpy as np
 import torch
 
 from lerobot.policies.flash.mose3_context import MoSE3Context
-from lerobot.policies.flash.mose3_demo_session import MODEL_SIZE, MoSE3DemoSession
+from lerobot.policies.flash.mose3_demo_session import MoSE3DemoSession
 from lerobot.policies.flash.mose3_prediction import sample
 from lerobot.policies.flash.mose3_session import MODEL_REVISION, SOURCE_REVISION, load_model
+from lerobot.policies.flash.mose3_window import ImageGrid
+
+MODEL_SIZE = (518, 294)  # Recorded fixture grid, before uniform scaling.
+
+
+def recorded_query(manifest, device):
+    grid = ImageGrid(manifest["original_size_wh"])
+    xy = np.array(manifest["initial_queries"]["model_query_xy"])
+    camera = (xy + 0.5) * np.array(grid.camera_size) / MODEL_SIZE - 0.5
+    return torch.as_tensor(grid.to_model(camera), device=device, dtype=torch.float32)
+
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "tests/policies/flash/fixtures/mose3_ring_occlusion"
@@ -126,7 +137,7 @@ def metrics(manifest, rows):
 def run(model, manifest, rgbs, strategy, *, reveal_probe=False):
     predictor = SimpleNamespace(model=model, device=next(model.parameters()).device)
     device = predictor.device
-    query = torch.tensor(manifest["initial_queries"]["model_query_xy"], device=device)
+    query = recorded_query(manifest, device)
     valid = torch.tensor(manifest["initial_queries"]["valid"], device=device)
     landmarks = torch.tensor(manifest["initial_queries"]["landmark_indices"], device=device)
     context = MoSE3Context(8 if strategy == "visible8" else 4, "visible_memory")
@@ -217,14 +228,9 @@ def run(model, manifest, rgbs, strategy, *, reveal_probe=False):
                 "input_frame_ids": ids,
                 "decision": decision,
                 "query_frame_id": ids[query_index],
-                "xy": (
-                    (
-                        (values[: count * 2].reshape(-1, 2) + 0.5)
-                        * np.array(manifest["original_size_wh"])
-                        / MODEL_SIZE
-                    )
-                    - 0.5
-                ).tolist(),
+                "xy": ImageGrid(manifest["original_size_wh"])
+                .to_camera(values[: count * 2].reshape(-1, 2))
+                .tolist(),
                 "visibility_logits": values[count * 2 : count * 3].tolist(),
                 "appearance_fraction": float(values[-2]),
                 "cycle_max_error_model_px": float(values[-1]) if np.isfinite(values[-1]) else None,
@@ -276,7 +282,7 @@ def export_samples(model, manifest, rgbs, source):
     with np.load(FIXTURE / "checkpoints.npz") as data:
         selected = set(data["frame_ids"].tolist()) - {manifest["initial_reference_frame"]}
     predictor = SimpleNamespace(model=model, device=next(model.parameters()).device)
-    query = torch.tensor(manifest["initial_queries"]["model_query_xy"], device=predictor.device)
+    query = recorded_query(manifest, predictor.device)
     images = {
         fid: MoSE3DemoSession.full_image(
             predictor, torch.tensor(rgb, device=predictor.device).permute(2, 0, 1).float() / 255

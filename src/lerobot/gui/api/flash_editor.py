@@ -60,6 +60,7 @@ class EditorSettings(BaseModel):
     rgbd_assistance: bool = True
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     mose3_window_images: Literal[4, 8] = 4
+    mose3_shared_crop: bool = True
     retain_visible_frame: bool = False
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
@@ -381,6 +382,7 @@ async def preview():
             rgbd_assistance=settings.rgbd_assistance,
             mose3_pose_mode=settings.mose3_pose_mode,
             mose3_window_images=settings.mose3_window_images,
+            mose3_shared_crop=settings.mose3_shared_crop,
             retain_visible_frame=settings.retain_visible_frame,
             depth_source=settings.depth_source,
         )
@@ -1147,6 +1149,7 @@ def _plan_setup(settings: dict) -> dict:
         "mose3_pose_mode",
         "rgbd_assistance",
         "mose3_window_images",
+        "mose3_shared_crop",
         "retain_visible_frame",
     }
     return {key: value for key, value in settings.items() if key not in unused}
@@ -1579,9 +1582,8 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
         "plan_version": PLAN_VERSION,
         "mose3": execution_protocol(),
     }
-    # Retention changes the live input window, not the recorded stage geometry.
-    # Keep the prepared identity so changing it does not rematch the objects.
-    signature["setup"].pop("retain_visible_frame", None)
+    # These options only change live inputs. Reuse the prepared demo geometry.
+    live_options = {key: signature["setup"].pop(key) for key in ("retain_visible_frame", "mose3_shared_crop")}
     identity = (
         hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:32]
         if setup.live_tracking_method == "mose3"
@@ -1592,7 +1594,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     if cached.exists():
         plan_path = destination / "plan.json"
         plan = json.loads(plan_path.read_text())
-        plan["tracking_options"]["retain_visible_frame"] = setup.retain_visible_frame
+        plan["tracking_options"].update(live_options)
         atomic_json(plan_path, plan)
         atomic_json(
             destination / "source.json", {"entry": entry, "profile": profile, "setup": setup.model_dump()}
@@ -1633,7 +1635,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
         shutil.copyfile(tracking_folder / "reference.npz", destination / "reference.npz")
     plan["tracking_options"] = {
         "mose3_window_images": setup.mose3_window_images,
-        "retain_visible_frame": setup.retain_visible_frame,
+        **live_options,
     }
     atomic_json(destination / "plan.json", plan)
     atomic_json(
@@ -1776,6 +1778,7 @@ async def _start_demo(request, identity, client):
             "tracking_method",
             "mose3_pose_mode",
             "mose3_window_images",
+            "mose3_shared_crop",
             "retain_visible_frame",
             "pipeline_settings",
         )

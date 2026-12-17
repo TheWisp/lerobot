@@ -86,7 +86,7 @@ class ProjectiveModel(torch.nn.Module):
         self.inputs.append(images[0, :, 0, 0, 0].mul(255).round().int().tolist())
         yy, xx = torch.meshgrid(torch.arange(height), torch.arange(width), indexing="ij")
         uv = torch.stack((xx + 0.5, yy + 0.5), -1).float().repeat(1, count, 1, 1, 1)
-        uv[:, 1:, ..., 0] += 2 * width / 96
+        uv[:, 1:, ..., 0] += 2 * height / 64
         centered = uv - torch.tensor([width, height]) / 2
         xyz = torch.cat((centered / 80, torch.ones_like(centered[..., :1])), -1)
         emb = torch.zeros(1, count, height, width, 4)
@@ -98,6 +98,11 @@ class ProjectiveModel(torch.nn.Module):
             "rigidity_emb": emb,
             "track_focal": torch.tensor([[80, 80]]),
         }
+
+
+def camera_pixels(query):
+    # 96 × 64 camera, 56 × 42 model. Height fills the model, width is centred.
+    return (query - [27.5, 20.5]) * (64 / 42) + [47.5, 31.5]
 
 
 def scene(number):
@@ -212,7 +217,7 @@ def test_small_stud_keeps_depth_and_minimum_support_requirements(session, radius
     assert initialized == (radius == 6 and valid_depth)
     if initialized:
         obj = session.objects["object"]
-        pixels = (obj["pixels"] + 0.5) * session.scale - 0.5
+        pixels = camera_pixels(obj["pixels"])
         ix = np.rint(pixels).astype(int)
         assert mask[ix[:, 1], ix[:, 0]].all(), "Do not enlarge a stud into the whole Lego block"
         pose, details = session._metric_pose(frame, mask, obj, pixels, np.ones(len(pixels), bool))
@@ -356,12 +361,12 @@ def test_unassisted_output_is_native_and_never_reads_depth(session, monkeypatch)
         assert all(a["prediction_pose"] is not None and a["camera_pose"] is None for a in obj["anchors"])
         queries = session.objects["object"]["pixels"][session.objects["object"]["anchors"]]
         # Independent pinhole scene: two camera pixels right after the initial frame.
-        expected_xy = (queries + 0.5) * session.scale - 0.5
+        expected_xy = camera_pixels(queries)
         expected_xy[:, 0] += 0 if number == 1 else 2
         np.testing.assert_allclose([a["xy"] for a in obj["anchors"]], expected_xy, atol=1e-5)
         for anchor in obj["anchors"]:
             native = np.asarray(anchor["prediction_pose"])[:3, 3]
-            projected = (native[:2] / native[2] * 80 + session.size / np.array([2, 2])) * session.scale - 0.5
+            projected = native[:2] / native[2] * 80 * (64 / 42) + [47.5, 31.5]
             np.testing.assert_allclose(anchor["prediction_axes_xy"][0], projected, atol=1e-5)
             np.testing.assert_allclose(anchor["axes_xy"], anchor["prediction_axes_xy"], atol=0)
             assert anchor["visible"] == anchor["prediction_visible"]
@@ -445,10 +450,10 @@ def test_native_display_does_not_reconcile_model_fields_by_shifting_axes(session
         row, _, _ = session.step(frame, measured_masks=masks)
     for anchor in row["objects"]["object"]["anchors"]:
         np.testing.assert_allclose(
-            np.asarray(anchor["xy"]) - anchor["prediction_axes_xy"][0], [3 * session.scale[0], 0], atol=1e-5
+            np.asarray(anchor["xy"]) - anchor["prediction_axes_xy"][0], [3 * 64 / 42, 0], atol=1e-5
         )
         native = np.asarray(anchor["prediction_pose"])[:3, 3]
-        projected = (native[:2] / native[2] * 80 + np.array(session.size) / 2) * session.scale - 0.5
+        projected = native[:2] / native[2] * 80 * (64 / 42) + [47.5, 31.5]
         np.testing.assert_allclose(anchor["prediction_axes_xy"][0], projected, atol=1e-5)
 
 
