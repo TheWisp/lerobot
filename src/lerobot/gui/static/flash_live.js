@@ -709,13 +709,16 @@ async function pollFlashLive() {
         const timing=estimate.timings;
         const modelTime=estimate.depth_source && estimate.depth_source!=='sensor'
             ?`model depth ${(timing?.depth_ms||0).toFixed(0)} ms · `:'';
+        const trackingTime=timing?.overlap
+            ? `parallel tracking ${timing.processing_ms.toFixed(0)} ms`
+            : timing?.processing_ms!=null ? `tracking ${(timing.processing_ms-timing.mask_ms).toFixed(0)} ms` : '';
         const loading=estimate.status==='loading_models';
         const loadingSeconds=Math.max(0,(data.server_time_s||0)-(estimate.updated_s||0));
         if(running&&!flashLive.historyActive)liveElement('status').textContent=loading
             ? `${estimate.message||'Loading models…'} · ${Math.floor(loadingSeconds)}s`
             : estimate.message || (
             estimate.status==='preview_model' ? `${modelTime}Pick an object to track` : timing?.processed_fps ?
-            `${flashTrackingLabel(estimate)} · ${timing.processed_fps.toFixed(1)} fps · ${modelTime}mask ${timing.mask_ms.toFixed(0)} ms · tracking ${(timing.processing_ms-timing.mask_ms).toFixed(0)} ms · frame age ${timing.age_ms.toFixed(0)} ms` : estimate.status);
+            `${flashTrackingLabel(estimate)} · ${timing.processed_fps.toFixed(1)} fps · ${modelTime}mask ${timing.mask_ms.toFixed(0)} ms · ${trackingTime} · frame age ${timing.age_ms.toFixed(0)} ms` : estimate.status);
         else if(!flashLive.historyActive) liveElement('status').textContent=data.estimate?.status==='error' ? data.estimate.message : 'Camera stopped. Press Start for a new tracking session.';
         let rejectedPacket=false;
         if(!flashLive.historyActive && running && flashLive.streamMode==='processed' &&

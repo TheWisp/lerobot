@@ -563,6 +563,43 @@ def test_depth_pause_discards_inflight_work_and_resumes_on_a_fresh_frame():
         stream.join(2)
 
 
+def test_disabling_depth_cancels_pending_tracking_input_before_resume():
+    camera = LatestRGBDFrameStore()
+    stop, started, release, ready = Event(), Event(), Event(), Event()
+    completed = []
+
+    class Depth:
+        def predict(self, incoming):
+            started.set()
+            assert release.wait(5)
+            return DepthOutput(incoming.sensor_depth_m, "fixture", incoming.sensor_depth_m > 0)
+
+    def publish(result):
+        completed.append(result.frame_id)
+        ready.set()
+
+    stream = LiveDepthStream(camera, Depth(), None, stop, publish, can_advance=lambda _: True)
+    camera.publish(frame(1))
+    stream.start()
+    try:
+        assert started.wait(5)
+        raw, _, pending = stream.tracking_input()
+        assert raw.frame_id == 1 and not pending.done()
+        stream.set_enabled(False)
+        assert pending.cancelled()
+        assert stream.tracking_input() == (None, 0.0, None)
+        camera.publish(frame(2))
+        stream.set_enabled(True)
+        release.set()
+        assert ready.wait(5)
+        assert stream.snapshot()[0].frame_id == 2
+        assert completed == [2]
+    finally:
+        release.set()
+        stop.set()
+        stream.join(5)
+
+
 def test_prefit_and_finished_live_packets_can_share_one_encoded_image():
     from lerobot.gui.flash_live_scene import encode_rgbd_image, encode_rgbd_scene
 

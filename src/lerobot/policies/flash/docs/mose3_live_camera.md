@@ -50,6 +50,9 @@ persists even when both objects become visible together
 ([#329](https://github.com/TheWisp/lerobot/issues/329)). The decoder processes
 the entire window on every update.
 
+Depth, masks and MoSE3 can run concurrently on the same capture in RGB-D fit.
+Use frame age for latency because the stage times overlap.
+
 Landmarks rank image corners, distinct local appearance and spatial coverage.
 Their IDs remain fixed after selection; a small or weakly textured object can
 have fewer displayed landmarks than the maximum. The model also tracks a denser
