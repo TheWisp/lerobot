@@ -150,6 +150,9 @@ class MoSE3RunTracker:
         self.strategy = "visible_memory" if options.get("retain_visible_frame", False) else "recent"
         self.window_images = options.get("mose3_window_images", 4)
         self.shared_crop = options.get("mose3_shared_crop", True)
+        self.depth_crop = plan["depth_source"] == "foundation_stereo" and options.get(
+            "foundation_stereo_crop", True
+        )
 
     def reset_live(self):
         """Start independent SAM and MoSE3 tracks without repeating demo preparation."""
@@ -506,11 +509,11 @@ class MoSE3RunTracker:
                     "stage": active_stage["stage"],
                 }
         if self.rgb_ready and hasattr(getattr(self.model, "base", None), "encoder"):
-            if self.shared_crop and self.graph.needs("rigid_fit"):
+            if (self.shared_crop or self.depth_crop) and self.graph.needs("rigid_fit"):
                 regions = list(masks.values())
-                if self.live_window.region is None:
+                if self.live_window.bounds is None:
                     regions.extend(s.live_reference_mask for s in self.sessions.values())
-                self.live_window.update(regions)
+                self.live_window.update(regions, crop=self.shared_crop)
             for session in self.sessions.values():
                 session.context_images.live_window = self.live_window
             for details in row["mose3_by_object"].values():

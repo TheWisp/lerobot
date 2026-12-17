@@ -61,6 +61,7 @@ class EditorSettings(BaseModel):
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     mose3_window_images: Literal[4, 8] = 4
     mose3_shared_crop: bool = True
+    foundation_stereo_crop: bool = True
     retain_visible_frame: bool = False
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
@@ -383,6 +384,7 @@ async def preview():
             mose3_pose_mode=settings.mose3_pose_mode,
             mose3_window_images=settings.mose3_window_images,
             mose3_shared_crop=settings.mose3_shared_crop,
+            foundation_stereo_crop=settings.foundation_stereo_crop,
             retain_visible_frame=settings.retain_visible_frame,
             depth_source=settings.depth_source,
         )
@@ -1150,6 +1152,7 @@ def _plan_setup(settings: dict) -> dict:
         "rgbd_assistance",
         "mose3_window_images",
         "mose3_shared_crop",
+        "foundation_stereo_crop",
         "retain_visible_frame",
     }
     return {key: value for key, value in settings.items() if key not in unused}
@@ -1583,7 +1586,10 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
         "mose3": execution_protocol(),
     }
     # These options only change live inputs. Reuse the prepared demo geometry.
-    live_options = {key: signature["setup"].pop(key) for key in ("retain_visible_frame", "mose3_shared_crop")}
+    live_options = {
+        key: signature["setup"].pop(key)
+        for key in ("retain_visible_frame", "mose3_shared_crop", "foundation_stereo_crop")
+    }
     identity = (
         hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:32]
         if setup.live_tracking_method == "mose3"
@@ -1779,6 +1785,7 @@ async def _start_demo(request, identity, client):
             "mose3_pose_mode",
             "mose3_window_images",
             "mose3_shared_crop",
+            "foundation_stereo_crop",
             "retain_visible_frame",
             "pipeline_settings",
         )

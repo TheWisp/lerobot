@@ -24,6 +24,7 @@ import numpy as np
 
 from .depth_enhancement import (
     LiveDepthStream,
+    LiveStereoWindow,
     make_depth_source,
     needs_stereo_pair,
     preferred_depth_source,
@@ -220,7 +221,7 @@ def run(
         # Raw sensor capture remains available to the recorder; no learned depth
         # producer is loaded and RGB tracking never waits for enhanced frames.
         depth_source_name = "sensor"
-    depth_source = None
+    depth_source = stream_source = None
     settings = config["pipeline_settings"]
     vision = VisionPipelineConfig.from_dict(settings["config"])
     cv2.setNumThreads(1)
@@ -272,6 +273,18 @@ def run(
         # Preview streams continuously. During MoSE3 tracking, run the depth model
         # once per consumed frame instead of competing with the tracker on the GPU.
         return paused or published_id <= last_id
+
+    def live_depth_source():
+        if tracking_method != "mose3" or not config.get("foundation_stereo_crop", True):
+            return depth_source
+
+        def bounds():
+            window = getattr(live, "live_window", None)
+            if paused or window is None or window.bounds is None:
+                return None
+            return window.grid.camera_bounds(window.bounds)
+
+        return LiveStereoWindow.for_stream(depth_source, bounds)
 
     def prepare_recorded_bundle(path):
         from .mose3_recorded_depth import prepare_depth_bundle
@@ -384,6 +397,7 @@ def run(
             # before the camera read thread starts, or acquisition can time out.
             state("loading_depth_model", depth_source=depth_source_name)
             depth_source = make_depth_source(depth_source_name)
+            stream_source = live_depth_source()
         _freeze_startup_heap()
         camera.connect()
         intr = camera.rs_profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
@@ -480,7 +494,7 @@ def run(
             # dependency; the tracker consumes its completed frame by ID.
             depth_stream = LiveDepthStream(
                 latest,
-                depth_source,
+                stream_source,
                 stereo_geometry,
                 stop,
                 can_advance=depth_can_advance if tracking_method == "mose3" else None,
@@ -616,9 +630,10 @@ def run(
                             ):
                                 if depth_source is None:
                                     depth_source = make_depth_source(configured_depth_source)
+                                stream_source = live_depth_source()
                                 parked_depth_stream = LiveDepthStream(
                                     latest,
-                                    depth_source,
+                                    stream_source,
                                     stereo_geometry,
                                     stop,
                                     can_advance=depth_can_advance,
@@ -748,6 +763,14 @@ def run(
                                 latest_depth_ms,
                             )
                         paused = True
+                        if depth_stream is not None and isinstance(stream_source, LiveStereoWindow):
+                            # A click may refer to depth cropped for the previous objects.
+                            # Keep the exact capture but rematch on its complete IR pair.
+                            depth_stream.set_enabled(True)
+                            if not command.get("prepare_for"):
+                                started = time.perf_counter()
+                                selected = prepare_reference_frame(selected)
+                                selected_depth_ms = (time.perf_counter() - started) * 1000
                         selection_image = image_snapshot(selected)
 
                         def loading(message, selection_image=selection_image):

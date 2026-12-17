@@ -348,6 +348,7 @@ function loadFlashTrackingControls(){
     liveElement('geometry-source').value=setup.depth_source;
     liveElement('mose3-window').value=String(setup.mose3_window_images||4);
     liveElement('shared-crop').checked=setup.mose3_shared_crop!==false;
+    liveElement('depth-crop').checked=setup.foundation_stereo_crop!==false;
     liveElement('context-strategy').value=setup.retain_visible_frame?'visible_memory':'recent';
     liveElement('matching').value=setup.pipeline_settings.shared_matching?.backend||'lk';
     updateFlashLiveMode();

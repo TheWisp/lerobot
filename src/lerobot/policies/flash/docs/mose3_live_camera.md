@@ -79,8 +79,21 @@ The region never shrinks during a run. A sudden jump can miss an update.
 If segmentation also loses the object, the region stays put until new mask
 evidence arrives. A new Apply resets the region and features.
 
-Depth, masks and MoSE3 can run concurrently on the
-same capture. Use frame age for latency because the stage times overlap.
+**Depth crop** is a separate option for FoundationStereo in MoSE3 RGB-D
+demo tracking. It defaults on. Choose it before camera startup. It can use
+a smaller infrared pair even when MoSE3 uses the full RGB image. The 2D
+outline always shows the MoSE3 input. Turning off Depth crop keeps full
+stereo while leaving the MoSE3 image and encoder cache unchanged.
+
+The first match uses full stereo. Subsequent updates can use the optional
+`fixed-384x640-d192-i8` TensorRT engine beside `fixed-480x864-d192-i8`.
+Both infrared images use one crop origin. FLASH uses full stereo if the
+small engine is absent or the target region cannot fit in both views over
+the assumed 0.22–0.70 m tabletop range. Cropped depth can leave pixels
+outside the region without an estimate. Surface tracking uses full stereo.
+
+Depth, masks and MoSE3 can run concurrently on the same capture.
+Use frame age for latency because the stage times overlap.
 
 Landmarks rank image corners, distinct local appearance and spatial coverage.
 Their IDs remain fixed after selection; a small or weakly textured object can

@@ -11,6 +11,7 @@ import os
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, replace
+from itertools import product
 from pathlib import Path
 from threading import Condition, Event, Lock, Thread
 
@@ -516,6 +517,72 @@ class FoundationStereoDepth:
         result = self.session.run(None, inputs)[0]
         disparity = result[0, 0, : stereo.left.shape[0], : stereo.left.shape[1]]
         return self._aligned_output(frame, disparity, self.source)
+
+
+def stereo_origin(region, frame, size=(640, 384)):
+    """Cover a region in camera pixels in both rectified views at tabletop depths."""
+    stereo = frame.stereo
+    x, y, right, bottom = region
+    pixels = np.array(list(product((x, right), (y, bottom)))) - 0.5
+    rays = np.c_[pixels, np.ones(4)] @ np.linalg.inv(frame.color_intrinsics).T
+    xyz = np.concatenate([z * rays for z in (0.22, 0.70)])
+    transform = stereo.color_from_left
+    left = (xyz - transform[:3, 3]) @ transform[:3, :3]
+    both = np.concatenate([left, left - [stereo.baseline_m, 0, 0]]) @ stereo.left_intrinsics.T
+    if not np.isfinite(both).all() or np.any(both[:, 2] <= 0):
+        return None
+    projected = both[:, :2] / both[:, 2:] + 0.5
+    lo, hi = projected.min(0), projected.max(0)
+    a = np.ceil(np.maximum(0, hi - size))
+    b = np.floor(np.minimum(np.array(stereo.left.shape[::-1]) - size, lo))
+    if np.any(a > b):
+        return None
+    return tuple(map(int, np.clip(16 * np.rint((lo + hi - size) / 32), a, b)))
+
+
+class LiveStereoWindow:
+    """Use an optional smaller engine only for live, bounded RGB-D tracking."""
+
+    source = "foundation_stereo"
+
+    def __init__(self, full, small, region):
+        self.full, self.small, self.region = full, small, region
+        self.origin = None
+
+    @classmethod
+    def for_stream(cls, source, region):
+        if type(source) is not FoundationStereoDepth:
+            return source
+        full = foundation_stereo_model_path()
+        if full.suffix != ".engine" or full.parent.name != "fixed-480x864-d192-i8":
+            return source
+        path = full.parent.parent / "fixed-384x640-d192-i8" / full.name
+        if not path.is_file():
+            return source
+        return cls(source, FoundationStereoDepth(path), region)
+
+    def predict(self, frame):
+        region = self.region()
+        stereo = frame.stereo
+        if region is not None and stereo is not None:
+            FoundationStereoDepth._require_stereo(frame)
+            self.origin = stereo_origin(region, frame)
+        else:
+            self.origin = None
+        if self.origin is None:
+            return self.full.predict(frame)
+        x, y = self.origin
+        k = stereo.left_intrinsics.copy()
+        k[:2, 2] -= (x, y)
+        # Matching origins leave rectified disparity unchanged. Reproject
+        # with the shifted principal point onto the original RGB pixel grid.
+        cropped = replace(
+            stereo,
+            left=stereo.left[y : y + 384, x : x + 640],
+            right=stereo.right[y : y + 384, x : x + 640],
+            left_intrinsics=k,
+        )
+        return self.small.predict(replace(frame, stereo=cropped))
 
 
 def _cuda_onnx_session(path: Path):
