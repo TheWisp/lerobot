@@ -13,6 +13,7 @@ per image, appended only after the image file is complete.
 
 Nothing here controls the robot. A camera that fails while the robot moves stops its
 own recording and says why in the journal and the run output; the run goes on.
+The next Apply reopens a failed preview camera before attaching a new recording.
 """
 
 from __future__ import annotations
@@ -59,6 +60,13 @@ def other_cameras(profile, tracked):
     return configs, skipped
 
 
+def _ensure_streaming(name, camera):
+    try:
+        camera.ensure_streaming()
+    except Exception as exc:
+        raise RuntimeError(f"Camera {name} could not be opened: {exc}") from exc
+
+
 class CameraRecording:
     """Capture once for bounded preview and an optional durable rollout writer.
 
@@ -84,18 +92,27 @@ class CameraRecording:
             self._index = (self.directory / "images.jsonl").open("a", encoding="utf-8")
         self._last = None
         self._stop = Event()
-        self._thread = Thread(target=self._run, name=f"flash-camera-{name}", daemon=True)
 
     def start(self):
+        self._thread = Thread(target=self._run, name=f"flash-camera-{self.name}", daemon=True)
         self._thread.start()
 
     def begin_recording(self, directory, journal):
-        """Attach a rollout writer without reopening this preview camera."""
+        """Reuse a healthy preview, or reconnect just the failed camera before motion."""
+        if self.preview and (self.error or not self.camera.is_streaming):
+            # The recorder may need the writer lock to finish its last frame.
+            self._thread.join(timeout=3)
+            if self._thread.is_alive():
+                raise RuntimeError(f"Camera {self.name} is still stopping")
         with self._lock:
             if self._index is not None:
                 raise RuntimeError(f"Camera {self.name} is already recording")
-            if self.error or not self._thread.is_alive():
-                raise RuntimeError(f"Camera {self.name} is unavailable: {self.error or 'capture stopped'}")
+            if self._stop.is_set() or not self.preview:
+                raise RuntimeError(f"Camera {self.name} is not previewing")
+            if not self._thread.is_alive():
+                _ensure_streaming(self.name, self.camera)
+                self.error = None
+                self.start()
             self._recording_directory = Path(directory)
             self._recording_directory.mkdir(parents=True, exist_ok=False)
             self._index = (self._recording_directory / "images.jsonl").open("a", encoding="utf-8")
@@ -208,10 +225,7 @@ def open_other_cameras(profile, tracked, directory, journal=None, *, log=print, 
     try:
         for name, config in configs.items():
             camera = OpenCVCamera(config)
-            try:
-                camera.connect()
-            except Exception as exc:
-                raise RuntimeError(f"Camera {name} could not be opened: {exc}") from exc
+            _ensure_streaming(name, camera)
             try:
                 recording = CameraRecording(
                     name, camera, Path(directory) / FOLDER / name, journal, log=log, preview=preview
