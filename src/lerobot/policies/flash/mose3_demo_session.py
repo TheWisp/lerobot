@@ -8,7 +8,7 @@ import torch
 import torch.nn.functional as functional
 
 from .live_surface_session import measure_frame_masks
-from .mose3_context import MoSE3Context, assert_live_frame_order
+from .mose3_context import MoSE3Context
 from .mose3_correspondence import MoSE3Reference
 from .mose3_geometry import (
     depth_points,
@@ -390,16 +390,30 @@ class MoSE3DemoSession:
         self.initialized = True
         self.demo_rgb = None
 
-    def predict(self, images, query, *, with_axes=False, with_output=False):
-        with torch.autocast(
-            device_type=self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"
-        ):
-            output = self.model(torch.stack(images)[None], query_frame_idx=0)
-        xy = (
-            sample(output["tracks_pix_norm"][0, -1], query) * (np.hypot(*MODEL_SIZE) / 2)
-            + query.new_tensor(MODEL_SIZE) / 2
-            - 0.5
+    @torch.inference_mode()
+    def current_image(self, frame):
+        rgb = self.tensor(frame.rgb).permute(2, 0, 1) / 255
+        return self.full_image(rgb)
+
+    @torch.inference_mode()
+    def infer_rgb(self, frame, *, memories=None, predictions=None):
+        image = self.current_image(frame) if frame.frame_id != self.live_reference_frame else None
+        return self.context_images.infer(
+            self.model,
+            (self.live_reference_frame, self.live_reference_image),
+            frame.frame_id,
+            image,
+            memories=memories,
+            predictions=predictions,
         )
+
+    def predict(self, images, query, *, with_axes=False, with_output=False, output=None):
+        # Cropped initialization calls never participate in full-frame sharing.
+        if output is None:
+            with torch.autocast(
+                device_type=self.device.type, dtype=torch.bfloat16, enabled=self.device.type == "cuda"
+            ):
+                output = self.model(torch.stack(images)[None], query_frame_idx=0)
         visibility = sample(output["visibility_logits"][0, -1, ..., None], query)[:, 0]
         if with_axes:
             xy, self.reference_pixel_error = tracked_pixels(output, query)
@@ -438,9 +452,21 @@ class MoSE3DemoSession:
                 output["track_focal"][0].float(),
                 debug_output,
             )
+        xy = (
+            sample(output["tracks_pix_norm"][0, -1], query) * (np.hypot(*MODEL_SIZE) / 2)
+            + query.new_tensor(MODEL_SIZE) / 2
+            - 0.5
+        )
         return (xy, visibility, output) if with_output else (xy, visibility)
 
-    def step(self, frame, *, measured_masks=None):
+    def step(
+        self,
+        frame,
+        *,
+        measured_masks=None,
+        predictions=None,
+        memories=None,
+    ):
         if self.last_id is not None and (
             frame.frame_id <= self.last_id or frame.source_time_s <= self.last_time
         ):
@@ -487,13 +513,13 @@ class MoSE3DemoSession:
             with torch.inference_mode():
                 current_k = self.tensor(frame.intrinsics)
                 live_scale = self.tensor(np.asarray(frame.rgb.shape[1::-1]) / MODEL_SIZE)
-                if frame.frame_id != self.live_reference_frame:
-                    rgb = self.tensor(frame.rgb).permute(2, 0, 1) / 255
-                    self.context_images.append(frame.frame_id, self.full_image(rgb))
-                image_context = self.context_images.inputs()
-                images = [self.live_reference_image, *(im for _, im in image_context)]
-                input_ids = [self.live_reference_frame, *(i for i, _ in image_context)]
-                assert_live_frame_order(input_ids, frame.frame_id)
+                prediction = self.infer_rgb(frame, memories=memories, predictions=predictions)
+                prediction.check_frame(frame)
+                images, input_ids, retained_ids = (
+                    prediction.images,
+                    prediction.frame_ids,
+                    prediction.retained_ids,
+                )
                 (
                     xy_model,
                     visibility,
@@ -504,7 +530,7 @@ class MoSE3DemoSession:
                     predicted_points,
                     predicted_focal,
                     debug_output,
-                ) = self.predict(images, self.model_query, with_axes=True)
+                ) = self.predict(images, self.model_query, with_axes=True, output=prediction.output)
                 xy = (xy_model + 0.5) * live_scale - 0.5
                 predicted_axes = (predicted_axes + 0.5) * live_scale - 0.5
                 finite = torch.isfinite(xy).all(1)
@@ -716,7 +742,8 @@ class MoSE3DemoSession:
                         input_ids,
                         query_source="live_reference",
                         strategy=self.context_images.strategy,
-                        memory_frame_id=self.context_images.diagnostics()["memory_frame_id"],
+                        memory_frame_id=retained_ids[0] if retained_ids else None,
+                        retained_frame_ids=retained_ids,
                         output=debug_output,
                         query_groups=[
                             {
@@ -868,6 +895,7 @@ class MoSE3DemoSession:
                 row["mose3"] = {
                     **self.context_images.diagnostics(),
                     "input_frame_ids": input_ids,
+                    "retained_frame_ids": retained_ids,
                     "memory_decision": memory_decision,
                     "memory_gate": {
                         "visibility_logit_threshold": 1.0,

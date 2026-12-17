@@ -402,6 +402,15 @@ class MoSE3RunTracker:
             return frame.frame_id, {}, 0.0
         return measure_frame_masks(self.mask_source, frame, self.mask_source.prompts)
 
+    def _memories(self):
+        # Snapshot before any object observes this frame. A late initial match
+        # has a different query image and must keep a separate history.
+        memories = {}
+        for session in self.sessions.values():
+            if session.context_images.memory is not None:
+                memories.setdefault(session.live_reference_frame, []).append(session.context_images.memory)
+        return memories
+
     def step(self, frame, *, measured_masks=None):
         if measured_masks is None:
             measured_masks = self.measure_masks(frame)
@@ -419,6 +428,8 @@ class MoSE3RunTracker:
         if display is None or display["reference"] == "world":
             display = next((key for key in self.plan["keyframes"] if key["reference"] != "world"), None)
         row["mose3_by_object"] = {}
+        memories = self._memories()
+        predictions = {} if len(self.sessions) > 1 else None
         for role, session in self.sessions.items():
             active = required_references(current).get(role) if current else None
             displayed = display is not None and display["reference"] == role
@@ -430,7 +441,10 @@ class MoSE3RunTracker:
                     if s["context"]["reference_key"] == display["reference_key"]
                 )
             result, _, _ = session.step(
-                frame, measured_masks=(mask_id, {"object": masks[role]} if role in masks else {}, 0.0)
+                frame,
+                measured_masks=(mask_id, {"object": masks[role]} if role in masks else {}, 0.0),
+                predictions=predictions,
+                memories=memories.get(session.live_reference_frame),
             )
             obj = result["objects"]["object"]
             # Geometry, support gates and occlusion fallback are shared with

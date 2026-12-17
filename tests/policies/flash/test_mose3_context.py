@@ -63,3 +63,39 @@ def test_live_switch_releases_memory_but_preserves_recent_images():
     with pytest.raises(ValueError, match="Unknown"):
         context.set_strategy("invalid")
     assert context.memory[0] == 8
+
+
+@pytest.mark.parametrize(
+    "size, memories, expected, retained",
+    [
+        (4, (2, 4), [1, 4, 11, 12], [4]),
+        (4, (4, 2), [1, 4, 11, 12], [4]),
+        (4, (2, 11), [1, 2, 11, 12], [2, 11]),
+        (8, (2, 4), [1, 2, 4, 8, 9, 10, 11, 12], [2, 4]),
+        (8, (2, 2), [1, 2, 7, 8, 9, 10, 11, 12], [2]),
+        (8, (None, None), [1, 6, 7, 8, 9, 10, 11, 12], []),
+    ],
+)
+def test_objects_share_one_chronological_model_input(size, memories, expected, retained):
+    calls = []
+
+    def model(batch, query_frame_idx):
+        assert query_frame_idx == 0
+        calls.append(batch[0, :, 0, 0, 0].tolist())
+        return {}
+
+    images = {i: torch.full((3, 1, 1), float(i)) for i in range(1, 13)}
+    contexts = [MoSE3Context(size, "visible_memory") for _ in memories]
+    for context, last_visible in zip(contexts, memories, strict=True):
+        for i in range(2, 12):
+            context.append(i, images[i])
+            context.observe(i == last_visible)
+    shared = [context.memory for context in contexts if context.memory is not None]
+    predictions = {}
+    for context in contexts:
+        result = context.infer(
+            model, (1, images[1]), 12, images[12], memories=shared, predictions=predictions
+        )
+        assert result.frame_ids == expected
+        assert result.retained_ids == retained
+    assert calls == [expected]

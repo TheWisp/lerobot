@@ -35,9 +35,20 @@ Native output does not provide metric scene geometry.
 ## Model inputs and identities
 
 Four images are the live default; eight is also selectable. The fixed first live
-image and current image are always present. Remaining slots hold recent images,
-optionally including one retained image. Inputs are ordered by capture time and
-contain no future image. Startup can have fewer unique captures.
+image and the two newest captures stay in the window as soon as they exist.
+With **Retain visible**, objects matched on the same capture share the remaining
+slots. The newest distinct visible captures go first, then recent images fill
+any space. The model sees each capture once, in time order. For four images
+there is room for one extra visible capture. Eight images leave five slots.
+
+Objects with identical input frames share one MoSE3 prediction. Each keeps its
+own points and pose. Objects first matched at different times keep separate
+windows. For example, if the gamepad first matches on frame 16 and the ring
+on frame 19, four-image tracking makes two calls per update, each with four
+images. Each object's points refer to its own first image. This extra cost
+persists even when both objects become visible together
+([#329](https://github.com/TheWisp/lerobot/issues/329)). The decoder processes
+the entire window on every update.
 
 Landmarks rank image corners, distinct local appearance and spatial coverage.
 Their IDs remain fixed after selection; a small or weakly textured object can

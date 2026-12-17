@@ -307,3 +307,37 @@ def test_revisited_stage_uses_its_object_prompt_and_external_depth(mose3_episode
             np.testing.assert_allclose(stage["demo_motion"]["pose"], np.eye(4), atol=1e-6)
     finally:
         tracker.close()
+
+
+def test_model_calls_follow_the_first_live_matches(mose3_episode, robot, tmp_path):  # noqa: F811
+    ds, doc = mose3_episode
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    doc.keyframes[2].reference = "object_2"
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor")
+    plan["tracking_options"] = {"mose3_window_images": 4, "retain_visible_frame": True}
+    tracker = make_tracker(plan, tmp_path, lambda: None)
+    recorded = next(iter(DemoFrames(ds, 0, doc)))
+    mask = np.zeros(recorded.rgb.shape[:2], dtype=bool)
+    mask[15:65, 20:100] = True
+    try:
+        for ring_start in (16, 19):
+            tracker.reset_live()
+            for i in (16, 19, 22, 40, 43, 46):
+                frame = replace(recorded, frame_id=i, source_time_s=float(i), available_time_s=float(i))
+                masks = {"object_1": mask}
+                if i >= ring_start:
+                    masks["object_2"] = mask
+                if i == 46:
+                    # The toy was last visible at 22 and the ring at 40.
+                    for role, last_seen in (("object_1", 22), ("object_2", 40)):
+                        context = tracker.sessions[role].context_images
+                        context.memory = next(pair for pair in context.recent if pair[0] == last_seen)
+                tracker.model.calls.clear()
+                row, _, _ = tracker.step(frame, measured_masks=(i, masks, 0.0))
+            details = row["mose3_by_object"]
+            toy_memory = 40 if ring_start == 16 else 22
+            assert details["object_1"]["input_frame_ids"] == [16, toy_memory, 43, 46]
+            assert details["object_2"]["input_frame_ids"] == [ring_start, 40, 43, 46]
+            assert [size for size, _ in tracker.model.calls] == ([4] if ring_start == 16 else [4, 4])
+    finally:
+        tracker.close()
