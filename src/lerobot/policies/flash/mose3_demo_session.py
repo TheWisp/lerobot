@@ -48,7 +48,11 @@ class MoSE3DemoSession:
         self.mask_source, self.model, self.context = mask_source, model, dict(context)
         self.graph = graph or tracking_graph("mose3")
         self.device = next(model.parameters()).device
-        self.context_images = MoSE3Context(window_images, context_strategy)
+        self.context_images = MoSE3Context(
+            window_images,
+            context_strategy,
+            reuse_encoder=self.device.type == "cuda" and hasattr(getattr(model, "base", None), "encoder"),
+        )
         self.input_debug = None
         self.recent = self.context_images.recent
         self.prediction_observer = None

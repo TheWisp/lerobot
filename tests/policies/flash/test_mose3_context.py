@@ -1,5 +1,7 @@
 """Causal context selection retains visible RGB without retaining model outputs."""
 
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -99,3 +101,37 @@ def test_objects_share_one_chronological_model_input(size, memories, expected, r
         assert result.frame_ids == expected
         assert result.retained_ids == retained
     assert calls == [expected]
+
+
+@pytest.mark.parametrize("size", [4, 8])
+def test_reusing_encoded_images_keeps_full_inputs_and_releases_the_last_window(size):
+    encoded = []
+
+    class Encoder(torch.nn.Module):
+        def forward(self, images, *, is_training):
+            encoded.append(len(images))
+            return {"x_norm_patchtokens": images.square()}
+
+    class Model:
+        base = SimpleNamespace(encoder=Encoder())
+
+        def __call__(self, batch, query_frame_idx):
+            return self.base.encoder(batch[0] + 1, is_training=True)["x_norm_patchtokens"]
+
+    model = Model()
+    cached = MoSE3Context(size, "visible_memory", reuse_encoder=True)
+    baseline = MoSE3Context(size, "visible_memory")
+    for start in [0, 100]:
+        images = [torch.full((3, 2, 2), float(start + i)) for i in range(size + 3)]
+        for i, image in enumerate(images[1:], 1):
+            full = baseline.infer(model, (0, images[0]), i, image)
+            actual = cached.infer(model, (0, images[0]), i, image)
+            torch.testing.assert_close(actual.output, full.output, rtol=0, atol=0)
+            assert actual.frame_ids == full.frame_ids
+            assert len(cached.encoder_cache) == len(full.frame_ids)
+            for context in (baseline, cached):
+                context.observe(i == 1)
+        assert encoded[-2:] == [size, 2]
+        for context in (baseline, cached):
+            context.clear()
+        assert not cached.encoder_cache

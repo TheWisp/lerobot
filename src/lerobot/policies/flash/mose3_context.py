@@ -34,12 +34,42 @@ def assert_live_frame_order(frame_ids, current_frame_id):
         )
 
 
+def _predict_with_cache(model, images, batch, cache):
+    """Reuse only the independent encoder, preserving the full decoder input."""
+    import torch
+
+    # The pinned model normalizes images before its single encoder call and
+    # reads only patch tokens. Keep at least a pair for the encoder batch.
+    encoder = model.base.encoder
+    missing = [i for i, image in enumerate(images) if image not in cache or i >= len(images) - 2]
+
+    def select(module, args):
+        (normalized,) = args
+        return (torch.stack([normalized[i] for i in missing]),)
+
+    def merge(module, args, result):
+        fresh = result["x_norm_patchtokens"]
+        for i, tokens in zip(missing, fresh, strict=True):
+            cache[images[i]] = tokens.clone()
+        # Inputs are immutable tensors. A new capture with a reused integer ID
+        # cannot hit an old entry. Hold at most the last window per session.
+        ordered = [cache[image] for image in images]
+        cache.clear()
+        cache.update(zip(images, ordered, strict=True))
+        return {"x_norm_patchtokens": torch.stack(ordered)}
+
+    # One synchronous model call on the camera worker. Remove hooks on failure too.
+    with encoder.register_forward_pre_hook(select), encoder.register_forward_hook(merge):
+        return model(batch, query_frame_idx=0)
+
+
 class MoSE3Context:
-    def __init__(self, window_images=4, strategy="recent"):
+    def __init__(self, window_images=4, strategy="recent", *, reuse_encoder=False):
         if window_images < 2:
             raise ValueError("MoSE3 needs room for the reference and current image")
         if strategy not in ("recent", "visible_memory"):
             raise ValueError(f"Unknown MoSE3 context strategy: {strategy}")
+        self.encoder_cache = {} if reuse_encoder else None
         self.window_images = window_images
         self.strategy = strategy
         self.recent = deque(maxlen=window_images - 1)
@@ -100,7 +130,10 @@ class MoSE3Context:
                 torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"),
             ):
                 batch = torch.stack(images)[None]
-                output = model(batch, query_frame_idx=0)
+                if self.encoder_cache is None:
+                    output = model(batch, query_frame_idx=0)
+                else:
+                    output = _predict_with_cache(model, images, batch, self.encoder_cache)
             if predictions is not None:
                 predictions[window] = output
         retained = {i for i, _ in memories} if memories is not None else set()
@@ -140,5 +173,7 @@ class MoSE3Context:
         }
 
     def clear(self):
+        if self.encoder_cache is not None:
+            self.encoder_cache.clear()
         self.recent.clear()
         self.memory = None
