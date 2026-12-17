@@ -334,9 +334,10 @@ def color_aligned_stereo_depth_gpu(left_depth_m, left_k, color_k, color_from_lef
         indexing="ij",
     )
     valid = torch.isfinite(left_depth_m) & (left_depth_m > 0)
-    x = x_grid[valid].double()
-    y = y_grid[valid].double()
-    z = left_depth_m[valid].double()
+    # Keep static shapes. Boolean indexing synchronizes the CUDA stream.
+    x = x_grid.flatten().double()
+    y = y_grid.flatten().double()
+    z = left_depth_m.flatten().double()
     left_k = np.asarray(left_k)
     color_k = np.asarray(color_k)
     points = torch.stack(
@@ -345,10 +346,10 @@ def color_aligned_stereo_depth_gpu(left_depth_m, left_k, color_k, color_from_lef
     transform = torch.as_tensor(color_from_left, device=left_depth_m.device, dtype=torch.float64)
     moved = transform[:3, :3] @ points + transform[:3, 3:4]
     cz = moved[2]
-    positive = torch.isfinite(cz) & (cz > 0)
-    u = color_k[0, 0] * moved[0, positive] / cz[positive] + color_k[0, 2]
-    v = color_k[1, 1] * moved[1, positive] / cz[positive] + color_k[1, 2]
-    depth = cz[positive].float()
+    positive = valid.flatten() & torch.isfinite(cz) & (cz > 0)
+    u = color_k[0, 0] * moved[0] / cz + color_k[0, 2]
+    v = color_k[1, 1] * moved[1] / cz + color_k[1, 2]
+    depth = cz.float()
     pixel_x = torch.floor(u).long()
     pixel_y = torch.floor(v).long()
     base_index = pixel_y * color_width + pixel_x
@@ -358,8 +359,13 @@ def color_aligned_stereo_depth_gpu(left_depth_m, left_k, color_k, color_from_lef
     for dx in (0, 1):
         x_inside = (pixel_x + dx >= 0) & (pixel_x + dx < color_width)
         for dy in (0, 1):
-            inside = x_inside & (pixel_y + dy >= 0) & (pixel_y + dy < color_height)
-            out.scatter_reduce_(0, base_index[inside] + dy * color_width + dx, depth[inside], reduce="amin")
+            inside = positive & x_inside & (pixel_y + dy >= 0) & (pixel_y + dy < color_height)
+            out.scatter_reduce_(
+                0,
+                torch.where(inside, base_index + dy * color_width + dx, 0),
+                torch.where(inside, depth, torch.inf),
+                reduce="amin",
+            )
     out = torch.where(torch.isfinite(out), out, 0).reshape(1, 1, color_height, color_width)
 
     # Match fill_projection_gaps: only one-pixel sampling gaps on a locally flat surface.
@@ -504,7 +510,10 @@ class FoundationStereoDepth:
 
     def predict(self, frame: DepthInput) -> DepthOutput:
         stereo = self._require_stereo(frame)
-        inputs = {"left_image": self._image(stereo.left), "right_image": self._image(stereo.right)}
+        if isinstance(self.session, _TensorRtSession):
+            inputs = {"left_image": stereo.left, "right_image": stereo.right}
+        else:
+            inputs = {"left_image": self._image(stereo.left), "right_image": self._image(stereo.right)}
         gpu_result = _stereo_disparity_gpu(self.session, inputs)
         if gpu_result is not None:
             disparity = gpu_result[0, 0, : stereo.left.shape[0], : stereo.left.shape[1]]
@@ -614,6 +623,10 @@ class _TensorRtSession:
             )
         self.context = self.engine.create_execution_context()
         self.stream = torch.cuda.Stream()
+        # Upload the original IR bytes once per capture. The 256 entries
+        # reproduce the CPU normalization exactly, including FP32 rounding.
+        with torch.cuda.stream(self.stream):
+            self._normalized = self._normalization_table()
         self.inputs = [
             self.engine.get_tensor_name(i)
             for i in range(self.engine.num_io_tensors)
@@ -634,6 +647,18 @@ class _TensorRtSession:
             raise ValueError("TensorRT disparity must be FP32 or FP16")
         self.output_torch_dtype = torch.float32 if output_dtype == trt.DataType.FLOAT else torch.float16
 
+    def _normalization_table(self):
+        table = FoundationStereoDepth._image(np.arange(256, dtype=np.uint8)[None])
+        return self.torch.from_numpy(table).cuda()[0, :, 0]
+
+    def _infrared_input(self, array):
+        torch = self.torch
+        image = torch.from_numpy(np.array(array, copy=True, order="C")).cuda(non_blocking=True)
+        pad = (-image.shape[1]) % 32
+        if pad:
+            image = torch.cat((image, image[:, -1:].expand(-1, pad)), dim=1)
+        return self._normalized[:, image.long()][None].contiguous()
+
     def run(self, output_names, inputs):
         return [self.run_gpu(output_names, inputs)[0].cpu().numpy()]
 
@@ -646,11 +671,16 @@ class _TensorRtSession:
         with torch.cuda.stream(self.stream):
             gpu_inputs = {}
             for name in self.inputs:
-                array = np.ascontiguousarray(inputs[name], dtype=np.float32)
+                array = inputs[name]
+                if array.ndim == 2 and array.dtype == np.uint8:
+                    tensor = self._infrared_input(array)
+                else:
+                    array = np.ascontiguousarray(array, dtype=np.float32)
+                    tensor = torch.from_numpy(array).to("cuda", non_blocking=True)
                 expected = tuple(self.engine.get_tensor_shape(name))
-                if array.shape != expected:
-                    raise ValueError(f"TensorRT {name} needs {expected}, got {array.shape}")
-                gpu_inputs[name] = torch.from_numpy(array).to("cuda", non_blocking=True)
+                if tuple(tensor.shape) != expected:
+                    raise ValueError(f"TensorRT {name} needs {expected}, got {tuple(tensor.shape)}")
+                gpu_inputs[name] = tensor
                 self.context.set_tensor_address(name, int(gpu_inputs[name].data_ptr()))
             result = torch.empty(
                 tuple(self.engine.get_tensor_shape("disparity")),
