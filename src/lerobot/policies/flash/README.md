@@ -34,8 +34,9 @@ first moves to the saved rest position; Stop interrupts that move and prevents
 any demo command. Planning starts from the joints read back afterwards. For each
 keyframe range, the tool poses are taken relative to the range's object, placed
 at that object's live pose, and converted to joint actions through the robot's
-`CartesianModel`. `ActionQueue` and `MotorLoop` send them at 30 Hz; when the
-object's pose changes, a new plan replaces only the commands not yet sent.
+`CartesianModel`. `ActionQueue` and `MotorLoop` send them at 30 Hz. A single
+object range can update unsent commands as its pose changes until grasping.
+Overlapping ranges and changes of reference use a fixed snapshot at entry.
 Demo editor **Settings → Execution → Action queue size** sets the maximum
 number of queued commands (`queue_actions` in the saved editor settings).
 It defaults to six commands (200 ms), with a minimum of two. The planning thread
@@ -89,23 +90,58 @@ marks a fixed workspace reference. On a fixed rig its axes coincide with
 the scene camera at recording time. Moving cameras and bases would require
 time-dependent transforms and are currently unsupported.
 
-Execution plan v6 records the planning frame, camera-to-base transforms and arm selections.
+Execution plan v7 records the planning frame, camera-to-base transforms,
+arm selections and the start and end references for each tool.
 The editor rebuilds older plans from the original demos. Saved rollouts
 keep their recorded targets in base coordinates and use their own calibration
 for playback.
 
-When marking a keyframe or range, choose the object and **Left**, **Right**
-or **Both**. Change an existing stage with its arm dropdown. Adjacent frames
-form one stage when both their object and their arm selection match. Older
-two-arm annotations default to **Both**.
+### Two arms on the same timeline
 
-For example, if the gamepad moves 2 cm right and you select **Right**, only
-the right hand's path shifts by 2 cm. The left hand replays its recorded
-workspace path. It can still move and grip. Choose **World** to replay both
-paths in the fixed workspace. Each hand keeps its own gripper commands and
-IK. They share a timeline, with the longer displacement setting the approach
-duration. A stage still has one object. There is no inter-arm collision
-planning.
+The arm tracks open on the full recording. Diamonds mark individual keyframes
+and colored bands mark ranges. Empty space means the arm has no annotation
+there. A gray **World** band explicitly uses the recorded workspace pose.
+Uncheck **Full recording** to focus on the span from the first mark to the last.
+
+Use **+** on an arm's track to add a keyframe at the playhead, or drag in
+empty space to mark a range. Click a segment to edit its frames and references.
+Hover over a range and use **×**, or focus a segment and press **Delete**.
+A segment marked **Both** is shared. Editing or deleting it affects both arms.
+
+The **Mark start** and **Mark end** controls also work with **Left**, **Right**
+or **Both**. Ranges can overlap when they address different arms. Older
+two-arm demos without an arm selection apply to both arms. A tool with no range
+in a stage still follows its recorded workspace path and gripper commands.
+
+Choose **Same as start** to keep a reference throughout the range. To push
+an object to a fixed place, end the approach at contact, then choose the
+object as the start reference and **World** as the end reference of the push.
+Keep the retreat relative to World.
+
+| Arm   | Approach        | Push                     | Retreat        |
+| ----- | --------------- | ------------------------ | -------------- |
+| Left  | Gamepad, 40–209 | Gamepad → World, 210–355 | World, 356–445 |
+| Right | Ring, 40–179    | Ring → World, 180–350    | World, 351–445 |
+
+Choose **Left** or **Right** in the reference widget. The arrows step through
+that arm's marked ranges and individual keyframes, skipping gaps. Live preview
+remembers the last stage you inspected on each arm. During rollout playback,
+switching arms keeps the current time. At demo frame 190, for example, the
+left arm is approaching the gamepad (stage 1) while the right arm is already
+pushing the ring (stage 2). An unmarked interval has no stage on that arm.
+
+FLASH matches both objects before approaching and holds those matches during
+the coordinated movement. If the gamepad starts 2 cm left of its recorded
+position, the left tool starts 2 cm left, moves through a 1 cm offset halfway
+through the push, and finishes at its recorded workspace pose. The reference
+change uses a smooth interpolation of the two possible poses for each recorded
+sample. The right tool uses the ring's offset and its own timing. Gaps within
+an overlapping motion interpolate between adjacent references, using World
+at an unmarked outer edge.
+
+Each arm keeps its own IK and gripper commands. The longer approach sets the
+duration for both arms. The controller sends one combined command per demo
+frame. There is no inter-arm collision planning.
 
 ## Further reading
 

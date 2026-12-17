@@ -12,7 +12,7 @@ import json
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from itertools import islice
+from itertools import groupby, islice
 from pathlib import Path
 
 import numpy as np
@@ -22,13 +22,13 @@ from lerobot.robots.geometry import camera_to_bases
 from .demo_document import DEMO_FPS, resolve_stage_arms, tracking_stale_reason
 from .execution import TimedAction
 from .experimental_surface_session import PoseHint
-from .geometry import stage_tool_targets, transform
+from .geometry import interpolate, stage_tool_targets, transform
 from .live_surface_session import LIVE_METHOD, LiveSurfaceSession
 from .observations import RGBDFrame
 from .pipeline_version import PIPELINE_VERSION
 from .surface_kalman import PoseKalmanFilter
 
-PLAN_VERSION = 6
+PLAN_VERSION = 7
 POSE_AVAILABLE = {"initialized", "observed_candidate", "predicted"}
 
 
@@ -62,7 +62,10 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
         raise ValueError(f"{reason}; rebuild tracking before applying this demo")
     # One visible reference frame makes the demo->run object coordinates
     # reproducible. Later initialization would require another saved reference.
-    roles = {key.reference for key in document.keyframes} - {"world"}
+    from .demo_preview import demo_stages
+
+    stages = [stage for stage in demo_stages(document) if stage["reference"] != "world"]
+    roles = {stage["reference"] for stage in stages}
     if any(status["reference_frames"].get(role) != document.reference_frame for role in roles):
         raise ValueError(
             "Choose an object reference frame where every required object is visible, then track again"
@@ -70,19 +73,15 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
     if not (tracking_directory / "reference.npz").exists():
         raise ValueError("Track this demo again to save its object reference")
     load_reference(tracking_directory / "reference.npz", [obj.id for obj in document.objects])
-    from .demo_preview import demo_stages
-
     references = {}
-    for stage in demo_stages(document):
-        if stage["reference"] == "world":
-            continue
-        packet = json.loads((tracking_directory / "frames" / f"{stage['start']:06d}.json").read_text())
-        evidence = packet["objects"][stage["reference"]]
-        if evidence["status"] not in POSE_AVAILABLE or evidence["pose"] is None:
-            raise ValueError(
-                f"Range starting at frame {stage['start']}: {stage['reference']} has no usable pose"
-            )
-        references[stage["start"]] = evidence
+    for frame, simultaneous in groupby(stages, key=lambda stage: stage["start"]):
+        packet = json.loads((tracking_directory / "frames" / f"{frame:06d}.json").read_text())
+        for stage in simultaneous:
+            role = stage["reference"]
+            evidence = packet["objects"][role]
+            if evidence["status"] not in POSE_AVAILABLE or evidence["pose"] is None:
+                raise ValueError(f"Range starting at frame {frame}: {role} has no usable pose")
+            references[frame, role] = evidence
     return compile_actions(
         dataset,
         episode,
@@ -130,6 +129,42 @@ def tool_steps(positions):
     return lengths if lengths.ndim == 1 else lengths.max(axis=1)
 
 
+def _samples(document, names, references):
+    """Emit exactly one sample per selected frame, even with overlapping lanes."""
+    from .demo_ranges import demo_windows
+
+    object_names = {obj.id: obj.name for obj in document.objects}
+    for window in demo_windows(document):
+        stages = list(window.stages(object_names))
+        anchors = {}
+        for stage in stages:
+            role = stage["reference"]
+            if role == "world":
+                continue
+            identity = (window.start, role)
+            # Single-object callers may still supply one pose per entry frame.
+            if identity in references:
+                evidence = references[identity]
+            elif len(stages) == 1 and window.start in references:
+                evidence = references[window.start]
+            else:
+                raise ValueError(f"Missing {role} reference at frame {window.start}")
+            anchors[role] = {
+                "reference": role,
+                "reference_frame": window.start,
+                "arms": stage["arms"],
+                "demo_camera_from_reference": transform(evidence["pose"]).tolist(),
+                "reference_status": evidence["status"],
+                **({"reference_key": evidence["reference_key"]} if "reference_key" in evidence else {}),
+            }
+        targets = window.targets(names) if window.coordinated else None
+        for frame in range(window.start, window.end + 1):
+            extra = (
+                {"anchors": anchors, "lanes": targets[frame - window.start]} if targets is not None else {}
+            )
+            yield frame, stages[0], anchors.get(stages[0]["reference"], {}), extra
+
+
 def compile_actions(dataset, episode, document, robot, camera_name, model, references, tracking):
     """Compile fixed stage-entry coordinates supplied by the selected tracker."""
     base_from_camera = camera_to_bases(robot.geometry.to_dict(), camera_name)
@@ -142,53 +177,40 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
     action_names = dataset.meta.features["action"]["names"]
     keys = []
     previous = None
-    reference = np.eye(4)
-    reference_frame = None
-    reference_status = None
-    for key in document.keyframes:
-        row = dataset[first + key.frame]
+    names = sorted(model.description().get("arms", {}))
+    labels = {key.frame: key.label for key in document.keyframes if key.label}
+    for frame, stage, focus, extra in _samples(document, names, references):
+        row = dataset[first + frame]
         state = dict(zip(state_names, row["observation.state"].tolist(), strict=True))
         action = dict(zip(action_names, row["action"].tolist(), strict=True))
         tool = camera_from_base @ model.forward(state)
-        if key.starts_stage(previous):
-            # Same ranges as the editor: contiguous frames with one reference.
-            # Re-express the whole demonstrated motion in its entry frame.
-            # A held object moving with the tool must not cancel out the lift.
-            reference_frame = key.frame
-            reference, reference_status = camera_from_world, "world"
-            if key.reference != "world":
-                evidence = references[key.frame]
-                reference = transform(evidence["pose"])
-                reference_status = evidence["status"]
+        reference = np.asarray(focus.get("demo_camera_from_reference", camera_from_world))
         gripper = gripper_values(model, action)
         gripper_observed = gripper_values(model, state)
         if not np.isfinite([gripper, gripper_observed]).all():
             raise ValueError("Keyframe gripper action is nonfinite")
         entry_demo_speed = None
-        if previous is not None and key.frame > previous.frame + 1:
+        if previous is not None and frame > previous + 1:
             # A marked rest frame followed by pre-grasp supplies the actual
             # recorded approach speed, even though the intervening images are
             # not themselves keyframes.
             positions = []
-            for frame_index in range(previous.frame, key.frame + 1):
+            for frame_index in range(previous, frame + 1):
                 recorded = dataset[first + frame_index]["observation.state"]
                 recorded_state = dict(zip(state_names, recorded.tolist(), strict=True))
                 positions.append((camera_from_base @ model.forward(recorded_state))[..., :3, 3])
             path_m = float(tool_steps(positions).sum())
-            entry_demo_speed = path_m * dataset.fps / (key.frame - previous.frame)
+            entry_demo_speed = path_m * dataset.fps / (frame - previous)
         keys.append(
             {
-                "frame": key.frame,
-                "reference": key.reference,
-                "arms": key.arms,
-                "reference_frame": reference_frame,
-                "reference_status": reference_status,
-                **(
-                    {"reference_key": references[reference_frame]["reference_key"]}
-                    if key.reference != "world" and "reference_key" in references[reference_frame]
-                    else {}
-                ),
-                "label": key.label,
+                "frame": frame,
+                "reference": stage["reference"],
+                "arms": stage["arms"],
+                "reference_frame": stage["start"],
+                "reference_status": focus.get("reference_status", "world"),
+                **({"reference_key": focus["reference_key"]} if "reference_key" in focus else {}),
+                **extra,
+                "label": labels.get(frame, ""),
                 "reference_from_tool": (np.linalg.inv(reference) @ tool).tolist(),
                 "demo_camera_from_reference": reference.tolist(),
                 "demo_tool": tool.tolist(),
@@ -198,7 +220,7 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
                 "entry_demo_speed_m_s": entry_demo_speed,
             }
         )
-        previous = key
+        previous = frame
     return {
         "version": PLAN_VERSION,
         "pipeline_version": PIPELINE_VERSION,
@@ -378,6 +400,39 @@ def reference_available(plan, first, observed, *, now):
     return observed.get("status") in POSE_AVAILABLE
 
 
+def required_references(key):
+    if "anchors" in key:
+        return key["anchors"]
+    return {} if key["reference"] == "world" else {key["reference"]: key}
+
+
+def missing_reference(plan, key, observations, *, now):
+    return next(
+        (
+            role
+            for role, anchor in required_references(key).items()
+            if not reference_available(plan, anchor, observations.get(role), now=now)
+        ),
+        None,
+    )
+
+
+def _lane_targets(bases, key, offsets):
+    """Blend two mapped poses of the *same* recorded tool sample, in camera coordinates."""
+    demo = np.asarray(key["demo_tool"])
+    tools = []
+    for lane, tool in zip(key["lanes"], np.reshape(demo, (-1, 4, 4)), strict=True):
+        start, end, weight = lane["start"], lane["end"], lane["weight"]
+        a = offsets[start] @ tool
+        if start == end or weight == 0:
+            tools.append(a)
+        elif weight == 1:
+            tools.append(offsets[end] @ tool)
+        else:
+            tools.append(interpolate(a, offsets[end] @ tool, weight))
+    return bases @ np.asarray(tools).reshape(demo.shape)
+
+
 def _reference_for_range(plan, first, observations, now):
     role = first["reference"]
     if role == "world":
@@ -439,6 +494,20 @@ class PreparedDemoPlan:
         if not np.array_equal(self.base_from_camera, camera_to_bases(self.data["robot_geometry"], name)):
             raise ValueError("Execution plan does not match the recorded camera calibration")
         self.arm_indices = {}
+        for key in keys:
+            if "lanes" in key:
+                if np.shape(key["demo_tool"]) != expected_shape or len(key["lanes"]) != (
+                    len(arms) if arms else 1
+                ):
+                    raise ValueError("Expected one trajectory per tool")
+                roles = {"world", *key["anchors"]}
+                for lane in key["lanes"]:
+                    if lane["start"] not in roles or lane["end"] not in roles or not 0 <= lane["weight"] <= 1:
+                        raise ValueError("Invalid trajectory reference or weight")
+                for role, anchor in key["anchors"].items():
+                    if role != anchor["reference"] or anchor["reference_frame"] != key["reference_frame"]:
+                        raise ValueError("Mismatched trajectory reference")
+                    transform(anchor["demo_camera_from_reference"])
         if arms:
             names = sorted(arms)
             for key, tool in zip(keys, self.reference_tools, strict=True):
@@ -514,13 +583,27 @@ def plan_demo_range(
     first = keys[index]
     end = prepared.range_ends[index]
     range_keys = keys[index:end]
-    reference, evidence = _reference_for_range(plan, first, observations, now)
+    offsets = {"world": np.eye(4)}
+    if first.get("anchors"):
+        # A coordinated push is planned from a single scene snapshot. Never
+        # feed the motion of an object being pushed back into its own start.
+        records = {}
+        for role, anchor in first["anchors"].items():
+            live, records[role] = _reference_for_range(plan, anchor, observations, now)
+            offsets[role] = live @ np.linalg.inv(anchor["demo_camera_from_reference"])
+        primary = records[first["reference"]]
+        reference = np.asarray(primary["camera_from_reference"])
+        evidence = {**primary, "anchors": records}
+    else:
+        reference, evidence = _reference_for_range(plan, first, observations, now)
     if evidence is not None:
         evidence["planned_at_s"] = now
 
     selected = prepared.arm_indices.get(first["reference_frame"])
 
     def ik_target(i):
+        if "lanes" in keys[i]:
+            return _lane_targets(prepared.base_from_camera, keys[i], offsets)
         return stage_tool_targets(
             prepared.base_from_camera,
             reference,

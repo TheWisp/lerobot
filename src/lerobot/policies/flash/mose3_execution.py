@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from .appearance import Sam3MaskSource
-from .demo_execution import compile_actions, validate_demo
+from .demo_execution import compile_actions, required_references, validate_demo
 from .demo_preview import demo_stages
 from .demo_tracking import DemoFrames
 from .mose3_recorded_depth import RECORDED_DEPTH_VERSION, save_recorded_bundle
@@ -22,7 +22,7 @@ from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .tracking_graph import tracking_graph
 
 # Independent of recorded surface results and the execution plan schema.
-MOSE3_EXECUTION_VERSION = 7
+MOSE3_EXECUTION_VERSION = 8
 
 
 def execution_protocol():
@@ -76,7 +76,11 @@ def compile_mose3_demo(dataset, episode, document, robot, camera_name, directory
         key = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
         context["reference_key"] = key
         stages.append({"bundle": relative, "context": context})
-        references[stage["start"]] = {"pose": np.eye(4), "status": "pending_mose3", "reference_key": key}
+        references[stage["start"], stage["reference"]] = {
+            "pose": np.eye(4),
+            "status": "pending_mose3",
+            "reference_key": key,
+        }
     return compile_actions(
         dataset,
         episode,
@@ -100,7 +104,7 @@ def compile_mose3_demo(dataset, episode, document, robot, camera_name, directory
 def validate_references(plan, directory):
     if plan.get("tracking_protocol") != execution_protocol():
         raise ValueError("MoSE3 execution code changed; prepare the demo again")
-    expected = {k["reference_key"] for k in plan["keyframes"] if k["reference"] != "world"}
+    expected = {a["reference_key"] for k in plan["keyframes"] for a in required_references(k).values()}
     actual = {s["context"]["reference_key"] for s in plan["stages"]}
     if actual != expected:
         raise ValueError("MoSE3 stage references do not match the prepared actions")
@@ -157,7 +161,7 @@ class MoSE3RunTracker:
 
     def _select_stage_object(self, stage):
         previous = self.mask_source
-        previous.reset_tracking()
+        previous.reset_tracking(clear_clicks=True)
         selected_object = next(
             obj
             for obj in self.plan["document"]["objects"]
@@ -356,20 +360,25 @@ class MoSE3RunTracker:
                         "rotation_deg": angle if measured and predicted else None,
                     },
                 }
-                reference = np.asarray(stage["demo_motion"]["pose"])
+                pose_data = stage["demo_motion"]["pose"]
+                reference_from_camera = np.linalg.inv(pose_data)
+                update = {
+                    "demo_camera_from_reference": pose_data,
+                    "reference_status": "depth_supported" if measured else "metric_prediction",
+                }
                 for key in self.plan["keyframes"]:
+                    anchor = key.get("anchors", {}).get(role)
+                    if anchor and anchor["reference_key"] == context["reference_key"]:
+                        anchor.update(update)
                     if key.get("reference_key") == context["reference_key"]:
-                        key["demo_camera_from_reference"] = reference.tolist()
-                        key["reference_from_tool"] = (
-                            np.linalg.inv(reference) @ np.asarray(key["demo_tool"])
-                        ).tolist()
-                        key["reference_status"] = "depth_supported" if measured else "metric_prediction"
+                        key.update(update)
+                        key["reference_from_tool"] = (reference_from_camera @ key["demo_tool"]).tolist()
                 # Release the dense inference result before processing another stage.
                 del output
         self.plan["demo_motion_resolved"] = self.graph.needs("metric_motion")
         atomic_json(self.directory / "plan.json", self.plan)
         previous = self.mask_source
-        previous.reset_tracking()
+        previous.reset_tracking(clear_clicks=True)
         objects = {o["id"]: o for o in self.plan["document"]["objects"]}
         self.mask_source = Sam3MaskSource(
             {role: objects[role]["name"] for role in self.sessions},
@@ -405,7 +414,7 @@ class MoSE3RunTracker:
             display = next((key for key in self.plan["keyframes"] if key["reference"] != "world"), None)
         row["mose3_by_object"] = {}
         for role, session in self.sessions.items():
-            active = current is not None and current["reference"] == role
+            active = required_references(current).get(role) if current else None
             displayed = display is not None and display["reference"] == role
             session.input_debug = self.input_debug if displayed else None
             if displayed and self.input_debug is not None:
@@ -421,7 +430,7 @@ class MoSE3RunTracker:
             # Geometry, support gates and occlusion fallback are shared with
             # camera preview. Execution adds only stage identity and eligibility.
             obj["reference_key"] = (
-                current["reference_key"]
+                active["reference_key"]
                 if active
                 else next(
                     s["context"]["reference_key"]

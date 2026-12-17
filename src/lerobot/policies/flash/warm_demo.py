@@ -55,11 +55,14 @@ class WarmDemo:
             ),
             self.tracker.plan["stages"][0],
         )
-        return next(
-            key
-            for key in self.tracker.plan["keyframes"]
-            if key.get("reference_key") == stage["context"]["reference_key"]
-        )
+        from .demo_execution import required_references
+
+        role = stage["context"]["stage"]["reference"]
+        for key in self.tracker.plan["keyframes"]:
+            selected = required_references(key).get(role)
+            if selected and selected["reference_key"] == stage["context"]["reference_key"]:
+                return {**key, **selected}
+        raise ValueError("No matching reference in the prepared demo")
 
     def select(self, directory, context, source, model, prepare_bundle):
         if self.active:

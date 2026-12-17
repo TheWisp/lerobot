@@ -468,13 +468,14 @@ class DemoPreviewRequest(BaseModel):
 @router.get("/preview/stages")
 async def preview_stages(demo_id: str):
     def read():
-        from lerobot.policies.flash.demo_preview import demo_stages
+        from lerobot.policies.flash.demo_preview import demo_stages, preview_tracks
 
         entry = next((d for d in _read_library()["demos"] if d["id"] == demo_id), None)
         if entry is None:
             raise ValueError("Choose a saved demo")
         dataset = _open_demo(entry)
         document, source = load_document(dataset, entry["episode"])
+        stages = demo_stages(document)
         return {
             "demo_id": demo_id,
             "revision": document.revision,
@@ -482,7 +483,8 @@ async def preview_stages(demo_id: str):
             "length": source["length"],
             "episode": entry["episode"],
             "camera": document.camera,
-            "stages": demo_stages(document),
+            "stages": stages,
+            "tracks": preview_tracks(document, source["arm_names"], stages),
         }
 
     try:

@@ -1,6 +1,6 @@
 /* Demo authoring only: Run owns hardware, ChunkPlayer owns episode playback. */
 const flashEditor = {visible:false, generation:0, dataset:null, document:null, source:null,
-    player:null, frame:0, dirty:false, picking:null, reference:'world', rangeStart:null, busy:false, recording:null, mode:'live', library:{demos:[]}, rollouts:[], entry:null, view:'2d'};
+    player:null, frame:0, dirty:false, picking:null, reference:'world', endReference:null, arms:null, rangeStart:null, busy:false, recording:null, mode:'live', library:{demos:[]}, rollouts:[], entry:null, view:'2d'};
 const editorElement = id => document.getElementById('flash-editor-'+id);
 flashEditor.match = {generation:0, data:null, index:0, request:null, active:false, loading:false, failed:false, image:null, landmarks:[], images:{}};
 
@@ -27,39 +27,101 @@ async function selectFlashPreviewDemo(){
     try{
         const data=await editorRequest('/api/run/flash/editor/preview/stages?'+new URLSearchParams({demo_id:id}));
         if(generation!==match.generation||editorElement('apply-demo').value!==id)return;
-        match.data=data;
-        match.index=Math.max(0,data.stages.findIndex(stage=>stage.reference!=='world'));
+        setFlashPreviewData(data);
     }catch(error){if(generation===match.generation)editorStatus(error.message);}
     finally{if(generation===match.generation){match.loading=false;renderFlashPreviewStage();scheduleFlashDemoMatch();}}
 }
-async function stepFlashPreviewStage(delta){
-    const match=flashEditor.match;if(!match.data)return;
-    match.index=Math.max(0,Math.min(match.data.stages.length-1,match.index+delta));
+// The selected range determines the clip. Its reference_index points to the
+// original shared match used by Apply, even when one arm starts much later.
+function flashPreviewStages(){
+    const {data,arm}=flashEditor.match;
+    return data?.tracks?.[arm]||data?.stages||[];
+}
+function flashPreviewStage(){return flashPreviewStages()[flashEditor.match.index];}
+function setFlashPreviewData(data){
+    const arms=Object.keys(data.tracks||{});
+    const arm=arms.find(name=>data.tracks[name].length)||arms[0];
+    Object.assign(flashEditor.match,{data,arm,selections:{},demoFrame:null,
+        index:arm?0:Math.max(0,data.stages.findIndex(stage=>stage.reference!=='world'))});
+}
+function sameFlashWindow(a,b){return a&&b&&a.start===b.start&&a.end===b.end;}
+function flashPreviewWindows(){
+    const {index,demoFrame}=flashEditor.match,stages=flashPreviewStages(),windows=[];
+    stages.forEach((stage,i)=>{
+        if(!sameFlashWindow(stages[i-1],stage))windows.push([]);
+        windows.at(-1).push(i);
+    });
+    const current=windows.findIndex(indices=>indices.includes(index));
+    const next=current<0?windows.findIndex(indices=>stages[indices[0]].start>demoFrame):current+1;
+    const prev=current<0?(next<0?windows.length:next)-1:current-1;
+    return {windows,current,prev:windows[prev],next:windows[next]};
+}
+function stepFlashPreviewStage(delta){
+    const {prev,next}=flashPreviewWindows(),target=delta<0?prev:next;
+    if(target)return selectFlashPreviewReference(target[0]);
+}
+function flashStageAtFrame(frame){
+    return flashPreviewStages().findIndex(s=>s.start<=frame&&frame<=s.end);
+}
+async function selectFlashPreviewReference(index,arm=flashEditor.match.arm){
+    const match=flashEditor.match;
+    if(arm!==match.arm){
+        match.selections[match.arm]=match.index;
+        match.arm=arm;
+        index=match.demoFrame==null?(match.selections[arm]??0):flashStageAtFrame(match.demoFrame);
+    }else if(match.index===index)return;
+    match.index=index;
     if(flashEditor.mode==='rollout'){await window.FlashStagePreview?.selectRecordedStage();return;}
-    const clear=clearFlashDemoMatch({keepTracking:flashEditor.setup?.live_tracking_method==='mose3'}),generation=match.generation;await clear;
+    const stage=flashPreviewStage();
+    const keepTracking=!!stage&&stage.reference!=='world'&&flashEditor.setup?.live_tracking_method==='mose3';
+    const clear=clearFlashDemoMatch({keepTracking}),generation=match.generation;await clear;
     if(generation===match.generation)scheduleFlashDemoMatch();
 }
 function scheduleFlashDemoMatch(){
     const match=flashEditor.match;clearTimeout(match.timer);
-    const stage=match.data?.stages[match.index];
+    const stage=flashPreviewStage();
     if(flashEditor.mode!=='live'||!stage||flashEditor.setup?.live_tracking_method!=='mose3')return;
     if(stage.reference==='world'){editorStatus('World-relative stage · camera stays live.');return;}
+    if(!flashEditor.previewRunning&&(!flashEditor.setup.robot||!flashEditor.setup.camera)){
+        editorStatus('Select a robot and camera in Settings for live matching.');return;
+    }
     const generation=match.generation;
     match.timer=setTimeout(()=>{if(generation===match.generation)void startFlashDemoMatch();},150);
 }
+function flashPreviewChoices(id,choices,active,label,choose,blocked){
+    const group=editorElement(id);
+    group.hidden=choices.length<2;
+    if(group.hidden)return;
+    if(group.children.length!==choices.length)group.replaceChildren(...choices.map(()=>editorButton('',null)));
+    choices.forEach((choice,i)=>{
+        const button=group.children[i];
+        button.textContent=label(choice);
+        button.title='Preview '+button.textContent;
+        button.setAttribute('aria-pressed',String(choice===active));
+        button.disabled=blocked;
+        button.onclick=()=>{if(choice!==active)return choose(choice);};
+    });
+}
 function renderFlashPreviewStage(){
-    const match=flashEditor.match,data=match.data,stage=data?.stages[match.index];
+    const match=flashEditor.match,data=match.data,stage=flashPreviewStage();
     const selected=!!editorElement('apply-demo').value;
     const blocked=flashEditor.busy||!!flashEditor.recording||!!flashEditor.execution?.running;
     editorElement('apply-demo').disabled=blocked;
     editorElement('preview-stage').hidden=!selected;
     editorElement('match-demo').hidden=!selected||!match.failed;
+    const {windows,current,prev,next}=flashPreviewWindows(),indices=windows[current]||[];
+    flashPreviewChoices('stage-arms',Object.keys(data?.tracks||{}),match.arm,flashArmName,
+        arm=>selectFlashPreviewReference(0,arm),blocked);
+    flashPreviewChoices('stage-objects',indices,match.index,i=>flashPreviewStages()[i].name,
+        i=>selectFlashPreviewReference(i),blocked);
     const time=frame=>(frame/(data?.fps||30)).toFixed(1)+'s';
-    editorElement('stage-count').textContent=stage?`${match.index+1}/${data.stages.length} · ${time(stage.start)}${stage.end===stage.start?'':'–'+time(stage.end)}`:'';
-    editorElement('stage-name').textContent=match.loading&&!data?'Loading stages…':stage?flashStageTitle(stage):'No marked keyframes or ranges';
-    editorElement('stage-label').title=stage?`Frames ${stage.start}–${stage.end} · Relative to ${stage.name}${flashArmSuffix(stage)}`:'';
-    editorElement('stage-prev').disabled=blocked||!stage||match.index===0;
-    editorElement('stage-next').disabled=blocked||!stage||match.index===data.stages.length-1;
+    editorElement('stage-count').textContent=stage?`Stage ${current+1}/${windows.length} · ${time(stage.start)}${stage.end===stage.start?'':'–'+time(stage.end)}`:'';
+    const empty=match.demoFrame!=null&&data?.tracks?.[match.arm]?'No marked stage':'No marked keyframes or ranges';
+    editorElement('stage-name').textContent=match.loading&&!data?'Loading stages…':stage?flashStageTitle(stage):empty;
+    editorElement('stage-name').hidden=indices.length>1&&!match.arm;
+    editorElement('stage-label').title=stage?`Frames ${stage.start}–${stage.end} · ${flashStageTitle(stage)}`:'';
+    editorElement('stage-prev').disabled=blocked||!prev;
+    editorElement('stage-next').disabled=blocked||!next;
     editorElement('match-demo').textContent='Retry matching';
     editorElement('match-demo').disabled=blocked||!stage||stage.reference==='world'||flashEditor.setup?.live_tracking_method!=='mose3';
     editorElement('match-demo').title=stage?.reference==='world'?'World-relative stage: no object matching needed':flashEditor.setup?.live_tracking_method!=='mose3'?'Select MoSE3 in Settings':'Track this stage’s demo points in the live camera';
@@ -68,7 +130,7 @@ function renderFlashPreviewStage(){
 }
 async function startFlashDemoMatch(){
     const match=flashEditor.match;
-    const data=match.data,stage=data?.stages[match.index];if(!stage||stage.reference==='world')return;
+    const data=match.data,stage=flashPreviewStage();if(!stage||stage.reference==='world')return;
     if(flashEditor.busy||flashEditor.recording||flashEditor.execution?.running)return;
     const generation=++match.generation;
     const request=crypto.randomUUID();match.request=request;match.loading=true;match.failed=false;renderFlashPreviewStage();
@@ -78,7 +140,7 @@ async function startFlashDemoMatch(){
         if(generation!==match.generation)return;
         stopFlashHistoryPlayback();flashLive.historyActive=false;flashLive.streamMode='processed';syncFlashLiveControls();
         const response=await editorRequest('/api/run/flash/editor/preview/match',{
-            request_id:request,demo_id:data.demo_id,stage:match.index,revision:data.revision});
+            request_id:request,demo_id:data.demo_id,stage:stage.reference_index??match.index,revision:data.revision});
         if(generation!==match.generation)return;
         match.images=response.images||{[response.context.reference_frame]:response.image};
         await showFlashDemoReference(response.context.reference_frame);
@@ -96,7 +158,7 @@ async function showFlashDemoReference(frame){
     const image=new Image();image.src=encoded.image;await image.decode();
     if(generation!==match.generation||match.referenceFrame!==frame)return;
     match.image=image;
-    const stage=match.data.stages[match.index],outside=frame<stage.start||frame>stage.end;
+    const stage=flashPreviewStage(),outside=frame<stage.start||frame>stage.end;
     editorElement('match-caption').textContent=`${stage.name} · frame ${frame} · ${(frame/match.data.fps).toFixed(2)}s${outside?' · object reference outside this stage':''}`;
     drawFlashDemoReference();renderFlashPreviewStage();
 }
@@ -110,12 +172,16 @@ function drawFlashDemoReference(){
 function receiveFlashDemoMatch(packet){
     const match=flashEditor.match,context=packet.demo_preview;
     if(!context||context.request_id!==match.request)return;
-    if(flashEditor.execution?.running&&Number.isInteger(context.stage_index)&&match.data?.stages[context.stage_index]){
+    if(!match.arm&&flashEditor.execution?.running&&Number.isInteger(context.stage_index)&&match.data?.stages[context.stage_index]){
         match.index=context.stage_index;renderFlashPreviewStage();
     }
-    void showFlashDemoReference(context.reference_frame);
-    match.landmarks=context.landmarks||[];match.bounds=context.bounds_xyxy;drawFlashDemoReference();
-    const object=Object.values(packet.objects||{})[0];
+    // Apply can report the other arm's reference while tracking both objects.
+    const stage=flashPreviewStage();
+    if(!match.arm||context.stage_index===stage?.reference_index){
+        void showFlashDemoReference(context.reference_frame);
+        match.landmarks=context.landmarks||[];match.bounds=context.bounds_xyxy;drawFlashDemoReference();
+    }
+    const object=packet.objects?.[stage?.reference]??packet.objects?.object;
     editorElement('match-status').textContent=object?.status==='depth_supported'?'Tracking · RGB-D support':object?.reason||'Finding matching points…';
 }
 async function editorRequest(url, body, method='POST') {
@@ -502,8 +568,9 @@ async function selectFlashEditorEpisode(episode=0) {
         const data=await editorRequest(`/api/run/flash/editor/document?dataset_id=${encodeURIComponent(flashEditor.dataset.id)}&episode=${episode}`);
         if(generation!==flashEditor.generation)return false;
         flashEditor.viewer?.dispose();flashEditor.viewer=null;
-        Object.assign(flashEditor,{mode:'demo',document:data.document,source:data.source,episode,dirty:false,frame:data.document.keyframes[0]?.frame||0,picking:null,reference:'world',arms:null,rangeStart:null,overlay:null,view:'2d',displayResult:null,displaySchema:false,depthColorRange:null});
-        editorElement('full-recording').checked=data.document.keyframes.length<2;
+        Object.assign(flashEditor,{mode:'demo',document:data.document,source:data.source,episode,dirty:false,frame:data.document.keyframes[0]?.frame||0,picking:null,reference:'world',endReference:null,arms:null,rangeStart:null,overlay:null,view:'2d',displayResult:null,displaySchema:false,depthColorRange:null});
+        // Show unmarked lead-in, gaps and trailing frames when authoring arm tracks.
+        editorElement('full-recording').checked=data.source.arm_names?.length>1||data.document.keyframes.length<2;
         const preferredCamera='observation.images.'+flashEditor.setup?.camera;
         if(!data.document.revision && data.source.cameras[preferredCamera])data.document.camera=preferredCamera;
         editorElement('name').value=data.document.name==='Untitled demo'?'':data.document.name;
@@ -590,7 +657,7 @@ function updateFlashDemoPlaybackRange(){
     const full=editorElement('full-recording');
     // A single keyframe defines a pose, not a playable time span. Keep the
     // whole recording available, including after removing a marked range.
-    full.disabled=keys.length<2;
+    full.disabled=keys.length<2||keys[0].frame===keys.at(-1).frame;
     if(full.disabled)full.checked=true;
     const start=keys.length&&!full.checked?keys[0].frame:0;
     const end=keys.length&&!full.checked?keys.at(-1).frame:source.length-1;
@@ -601,6 +668,7 @@ function updateFlashDemoPlaybackRange(){
         flashEditor.frame=Math.max(start,Math.min(end,flashEditor.frame));
         seekFlashDemo(flashEditor.frame);
     }
+    renderFlashLanes(start,end);
     drawFlashDemoTrajectory();
 }
 async function loadFlashDemoTrajectory(){
@@ -698,13 +766,13 @@ function flashArmOptions(){
 }
 function newFlashKeyframe(){
     const {frame,reference,arms,source}=flashEditor;
-    const selected=reference!=='world'&&source.arm_names?.length>1?(arms||source.arm_names):null;
+    const selected=source.arm_names?.length>1?(arms||source.arm_names):null;
     return {frame,reference,arms:selected,label:''};
 }
 function sameFlashArms(a,b){return JSON.stringify(a.arms??null)===JSON.stringify(b.arms??null);}
 function renderFlashArmChoice(busy){
     const options=flashArmOptions(),group=editorElement('arms');
-    const hidden=!options.length||flashEditor.reference==='world';
+    const hidden=!options.length||(flashEditor.reference==='world'&&!flashEditor.arms&&!flashEditor.endReference);
     editorElement('arm-choice').hidden=hidden;
     group.replaceChildren();
     if(hidden)return;
@@ -716,27 +784,39 @@ function renderFlashArmChoice(busy){
         group.append(button);
     }
     const other=flashEditor.source.arm_names.filter(name=>!key.arms.includes(name));
-    editorElement('arm-hint').textContent=other.length===1?`${flashArmName(other[0])} arm follows its recorded path in World.`:other.length?'Other arms follow their recorded paths in World.':'';
+    editorElement('arm-hint').textContent=other.length===1?`${flashArmName(other[0])} arm can have a separate range.`:other.length?'Other arms can have separate ranges.':'';
 }
 function flashRangeArmSelect(range,busy){
     const select=document.createElement('select');
     select.setAttribute('aria-label',`Arms following ${flashDemoReferenceName(range.reference)} at frame ${range.start}`);
-    select.title='Only selected arms follow the object. Other arms replay their recorded motion in World.';
+    select.title='Assign this range to one or more arms.';
     select.disabled=busy;
     const options=flashArmOptions();
     for(const choice of options)select.add(new Option(choice.label,choice.label,false,sameFlashArms(range,choice)));
     select.onchange=()=>{
-        for(const key of flashEditor.document.keyframes){
-            if(key.frame>=range.start&&key.frame<=range.end)key.arms=options[select.selectedIndex].arms;
+        const arms=options[select.selectedIndex].arms;
+        const conflict=flashRangeConflict(range,arms);
+        if(conflict){
+            select.value=options.find(option=>sameFlashArms(range,option)).label;
+            editorStatus(`Frame ${conflict.frame} already has a range for that arm.`);return;
         }
+        for(const key of range.keys)key.arms=arms;
         editorChanged();
     };
     return select;
 }
+function shareFlashArm(a,b){
+    return !a||!b||a.some(name=>b.includes(name));
+}
+function flashRangeConflict(range,arms){
+    const own=new Set(range.keys);
+    return flashEditor.document.keyframes.find(key=>key.frame>=range.start&&key.frame<=range.end&&
+        !own.has(key)&&shareFlashArm(arms,key.arms));
+}
 function markFlashDemoKeyframe(){
     const doc=flashEditor.document;if(!doc)return;
     flashEditor.player?.pause();
-    if(doc.keyframes.some(k=>k.frame===flashEditor.frame)){editorStatus('This image is already a keyframe.');return;}
+    if(doc.keyframes.some(k=>k.frame===flashEditor.frame&&shareFlashArm(k.arms,flashEditor.arms))){editorStatus('This image is already a keyframe.');return;}
     doc.keyframes.push(newFlashKeyframe());
     doc.keyframes.sort((a,b)=>a.frame-b.frame);editorChanged();
 }
@@ -751,36 +831,183 @@ function finishFlashDemoRange(){
     if(!doc||!start)return;
     flashEditor.player?.pause();
     if(end<start.frame){editorStatus('Choose an end frame at or after the range start.');return;}
-    const existing=new Map(doc.keyframes.map(k=>[k.frame,k]));
+    const destination=flashEditor.endReference;
+    if(destination&&end===start.frame){editorStatus('A change of reference needs at least two frames.');return;}
+    const existing=new Map(doc.keyframes.filter(k=>shareFlashArm(k.arms,start.arms)).map(k=>[k.frame,k]));
     for(let frame=start.frame;frame<=end;frame++){
         if(existing.has(frame)&&existing.get(frame).reference!==start.reference){
             editorStatus(`Frame ${frame} uses another reference: ${flashDemoReferenceName(existing.get(frame).reference)}. This range uses ${flashDemoReferenceName(start.reference)}. Choose the matching reference and mark the start again, or remove that keyframe.`);return;
+        }
+        if(existing.has(frame)&&(existing.get(frame).end_reference||null)!==destination){
+            editorStatus(`Frame ${frame} uses a different end reference.`);return;
         }
         if(existing.has(frame)&&!sameFlashArms(existing.get(frame),start)){
             editorStatus(`Frame ${frame} uses a different arm selection. Edit the existing stage or choose a matching start.`);return;
         }
     }
     for(let frame=start.frame;frame<=end;frame++){
-        if(!existing.has(frame))doc.keyframes.push({...start,frame});
+        if(!existing.has(frame))doc.keyframes.push({...start,frame,end_reference:destination});
     }
     doc.keyframes.sort((a,b)=>a.frame-b.frame);flashEditor.rangeStart=null;editorChanged();
     editorStatus(`Marked every frame from ${start.frame} through ${end}.`);
 }
 function flashDemoKeyRanges(keys){
-    const ranges=[];
+    const ranges=[],latest=new Map();
     for(const key of keys){
-        const last=ranges.at(-1);
-        if(last&&last.end+1===key.frame&&last.reference===key.reference&&sameFlashArms(last,key)){last.end=key.frame;}
-        else ranges.push({start:key.frame,end:key.frame,reference:key.reference,arms:key.arms});
+        const group=JSON.stringify(key.arms||null),last=latest.get(group);
+        const destination=key.end_reference||null;
+        if(last&&last.end+1===key.frame&&last.reference===key.reference&&last.end_reference===destination){
+            last.end=key.frame;last.keys.push(key);
+        }else{
+            const range={start:key.frame,end:key.frame,reference:key.reference,end_reference:destination,arms:key.arms,keys:[key]};
+            latest.set(group,range);ranges.push(range);
+        }
     }
     return ranges;
 }
+function flashObjectColor(id){return ['#ffb45b','#69d4ee','#ad9fff'][Number(id.at(-1))-1]||'#bacade';}
 function flashDemoReferenceName(reference){
     return reference==='world'?'World (fixed workspace)':flashEditor.document.objects.find(o=>o.id===reference)?.name||reference;
 }
+function flashRangeTitle(key,short=false){
+    const name=id=>id==='world'&&(short||key.end_reference)?'World':flashDemoReferenceName(id);
+    return key.end_reference?name(key.reference)+' → '+name(key.end_reference):name(key.reference);
+}
+function removeFlashRange(range){
+    const members=new Set(range.keys),doc=flashEditor.document;
+    doc.keyframes=doc.keyframes.filter(key=>!members.has(key));
+    editorChanged();
+}
+function editFlashRange(range){
+    flashEditor.player?.pause();editorElement('play').textContent='Play';
+    const dialog=editorElement('range-dialog'),form=dialog.querySelector('form'),error=form.querySelector('p');
+    const {first,last,source,destination}=form.elements,doc=flashEditor.document;
+    const adding=!range.keys.length;
+    form.querySelector('button[type=submit]').textContent=adding?'Add to track':'Update range';
+    editorElement('range-title').textContent=(adding?'Add keyframe or range · ':'Edit range · ')+(range.arms?flashArmLabel(range):'Both arms');
+    first.max=last.max=flashEditor.source.length-1;
+    first.value=range.start;last.value=range.end;
+    source.replaceChildren();destination.replaceChildren(new Option('Same as start',''));
+    for(const choice of [{id:'world',name:'World'},...doc.objects]){
+        source.add(new Option(choice.name,choice.id));destination.append(new Option(choice.name,choice.id));
+    }
+    source.value=range.reference;destination.value=range.end_reference||'';
+    error.hidden=true;
+    form.onsubmit=event=>{
+        event.preventDefault();
+        const start=first.valueAsNumber,end=last.valueAsNumber;
+        const end_reference=destination.value&&destination.value!==source.value?destination.value:null;
+        const conflict=flashRangeConflict({...range,start,end},range.arms);
+        error.hidden=false;
+        if(start>end){error.textContent='The last frame must follow the first.';return;}
+        if(start===end&&end_reference){error.textContent='A change of reference needs at least two frames.';return;}
+        if(conflict){error.textContent=`Frame ${conflict.frame} already has a range for that arm.`;return;}
+        const previous=new Map(range.keys.map(k=>[k.frame,k]));
+        const members=new Set(range.keys);
+        doc.keyframes=doc.keyframes.filter(k=>!members.has(k));
+        for(let frame=start;frame<=end;frame++){
+            doc.keyframes.push({frame,arms:range.arms,reference:source.value,end_reference,label:previous.get(frame)?.label||''});
+        }
+        doc.keyframes.sort((a,b)=>a.frame-b.frame);
+        dialog.close();editorChanged();seekFlashDemo(start);
+    };
+    dialog.showModal();
+}
+function updateFlashLaneCursor(frame=flashEditor.frame){
+    if(editorElement('arm-stack').hidden)return;
+    const slider=editorElement('position'),span=Number(slider.max)-Number(slider.min);
+    editorElement('timeline').style.setProperty('--cursor',100*(frame-Number(slider.min))/Math.max(1,span)+'%');
+}
+function startFlashTrackSelection(event,start,end,disabled,create){
+    const track=event.currentTarget;
+    if(event.target!==track||event.button!==0||!event.isPrimary)return;
+    const span=Math.max(1,end-start);
+    const rect=track.getBoundingClientRect();
+    const frame=e=>start+Math.round((end-start)*Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width)));
+    const first=frame(event);
+    track.setPointerCapture(event.pointerId);
+    const lanes=editorElement('lanes');
+    const bands=Array.from(lanes.children,row=>{
+        const band=document.createElement('div');band.className='row-selection';
+        row.lastChild.append(band);
+        return band;
+    });
+    track.onpointermove=e=>{
+        const last=frame(e);
+        for(const band of bands){
+            band.style.left=100*(Math.min(first,last)-start)/span+'%';
+            band.style.width=100*Math.abs(first-last)/span+'%';
+        }
+    };
+    track.onpointerup=e=>{
+        const last=frame(e);
+        if(disabled||first===last||Math.abs(e.clientX-event.clientX)<4)seekFlashDemo(first);
+        else create(Math.min(first,last),Math.max(first,last));
+    };
+    track.onlostpointercapture=()=>{bands.forEach(band=>band.remove());track.onpointermove=track.onpointerup=null;};
+}
+function renderFlashLanes(start,end){
+    const host=editorElement('lanes'),names=flashEditor.source.arm_names||[];
+    const stack=editorElement('arm-stack'),slider=editorElement('position'),transport=editorElement('transport');
+    const multi=names.length>1;
+    // Keep the same keyboard-accessible slider and player in either layout.
+    stack.hidden=!multi;
+    transport.className=multi?'controls-bar':'flash-viewer-transport';
+    if(multi&&slider.parentElement===transport)editorElement('scrubber').append(slider);
+    if(!multi&&slider.parentElement===editorElement('scrubber'))transport.insertBefore(slider,editorElement('time'));
+    host.replaceChildren();
+    if(!multi)return;
+    const span=Math.max(1,end-start),position=frame=>100*(frame-start)/span+'%';
+    const ranges=flashDemoKeyRanges(flashEditor.document.keyframes);
+    const disabled=flashEditor.busy||!!flashEditor.rangeStart;
+    for(const arm of names){
+        const row=document.createElement('div');row.className='feature-row';
+        const header=document.createElement('div');header.className='row-label';
+        const label=editorButton(flashArmName(arm),()=>{flashEditor.arms=[arm];renderFlashEditor();});
+        label.className='row-name';
+        label.setAttribute('aria-label','Select '+arm+' arm');
+        label.setAttribute('aria-pressed',String(!flashEditor.arms||flashEditor.arms.includes(arm)));
+        const create=(first,last)=>editFlashRange({start:first,end:last,arms:[arm],keys:[],
+            reference:flashEditor.reference,end_reference:flashEditor.endReference});
+        const add=editorButton('+',()=>create(flashEditor.frame,flashEditor.frame));
+        add.title='Add a keyframe or range on the '+arm+' arm at the playhead';
+        add.setAttribute('aria-label',add.title);
+        label.disabled=add.disabled=disabled;
+        header.append(label,add);
+        const track=document.createElement('div');track.className='row-track flash-arm-track';
+        track.title='Click to seek or drag across empty space to add a range';
+        track.onpointerdown=event=>startFlashTrackSelection(event,start,end,disabled,create);
+        for(const range of ranges){
+            if(range.arms&&!range.arms.includes(arm))continue;
+            const segment=document.createElement('div'),single=range.start===range.end;
+            segment.className=single?'flash-arm-segment is-key':'flash-arm-segment';
+            segment.style.left=position(single?range.start:Math.max(start,range.start-.5));
+            if(!single)segment.style.right=100*(end-Math.min(end,range.end+.5))/span+'%';
+            segment.style.setProperty('--tint',flashObjectColor(range.reference));
+            const shared=!range.arms||range.arms.length>1;
+            const clip=editorButton((shared?'Both · ':'')+flashRangeTitle(range,true),()=>editFlashRange(range));
+            const who=range.arms?.length?flashArmLabel(range):'Both arms';
+            const description=who+' · '+flashRangeTitle(range,true)+' · '+(single?'Frame '+range.start:'Frames '+range.start+'–'+range.end);
+            clip.title='Edit '+description;
+            clip.setAttribute('aria-keyshortcuts','Delete');
+            clip.setAttribute('aria-label',clip.title);
+            clip.onkeydown=event=>{if(event.key==='Delete'){event.preventDefault();event.stopPropagation();removeFlashRange(range);}};
+            const remove=document.createElement('input');
+            remove.className='mask-seg-kill';remove.type='button';remove.value='×';remove.title='Remove '+description;
+            remove.setAttribute('aria-label',remove.title);
+            remove.onclick=()=>removeFlashRange(range);
+            clip.disabled=remove.disabled=disabled;
+            segment.append(clip,remove);track.append(segment);
+        }
+        row.append(header,track);host.append(row);
+    }
+    updateFlashLaneCursor();
+}
 function showFlashDemoKeyframe(){
-    const frame=flashEditor.frame, key=flashEditor.document?.keyframes.find(k=>k.frame===frame);
-    editorElement('current-key').textContent=key?`Keyframe ${frame} · Relative to ${flashDemoReferenceName(key.reference)}${flashArmSuffix(key)}`:`Frame ${frame} · Not a keyframe`;
+    const frame=flashEditor.frame,keys=flashEditor.document?.keyframes.filter(k=>k.frame===frame)||[];
+    const titles=keys.map(key=>keys.length>1?flashRangeTitle(key,true)+flashArmSuffix(key):'Relative to '+flashRangeTitle(key)+flashArmSuffix(key));
+    editorElement('current-key').textContent=keys.length?`Keyframe ${frame} · ${titles.join(' | ')}`:`Frame ${frame} · Not a keyframe`;
+    updateFlashLaneCursor();
     for(const row of editorElement('keys').children){
         row.firstChild.setAttribute('aria-current',String(frame>=Number(row.dataset.start)&&frame<=Number(row.dataset.end)));
     }
@@ -822,14 +1049,17 @@ function renderFlashEditor({poll=false}={}){
     renderFlashPreviewStage();
     editorElement('add-object').disabled=!doc||!flashEditor.player||doc.objects.length>=3||busy;
     editorElement('track').disabled=!doc||!doc.objects.length||busy||!!flashEditor.trackingPid;
-    editorElement('mark').disabled=!doc||!flashEditor.player||busy;
-    editorElement('range-start').disabled=!doc||!flashEditor.player||busy;
+    editorElement('mark').title=flashEditor.endReference?'A change of reference needs a range. Use Mark start and Mark end.':'';
+    editorElement('mark').disabled=!doc||!flashEditor.player||busy||!!flashEditor.endReference||!!flashEditor.rangeStart;
+    editorElement('range-start').disabled=!doc||!flashEditor.player||busy||!!flashEditor.rangeStart;
     editorElement('range-end').disabled=!doc||!flashEditor.player||busy||!flashEditor.rangeStart;
     editorElement('range-cancel').hidden=!flashEditor.rangeStart;
-    editorElement('range-hint').textContent=flashEditor.rangeStart?`Start: frame ${flashEditor.rangeStart.frame} · Relative to ${flashDemoReferenceName(flashEditor.rangeStart.reference)}${flashArmSuffix(flashEditor.rangeStart)}. Seek to the end, then mark it.`:'Both endpoints included. Every frame is retained.';
+    editorElement('range-hint').textContent=flashEditor.rangeStart?`Start: frame ${flashEditor.rangeStart.frame} · Relative to ${flashDemoReferenceName(flashEditor.rangeStart.reference)}${flashArmSuffix(flashEditor.rangeStart)}. Seek to the end, then mark it.`:flashEditor.source?.arm_names?.length>1?
+        'Click a range to edit it. Drag in empty space to add one.':'Both endpoints included. Every frame is retained.';
     editorElement('reference').disabled=!doc||!flashEditor.player||!!doc.objects.length;
-    // A status poll must not tear down an open native arm dropdown.
-    if(poll&&doc&&!busy&&document.activeElement?.matches('#flash-editor-keys select'))return;
+    // Preserve a range drag and native controls across worker status polls.
+    if(poll&&doc&&!busy&&(document.activeElement?.matches('#flash-editor-keys select,#flash-editor-end-reference')||
+        editorElement('lanes').matches(':hover,:focus-within')))return;
     editorElement('objects').replaceChildren();editorElement('keys').replaceChildren();editorElement('references').replaceChildren();
     if(!doc)return;
 
@@ -839,23 +1069,29 @@ function renderFlashEditor({poll=false}={}){
     editorElement('reference-hint').textContent=`Object image: frame ${doc.reference_frame}. Names detect objects; Pick selects an instance.`;
     for(const object of doc.objects){
         const row=document.createElement('div');row.className='flash-editor-object';
-        const name=document.createElement('span');name.textContent=object.name;name.style.color=['#ffb45b','#69d4ee','#ad9fff'][Number(object.id.at(-1))-1];
+        const name=document.createElement('span');name.textContent=object.name;name.style.color=flashObjectColor(object.id);
         const state=document.createElement('small');state.dataset.objectState=object.id;name.append(state);
         const pick=editorButton(object.point?'Picked':'Pick',async()=>{if(flashEditor.view!=='2d')await setFlashDemoView('2d');flashEditor.picking=object.id;editorElement('full-recording').checked=true;updateFlashDemoPlaybackRange();seekFlashDemo(doc.reference_frame);editorElement('image').style.cursor='crosshair';editorStatus('Click '+object.name+' on the object image.');});
-        const remove=editorButton('×',()=>{doc.objects=doc.objects.filter(o=>o!==object);if(flashEditor.reference===object.id)flashEditor.reference='world';editorChanged();});
-        remove.setAttribute('aria-label','Remove '+object.name);remove.disabled=doc.keyframes.some(k=>k.reference===object.id);
+        const remove=editorButton('×',()=>{doc.objects=doc.objects.filter(o=>o!==object);if(flashEditor.reference===object.id)flashEditor.reference='world';if(flashEditor.endReference===object.id)flashEditor.endReference=null;editorChanged();});
+        remove.setAttribute('aria-label','Remove '+object.name);remove.disabled=flashEditor.rangeStart?.reference===object.id||doc.keyframes.some(k=>k.reference===object.id||k.end_reference===object.id);
         remove.title=remove.disabled?'Remove its keyframes first':'Remove object';row.append(name,pick,remove);editorElement('objects').append(row);
     }
+    const destination=editorElement('end-reference');
+    destination.replaceChildren(new Option('Same as start',''));
+    destination.disabled=busy||!doc.objects.length;
     for(const choice of [{id:'world',name:'World'},...doc.objects]){
-        const button=editorButton(choice.name,()=>{flashEditor.reference=choice.id;renderFlashEditor();});
+        if(choice.id!==flashEditor.reference)destination.append(new Option(choice.name,choice.id));
+        const button=editorButton(choice.name,()=>{flashEditor.reference=choice.id;flashEditor.endReference=null;renderFlashEditor();});
+        button.disabled=busy||!!flashEditor.rangeStart;
         button.setAttribute('aria-pressed',String(flashEditor.reference===choice.id));editorElement('references').append(button);
     }
-    renderFlashArmChoice(busy);
-    editorElement('key-count').textContent=`${doc.keyframes.length} frames`;
+    destination.value=flashEditor.endReference||'';
+    renderFlashArmChoice(busy||!!flashEditor.rangeStart);
+    editorElement('key-count').textContent=`${new Set(doc.keyframes.map(key=>key.frame)).size} frames`;
     for(const range of flashDemoKeyRanges(doc.keyframes)){
         const row=document.createElement('div');row.className='flash-editor-key';
         row.dataset.start=range.start;row.dataset.end=range.end;
-        const name=flashDemoReferenceName(range.reference);
+        const name=flashRangeTitle(range);
         const first=(range.start/flashEditor.source.fps).toFixed(2),last=(range.end/flashEditor.source.fps).toFixed(2);
         const span=range.start===range.end?`${first} s`:`${first}–${last} s`;
         const seek=editorButton(span,()=>seekFlashDemo(range.start));
@@ -864,7 +1100,8 @@ function renderFlashEditor({poll=false}={}){
         count.textContent=range.start===range.end?`Keyframe ${range.start}`:`Frames ${range.start}–${range.end}`;
         if(range.start!==range.end&&!range.arms?.length)count.textContent+=` · ${range.end-range.start+1} keyframes`;
         seek.append(reference,count);
-        const remove=editorButton('×',()=>{doc.keyframes=doc.keyframes.filter(k=>k.frame<range.start||k.frame>range.end);editorChanged();});
+        const remove=editorButton('×',()=>removeFlashRange(range));
+        remove.disabled=busy||!!flashEditor.rangeStart;
         remove.setAttribute('aria-label',range.start===range.end?'Remove keyframe '+range.start:`Remove keyframes ${range.start} through ${range.end}`);
         row.append(seek);
         if(range.arms?.length)row.append(flashRangeArmSelect(range,busy));

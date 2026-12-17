@@ -1580,3 +1580,60 @@ def test_record_failure_shows_camera_and_own_output(gui_page, monkeypatch, tmp_p
     expect(terminal).to_be_visible()
     expect(terminal).to_contain_text("OpenCVCamera(/dev/video7)")
     expect(terminal).not_to_contain_text("previous simulation")
+
+
+def test_overlapping_arm_ranges_save_and_delete_independently(gui_page, episode):
+    from playwright.sync_api import expect
+
+    from lerobot.datasets.io_utils import write_info
+
+    episode.meta.info.robot_cartesian = {"model_id": "independent-arms", "arms": {"right": {}, "left": {}}}
+    write_info(episode.meta.info, episode.root)
+    doc, _ = load_document(episode, 0)
+    doc.objects = [DemoObject(id="object_1", name="gamepad"), DemoObject(id="object_2", name="ring")]
+    save_document(episode, 0, doc)
+    root = _listed_demos(episode, "two")["two"]
+    page = gui_page
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.get_by_role("button", name="Demo editor", exact=True).click()
+    page.locator("#flash-editor-library-toggle").click()
+    page.locator("#flash-editor-demos .flash-demo-nav").click()
+    expect(page.locator("#flash-editor-play")).to_be_enabled()
+    for side, name, first, last in (("left", "gamepad", 0, 5), ("right", "ring", 1, 4)):
+        page.get_by_role("button", name=f"Select {side} arm").click()
+        page.locator("#flash-editor-references").get_by_role("button", name=name).click()
+        page.locator("#flash-editor-position").fill(str(first))
+        page.wait_for_function(f"flashEditor.frame === {first}")
+        page.locator("#flash-editor-range-start").click()
+        page.locator("#flash-editor-end-reference").select_option("world")
+        page.locator("#flash-editor-position").fill(str(last))
+        page.wait_for_function(f"flashEditor.frame === {last}")
+        page.locator("#flash-editor-range-end").click()
+    clips = page.locator(".flash-arm-track button")
+    expect(clips).to_have_text(["gamepad → World", "ring → World"])
+    expect(page.locator("#flash-editor-key-count")).to_have_text("6 frames")
+    rows = page.locator(".flash-editor-key")
+    rows.first.locator("select").select_option(label="Both")
+    expect(rows.first.locator("select")).to_have_value("Left")
+    page.locator("#flash-editor-save").click()
+    expect(page.locator("#flash-editor-save-state")).to_have_text("Saved")
+    saved, _ = load_document(LeRobotDataset("test/editor", root=root), 0)
+    assert len(saved.keyframes) == 10
+    assert all(k.end_reference == "world" for k in saved.keyframes)
+    rows.first.get_by_role("button", name="Remove keyframes 0 through 5").click()
+    expect(clips).to_have_text(["ring → World"])
+    clips.first.click()
+    dialog = page.locator("#flash-editor-range-dialog")
+    expect(dialog.get_by_label("First frame")).to_have_value("1")
+    dialog.get_by_label("First frame").fill("2")
+    dialog.get_by_label("End reference").select_option("object_1")
+    dialog.get_by_role("button", name="Update range").click()
+    expect(clips).to_have_text(["ring → gamepad"])
+    expect(page.get_by_role("button", name="Remove gamepad")).to_be_disabled()
+    page.locator("#flash-editor-save").click()
+    expect(page.locator("#flash-editor-save-state")).to_have_text("Saved")
+    saved, _ = load_document(LeRobotDataset("test/editor", root=root), 0)
+    assert saved.keyframes == [
+        DemoKeyframe(frame=i, arms=["right"], reference="object_2", end_reference="object_1")
+        for i in range(2, 5)
+    ]

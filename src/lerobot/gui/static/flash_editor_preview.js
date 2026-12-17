@@ -4,7 +4,7 @@ window.FlashStagePreview = (() => {
     const state = {open:false,pinned:false,loop:false,mode:'reference',frame:null,player:null,
         pending:null,source:null,generation:0,position:null,drag:null,moved:[],mounted:false,error:false,liveReference:null,
         debug:null,debugAvailable:false,densePoints:false,session:null,playback:null};
-    const stage = () => flashEditor.match.data?.stages[flashEditor.match.index];
+    const stage = () => flashPreviewStage();
     const liveReference = () => !state.playback&&!el('apply-demo').value?state.liveReference:null;
     const panel = () => el('match-reference');
     const widget = () => el('reference-widget');
@@ -132,7 +132,7 @@ window.FlashStagePreview = (() => {
             liveElement('depth-assistance').value=data.mose3_pose_mode;
             liveElement('mose3-window').value=String(data.tracking_options?.mose3_window_images||4);
             liveElement('context-strategy').value=data.tracking_options?.retain_visible_frame?'visible_memory':'recent';
-            flashEditor.match.data=data;
+            setFlashPreviewData(data);
             flashEditor.match.index=recordedStage(flashLive.playbackTimeS??flashLive.frame?.time_s);
             await selectRecordedStage();
             state.open=state.pinned=true;renderFlashPreviewStage();render();
@@ -140,12 +140,14 @@ window.FlashStagePreview = (() => {
     }
     async function selectRecordedStage(){
         const playback=state.playback;if(!playback?.data)return;
-        const saved=playback.data.references[flashEditor.match.index];
+        const current=stage();
+        const saved=current&&current.reference!=='world'&&playback.data.references[current.reference_index??flashEditor.match.index];
         const debug=state.debug;releasePlayer();
         flashEditor.match.image=null;flashEditor.match.landmarks=[];flashEditor.match.bounds=null;
+        const canvas=el('match-image');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
         if(saved){
             const image=new Image();image.src=saved.snapshot.image;await image.decode();
-            if(state.playback!==playback||playback.data.references[flashEditor.match.index]!==saved)return;
+            if(state.playback!==playback||stage()!==current)return;
             Object.assign(flashEditor.match,{image,landmarks:saved.landmarks,bounds:saved.bounds_xyxy,
                 referenceFrame:saved.reference_frame});
         }
@@ -154,13 +156,20 @@ window.FlashStagePreview = (() => {
     }
     function recordedStage(time){
         const timeline=state.playback?.data?.stage_timeline||[];
-        return timeline.findLast(event=>event.time_s<=time)?.stage_index??0;
+        const event=timeline.findLast(row=>row.time_s<=time)??timeline[0];
+        if(event?.demo_frame!=null){
+            flashEditor.match.demoFrame=event.demo_frame;
+            return flashStageAtFrame(event.demo_frame);
+        }
+        return event?.stage_index??0;
     }
     function playbackFrame(row){
         if(!state.playback)return;
         state.playback.frame=row.frame;
         const index=recordedStage(row.time_s??flashLive.playbackTimeS??flashLive.frame?.time_s);
-        if(Number.isInteger(index)&&index!==flashEditor.match.index&&state.playback.data?.stages[index]){
+        if(!state.playback.data)return;
+        const intended=flashPreviewStages()[index];
+        if(index!==flashEditor.match.index&&!sameFlashWindow(intended,stage())){
             flashEditor.match.index=index;void selectRecordedStage();
         }
     }
