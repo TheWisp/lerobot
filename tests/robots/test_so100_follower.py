@@ -88,6 +88,26 @@ def test_connect_disconnect(follower):
     assert not follower.is_connected
 
 
+@pytest.mark.parametrize("failure", ["_configure_capture_settings", "async_read"])
+def test_camera_startup_failure_still_allows_motor_cleanup(follower, failure):
+    """Exercise the recording script's guarded cleanup with a real camera object."""
+    from lerobot.cameras.opencv import OpenCVCamera, OpenCVCameraConfig
+    from tests.cameras.test_opencv import DEFAULT_PNG_FILE_PATH, MockLoopingVideoCapture
+
+    camera = OpenCVCamera(OpenCVCameraConfig(index_or_path=DEFAULT_PNG_FILE_PATH))
+    follower.cameras = {"wrist": camera}
+    with (
+        patch("cv2.VideoCapture", new=MockLoopingVideoCapture),
+        patch.object(camera, failure, side_effect=TimeoutError("camera startup")),
+    ):
+        with pytest.raises(TimeoutError, match="camera startup"):
+            follower.connect()
+        if follower.is_connected:
+            follower.disconnect()
+        follower.bus.disconnect.assert_called_once_with(follower.config.disable_torque_on_disconnect)
+        assert not camera.is_connected
+
+
 def test_get_observation(follower):
     follower.connect()
     obs = follower.get_observation()

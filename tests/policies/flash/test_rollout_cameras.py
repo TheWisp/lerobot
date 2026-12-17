@@ -240,3 +240,51 @@ def test_preview_stays_bounded_and_two_runs_share_the_same_camera(tmp_path, numb
     finally:
         capture.close()
     assert not capture.camera.is_connected
+
+
+def test_next_run_recovers_a_disconnected_preview_camera(tmp_path, numbered_cameras):
+    (capture,) = open_other_cameras(profile(wrist=wrist()), "overhead", tmp_path / "preview", preview=True)
+    first, second = tmp_path / "first", tmp_path / "second"
+
+    def wait_for_image(directory):
+        deadline = time.perf_counter() + 3
+        while not read_index(directory / "wrist") and time.perf_counter() < deadline:
+            time.sleep(0.01)
+        assert read_index(directory / "wrist")
+
+    journal = RunJournal(first)
+    try:
+        capture.begin_recording(first / "wrist", journal)
+        wait_for_image(first)
+        # The USB device disappears during the run. Its capture handle still looks open.
+        capture.camera.stop_event.set()
+        capture._thread.join(3)
+        assert not capture._thread.is_alive()
+        capture.end_recording()
+        journal.close()
+        assert "read thread is not running" in events(first)[-1]["reason"]
+        saved = read_index(first / "wrist")
+
+        journal = RunJournal(second)
+        with patch.object(OpenCVCamera, "connect", side_effect=ConnectionError("unplugged")):
+            with pytest.raises(RuntimeError, match="wrist.*unplugged"):
+                capture.begin_recording(second / "wrist", journal)
+        assert not (second / "wrist").exists()
+
+        # USB has returned, but an open handle alone cannot prove the stream works.
+        with patch.object(OpenCVCamera, "async_read", side_effect=TimeoutError("no image")):
+            with pytest.raises(RuntimeError, match="wrist.*no image"):
+                capture.begin_recording(second / "wrist", journal)
+        assert not capture.camera.is_connected
+        assert not (second / "wrist").exists()
+
+        capture.begin_recording(second / "wrist", journal)
+        wait_for_image(second)
+        capture.end_recording()
+        journal.close()
+        assert read_index(second / "wrist")
+        assert read_index(first / "wrist") == saved
+        assert events(second)[-1]["reason"] is None
+    finally:
+        capture.close()
+        journal.close()

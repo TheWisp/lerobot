@@ -32,8 +32,8 @@ if platform.system() == "Windows" and "OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"
     os.environ["OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"] = "0"
 import cv2  # type: ignore  # TODO: add type stubs for OpenCV
 
-from lerobot.utils.decorators import check_if_already_connected, check_if_not_connected
-from lerobot.utils.errors import DeviceNotConnectedError
+from lerobot.utils.decorators import check_if_not_connected
+from lerobot.utils.errors import DeviceAlreadyConnectedError, DeviceNotConnectedError
 
 from ..camera import Camera
 from ..stereo import split_stereo_frame
@@ -145,13 +145,34 @@ class OpenCVCamera(Camera):
         """Checks if the camera is currently connected and opened."""
         return isinstance(self.videocapture, cv2.VideoCapture) and self.videocapture.isOpened()
 
-    @check_if_already_connected
+    @property
+    def is_streaming(self) -> bool:
+        """An open handle can outlive its reader after a USB disconnect."""
+        return self.is_connected and self.thread is not None and self.thread.is_alive()
+
+    def ensure_streaming(self) -> None:
+        """Start a session, reusing a running reader without consuming its frames.
+
+        The caller owns the stream. A new open must yield an image or be
+        rolled back. Ordinary robot startup keeps its own cleanup policy.
+        """
+        if self.is_streaming:
+            return
+        try:
+            self.connect()
+            if self.warmup_s <= 0:
+                self.async_read(timeout_ms=2000)
+        except Exception:
+            if self.is_connected:
+                self.disconnect()
+            raise
+
     def connect(self, warmup: bool = True) -> None:
         """
         Connects to the OpenCV camera specified in the configuration.
 
-        Initializes the OpenCV VideoCapture object, sets desired camera properties
-        (FPS, width, height), starts the background reading thread and performs initial checks.
+        Reopens a stale device handle if its reader has exited. Only an
+        explicit connection request can restart capture, never a frame read.
 
         Args:
             warmup (bool): If True, waits at connect() time until at least one valid frame
@@ -162,6 +183,12 @@ class OpenCVCamera(Camera):
             ConnectionError: If the specified camera index/path is not found or fails to open.
             RuntimeError: If the camera opens but fails to apply requested settings.
         """
+
+        if self.is_streaming:
+            raise DeviceAlreadyConnectedError(f"{self.__class__.__name__} is already connected.")
+        if self.is_connected or self.thread is not None:
+            # Dispose of the old handle and its buffered frame before reopening.
+            self.disconnect()
 
         # Use 1 thread for OpenCV operations to avoid potential conflicts or
         # blocking in multi-threaded applications, especially during data collection.
@@ -221,7 +248,9 @@ class OpenCVCamera(Camera):
         default_width = int(round(self.videocapture.get(cv2.CAP_PROP_FRAME_WIDTH)))
         default_height = int(round(self.videocapture.get(cv2.CAP_PROP_FRAME_HEIGHT)))
 
-        if self.width is None or self.height is None:
+        # An earlier connection may have populated the defaults. Only
+        # settings explicitly requested in the config should be applied.
+        if self.config.width is None or self.config.height is None:
             self.width, self.height = default_width, default_height
             self.capture_width, self.capture_height = default_width, default_height
             if self.rotation in [cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE]:
@@ -241,7 +270,7 @@ class OpenCVCamera(Camera):
         else:
             self._validate_width_and_height()
 
-        if self.fps is None:
+        if self.config.fps is None:
             self.fps = self.videocapture.get(cv2.CAP_PROP_FPS)
         else:
             self._validate_fps()
