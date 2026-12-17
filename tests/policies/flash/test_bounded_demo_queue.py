@@ -270,6 +270,80 @@ def test_pose_noise_every_tick_keeps_each_planning_job_bounded(robot, tmp_path, 
     assert sum(a.interval_complete for a in driver.sent) == 1
 
 
+def pending_mose3_refill(robot, tmp_path, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from lerobot.policies.flash import demo_live_worker
+
+    plan = range_plan(robot, size=15, reference="object_1")
+    plan.update(tracking_method="mose3", demo_motion_resolved=True)
+    for key in plan["keyframes"]:
+        key.update(reference_key="pad", gripper=10)
+    driver = Driver(plan, robot, tmp_path)
+    loop = driver.loop
+    monkeypatch.setattr(demo_live_worker, "time", SimpleNamespace(perf_counter=lambda: driver.now))
+
+    def live(y):
+        pose = np.eye(4)
+        pose[1, 3] = y
+        values = evidence(pose, status="depth_supported", source=driver.now)
+        values["object_1"].update(reference_key="pad", diagnostics={"action_eligible": True})
+        return values
+
+    loop.observations = live(0)
+    for _ in range(3):
+        driver.step()
+    loop._plan_next()
+    assert loop._future_append
+    return driver, live
+
+
+def test_refill_keeps_dispatching_during_continuous_tracking(robot, tmp_path, monkeypatch):  # noqa: F811
+    driver, live = pending_mose3_refill(robot, tmp_path, monkeypatch)
+    # The refill finishes with only one queued command left. A noisy reading
+    # must not introduce a hold while the replacement takes two ticks.
+    driver.step(finish=False)
+    driver.step(finish=False)
+    driver.planner.finish()
+    driver.loop.observations = live(0.000055)
+    assert driver.step(finish=False).requested.interval == "demo:3"
+    assert driver.step(finish=False).requested.interval == "demo:4"
+    assert driver.step().requested.interval == "demo:5"
+    assert driver.loop.evidence["camera_from_reference"][1][3] == 0.000055
+
+
+@pytest.mark.parametrize(("missed_ticks", "recovery_lost"), [(5, False), (35, False), (35, True)])
+def test_refill_cannot_dispatch_an_old_target_after_recovery(
+    robot,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+    missed_ticks,
+    recovery_lost,
+):
+    driver, live = pending_mose3_refill(robot, tmp_path, monkeypatch)
+    loop = driver.loop
+    plan = loop.plan
+    driver.planner.finish()
+    loop.observations = {}
+    for _ in range(missed_ticks):
+        driver.step(finish=False)
+    assert loop.index == 4
+    loop.observations = live(0.012)
+    # Run one motor tick before the replacement IK can finish.
+    assert driver.step(finish=False) is None
+    if recovery_lost:
+        # The new solve is discarded. The previous continuation still owes frame 4.
+        loop.observations = {}
+        assert driver.step() is None
+        loop.observations = live(0)
+    driver.complete()
+    sent = [a for a in driver.sent if a.interval.startswith("demo:")]
+    assert [a.interval for a in sent] == [f"demo:{i}" for i in range(15)]
+    target = np.linalg.inv(plan["base_from_camera"]) @ sent[4].tool_target
+    delta = target - plan["keyframes"][4]["reference_from_tool"]
+    np.testing.assert_allclose(delta[:3, 3], [0, 0 if recovery_lost else 0.012, 0], atol=1e-10)
+
+
 def test_refill_appends_after_commands_deferred_by_a_slow_motor_read(robot, tmp_path):  # noqa: F811
     plan = range_plan(robot)
     expected = plan_demo_range(plan, robot.cartesian_model(), 0, plan["keyframes"][0]["state"], {}, 1)
