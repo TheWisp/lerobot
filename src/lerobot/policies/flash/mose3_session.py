@@ -342,7 +342,7 @@ class MoSE3Session:
             "depth_inlier_ratio": count / support if support else 0.0,
         }
 
-    def _object_result(self, frame, mask, role, output):
+    def _object_result(self, frame, mask, role, output, flow_points=None):
         import torch
 
         from .mose3_geometry import tracked_pixels
@@ -358,6 +358,8 @@ class MoSE3Session:
         xy_model, reference_error = tracked_pixels(output, query)
         xy_gpu = (xy_model + 0.5) * query.new_tensor(self.scale) - 0.5
         xy = xy_gpu.cpu().numpy()
+        if flow_points is not None:
+            flow_points[role] = xy[visibility > 0]
         ids = torch.as_tensor(obj["anchors"], device=query.device)
         native_axes, native_valid, native_poses, native_lengths, native_points = prediction_geometry(
             output, query, ids
@@ -529,7 +531,7 @@ class MoSE3Session:
             self.model, (reference["id"], reference["rgb"]), frame.frame_id, image
         )
 
-    def step(self, frame, *, measured_masks=None, rgb_prediction=None):
+    def step(self, frame, *, measured_masks=None, rgb_prediction=None, flow_points=None):
         import torch
 
         if self.last_frame_id is not None and (
@@ -576,7 +578,8 @@ class MoSE3Session:
             images, ids, output = prediction.images, prediction.frame_ids, prediction.output
             with torch.inference_mode():
                 row["objects"] = {
-                    role: self._object_result(frame, masks.get(role), role, output) for role in self.objects
+                    role: self._object_result(frame, masks.get(role), role, output, flow_points)
+                    for role in self.objects
                 }
                 if self.input_debug is not None:
                     self.input_debug.capture(

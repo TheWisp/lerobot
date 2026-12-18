@@ -504,3 +504,38 @@ def test_enabling_depth_uses_selected_provider_for_preserved_reference(session):
     np.testing.assert_allclose(
         np.asarray(result["objects"]["object"]["pose"])[:3, 3], [4 / 120, 0, 0], atol=1e-6
     )
+
+
+@pytest.mark.parametrize("mode", ["model", "native"])
+def test_flow_uses_visible_model_points_between_frames_without_masks(session, mode):
+    from lerobot.policies.flash.pose_flow import PoseFlow
+
+    session.graph = tracking_graph("mose3", pose_mode=mode)
+    first, masks = scene(1)
+    session.step(first, measured_masks=masks)
+    frame, _ = scene(2)
+    rgb = np.random.default_rng(12).integers(0, 256, frame.rgb.shape, dtype=np.uint8)
+    frame = replace(frame, rgb=rgb)
+    points = {}
+    row, _, masks = session.step(frame, measured_masks=(2, {}, 0), flow_points=points)
+    assert not masks and len(points["object"]) >= 6
+    obj = row["objects"]["object"]
+    original = json.dumps(obj)
+    flow = PoseFlow()
+    native = mode == "native"
+    flow.reset(frame, row, masks, points=points, native=native)
+    next_frame, _ = scene(3)
+    moved = flow.advance(replace(next_frame, rgb=np.roll(rgb, 2, axis=1)))["objects"]["object"]
+    assert moved["affine"] is not None
+    assert json.dumps(obj) == original
+    assert (moved["pose"] is None) == native
+    for before, after in zip(obj["anchors"], moved["anchors"], strict=True):
+        if native:
+            assert after["camera_pose"] is None
+            assert after["prediction_axes_xy"][0][0] == pytest.approx(
+                before["prediction_axes_xy"][0][0] + 2, abs=0.1
+            )
+        else:
+            delta = np.array(after["camera_pose"]) - before["camera_pose"]
+            assert delta[0, 3] == pytest.approx(2 / 120, abs=0.001)
+            assert delta[2, 3] == 0

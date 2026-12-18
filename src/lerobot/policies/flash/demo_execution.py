@@ -413,11 +413,13 @@ def reference_available(plan, first, observed, *, now):
     if not observed or observed.get("pose") is None:
         return False
     if plan.get("tracking_method") == "mose3":
+        # An updated camera pose cannot extend the lifetime of its underlying measurement.
+        measured = observed.get("measurement_time_s", observed.get("source_time_s", -float("inf")))
         return (
             observed.get("status") in {"depth_supported", "metric_prediction"}
             and observed.get("reference_key") == first["reference_key"]
             and observed.get("diagnostics", {}).get("action_eligible") is True
-            and (now is None or 0 <= now - observed.get("source_time_s", -float("inf")) <= 1.0)
+            and (now is None or 0 <= now - measured <= 1.0)
         )
     return observed.get("status") in POSE_AVAILABLE
 
@@ -479,6 +481,7 @@ def _reference_record(plan, first, observed, frame):
         "source_time_s": observed.get("source_time_s"),
         "source_frame_id": observed.get("source_frame_id"),
         "available_time_s": observed.get("available_time_s"),
+        **({"flow": observed["flow"]} if "flow" in observed else {}),
         "camera_from_reference": reference.tolist(),
     }
 

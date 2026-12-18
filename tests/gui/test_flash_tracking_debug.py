@@ -396,21 +396,22 @@ def test_shared_live_view_picks_displayed_frame_without_freeze_and_keeps_process
     assert page.evaluate("flashLive.visible")
     page.locator("#flash-live-pick").click()
     assert page.locator("#flash-live-image").evaluate("e => getComputedStyle(e).cursor") == "crosshair"
-    page.locator("#flash-live-image").click()
-    page.wait_for_timeout(100)
+    with page.expect_response("**/api/run/flash/tracking/control"):
+        page.locator("#flash-live-image").click()
     assert controls[-1]["frame_id"] == 42
     assert controls[-1]["point"] == pytest.approx([50, 25], abs=1)
     assert page.locator("#flash-live-pick").get_attribute("aria-pressed") != "true"
     page.locator("#flash-live-name").fill("red object")
-    page.get_by_role("button", name="Track by name", exact=True).click()
+    with page.expect_response("**/api/run/flash/tracking/control"):
+        page.get_by_role("button", name="Track by name", exact=True).click()
     assert controls[-1]["prompt"] == "red object" and "point" not in controls[-1]
     assert selections[-1].prompts == {"object": "red object"}
     # A later click selects its own instance, even while the text field still
     # contains the previous text prompt. Exercise the worker's real consumer.
     for _ in range(2):
         page.locator("#flash-live-pick").click()
-        page.locator("#flash-live-image").click()
-        page.wait_for_timeout(100)
+        with page.expect_response("**/api/run/flash/tracking/control"):
+            page.locator("#flash-live-image").click()
         assert controls[-1]["prompt"] == ""
         assert controls[-1]["frame_id"] == 42
         assert selections[-1].prompts == {"object": "selected object"}

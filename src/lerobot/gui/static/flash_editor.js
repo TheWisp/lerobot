@@ -1099,7 +1099,7 @@ function renderFlashEditor({poll=false}={}){
     editorElement('record').disabled=busy||!!flashEditor.recording||(!flashEditor.setup?.robot)||(!flashEditor.setup?.teleop)||!!flashEditor.trackingPid;
     editorElement('start').hidden=!!flashEditor.previewRunning||!!flashEditor.recording||!!flashEditor.execution?.running;
     editorElement('start').disabled=busy||!!flashEditor.trackingPid||!!flashLive.optionsPending;
-    editorElement('apply').disabled=busy||!flashEditor.controlsReady||(live&&!!flashEditor.match.preparing)||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
+    editorElement('apply').disabled=busy||!!flashLive.optionsPending||!flashEditor.controlsReady||(live&&!!flashEditor.match.preparing)||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
     editorElement('rest').disabled=busy||!flashEditor.setup?.robot||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running|| (!!flashEditor.runActive&&!flashEditor.previewRunning);
     const stopLabel=flashEditor.rebuildPid?'Cancel tracking':flashEditor.recording?'Finish recording':
         flashEditor.execution?.running?(flashEditor.execution.mode==='robot'?'Stop robot':flashEditor.execution.mode==='simulation'?'Stop test run':'Stop run'):
@@ -1439,7 +1439,7 @@ document.addEventListener('pointerdown',event=>{
     if(menu?.open&&!menu.contains(event.target))menu.open=false;
 });
 async function applyFlashDemo(id=editorElement('apply-demo').value){
-    if(flashEditor.busy)return;
+    if(flashEditor.busy||flashLive.optionsPending)return;
     if(!id){editorStatus('Choose a demo to apply.');return;}
     if(flashEditor.dirty&&!(await saveFlashDemo()))return;
     const queue=editorElement('control-queue'),menu=editorElement('control-options');

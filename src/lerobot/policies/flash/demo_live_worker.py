@@ -178,9 +178,9 @@ class ExecutionLoop:
                     if self.plan.get("tracking_method") == "mose3"
                     else object_evidence(value, LIVE_METHOD)
                 ),
-                "source_time_s": frame.source_time_s,
+                "source_time_s": value.get("source_time_s", frame.source_time_s),
                 "available_time_s": available,
-                "source_frame_id": frame.frame_id,
+                "source_frame_id": value.get("source_frame_id", frame.frame_id),
             }
             for role, value in row["objects"].items()
         }

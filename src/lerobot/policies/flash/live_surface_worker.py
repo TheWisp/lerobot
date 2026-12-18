@@ -1,7 +1,7 @@
 """Shared camera host; motors remain disconnected until an explicit Apply command.
 
-One latest RGB-D slot bounds acquisition backlog. Display uses the exact processed
-RGB-D frame, never a newer preview image. Name/click selection starts a fresh session.
+One latest RGB-D slot bounds acquisition backlog. Each flow overlay travels
+with the camera image it describes. Name/click selection starts a fresh session.
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ from .live_surface_io import (
 from .live_tracking import load_tracking_model, make_live_session, tracking_capabilities
 from .mose3_input_debug import MoSE3InputDebug
 from .observations import LatestRGBDFrameStore, RGBDFrame
+from .pose_flow import PoseFlow
 from .result_record import mask_runs
 from .surface_acceleration import SearchPool, compiled_kernels
 from .tracking_history import RollingHistory
@@ -184,6 +185,7 @@ def run(
     preview_frames = deque(maxlen=8)
     processed_frames = deque(maxlen=32)
     preview_lock = Lock()
+    flow = None
     command_id = None
     preview_context = None
     live_reference = None
@@ -244,6 +246,7 @@ def run(
                 "graph": graph.describe(),
                 "assistance": dict(assistance),
                 "context_memory": dict(context_memory),
+                "optical_flow": config.get("optical_flow", True),
                 "demo_preview": preview_context,
                 "warm_demo": (
                     {
@@ -424,8 +427,35 @@ def run(
         if history:
             write_snapshot(history.directory / "camera_streams.json", streams)
 
+        preview_rate = ProcessedFrameRate()
+        next_preview = 0.0
+
+        def publish_preview(frame, motion):
+            nonlocal next_preview
+            if frame.source_time_s < next_preview:
+                return
+            with preview_lock:
+                preview_frames.append(frame)
+            preview_depth = directory / "preview_depth.tmp"
+            preview_depth.write_bytes(preview_depth_packet(frame))
+            preview_depth.replace(directory / "preview_depth.bin")
+            snapshot = image_snapshot(frame)
+            if motion is not None:
+                snapshot["flow"] = motion
+                snapshot["preview_fps"] = preview_rate.add(frame, time.perf_counter())
+            write_snapshot(directory / "preview.json", snapshot)
+            period = 1 / config["preview_fps"]
+            next_preview = max(next_preview + period, frame.source_time_s + period / 2)
+
+        def publish_flow(frame, motion):
+            try:
+                publish_preview(frame, motion)
+            except Exception as exc:
+                errors.append(str(exc))
+                stop.set()
+
         def acquire():
-            last_stamp, published = None, 0
+            last_stamp = None
             try:
                 while not stop.is_set():
                     grabbed = camera.read_color_and_aligned_depth_with_timestamp(
@@ -463,14 +493,10 @@ def run(
                         right,
                     )
                     latest.publish(frame)
-                    if time.perf_counter() - published >= 1 / config["preview_fps"]:
-                        with preview_lock:
-                            preview_frames.append(frame)
-                        preview_depth = directory / "preview_depth.tmp"
-                        preview_depth.write_bytes(preview_depth_packet(frame))
-                        preview_depth.replace(directory / "preview_depth.bin")
-                        write_snapshot(directory / "preview.json", image_snapshot(frame))
-                        published = time.perf_counter()
+                    if flow is None:
+                        publish_preview(frame, None)
+                    else:
+                        flow.capture(latest.snapshot(), enabled=config.get("optical_flow", True))
             except Exception as exc:
                 errors.append(str(exc))
                 stop.set()
@@ -493,6 +519,10 @@ def run(
                 else None,
             )
             depth_stream.start()
+        if tracking_method == "mose3":
+            # Capture intermediate images even while the first model result is pending.
+            flow = PoseFlow(publish_flow)
+            flow.thread.start()
         capture = Thread(target=acquire, daemon=True, name="flash-live-capture")
         capture.start()
         Thread(target=controls, daemon=True, name="flash-live-controls").start()
@@ -526,7 +556,7 @@ def run(
             if command:
                 if journal:
                     journal.emit("operator.control", command=command)
-                if command["action"] != "mose3_inputs":
+                if command["action"] not in {"mose3_inputs", "optical_flow"}:
                     command_id = command["id"]
                 if command["action"] in ("select", "demo_preview", "clear"):
                     input_debug.clear()
@@ -544,9 +574,18 @@ def run(
                     if (
                         warm is not None
                         and warm.active
-                        and command["action"] not in {"mose3_inputs", "end_execution"}
+                        and command["action"] not in {"mose3_inputs", "end_execution", "optical_flow"}
                     ):
                         raise ValueError("End the robot run before changing tracking")
+                    if flow is not None and command["action"] in (
+                        "select",
+                        "demo_preview",
+                        "clear",
+                        "freeze",
+                        "rgbd_assistance",
+                        "apply_demo",
+                    ):
+                        flow.clear()
                     if command["action"] == "apply_demo":
                         if warm is None or live is not warm.tracker or paused:
                             raise ValueError("Preview the prepared MoSE3 demo before applying it")
@@ -577,6 +616,15 @@ def run(
                         (directory / "reference.json").unlink(missing_ok=True)
                         sam_active.clear()
                         state("preview")
+                    elif command["action"] == "optical_flow":
+                        config["optical_flow"] = command["enabled"]
+                        if warm is not None and warm.journal is not None:
+                            warm.journal.emit("operator.control", command=command)
+                        if paused:
+                            if frozen is not None:
+                                state("frozen", frame=image_snapshot(frozen))
+                            else:
+                                state("preview")
                     elif command["action"] == "mose3_inputs":
                         if tracking_method != "mose3":
                             raise ValueError("Input debug requires MoSE3 tracking")
@@ -724,11 +772,15 @@ def run(
                                     if displayed_frame and displayed_frame.frame_id == frame_id
                                     else None
                                 )
-                            if displayed is None and depth_stream is None:
+                            if displayed is None and (depth_stream is None or graph.needs("rigid_fit")):
                                 with preview_lock:
                                     displayed = next(
                                         (f for f in reversed(preview_frames) if f.frame_id == frame_id), None
                                     )
+                                if displayed is not None and depth_stream is not None:
+                                    # A 2D camera preview has sensor depth only. Compute
+                                    # selected model depth for the exact clicked image once.
+                                    displayed = prepare_reference_frame(displayed)
                         latest_depth, latest_depth_ms = (
                             depth_stream.snapshot() if depth_stream is not None else (latest.snapshot(), 0.0)
                         )
@@ -964,6 +1016,10 @@ def run(
                     state("processed", frame_id=frame.frame_id, depth_source=depth_source_name)
                 if selected is not None:
                     loading("Computing the first tracking result…")
+                enabled = tracking_method == "mose3" and config.get("optical_flow", True)
+                # Only the RGB-D graph produces a fresh segmentation. Other graphs
+                # provide visible model tracks directly, outside the recorded row.
+                flow_points = {} if enabled and not graph.needs("current_mask") else None
                 if overlap:
                     try:
                         row, matches, masks = live.step(
@@ -974,6 +1030,10 @@ def run(
                         del prediction
                     # Avoid summing overlapping mask and RGB times.
                     row["processing_ms"] = (time.perf_counter() - processing_started) * 1000
+                elif flow_points is not None:
+                    row, matches, masks = live.step(
+                        frame, measured_masks=measured_masks, flow_points=flow_points
+                    )
                 else:
                     row, matches, masks = live.step(frame, measured_masks=measured_masks)
                 if tracking_method == "mose3":
@@ -987,10 +1047,23 @@ def run(
                 last_row = row
                 if tracking_method == "mose3" and preview_context is None and live_reference is None:
                     live_reference = retain_tracking_reference(directory, frame, row)
+                observe = on_observation
                 if warm is not None and live is warm.tracker:
-                    warm.observe(frame, row)
-                if on_observation is not None:
-                    on_observation(frame, row)
+                    warm.attach_context(row)
+                    observe = warm.observe
+                if flow is not None:
+                    flow.reset(
+                        frame,
+                        row,
+                        masks,
+                        observe,
+                        enabled=enabled,
+                        points=flow_points,
+                        native=not graph.needs("metric_motion"),
+                        use_depth=graph.needs("depth"),
+                    )
+                elif observe is not None:
+                    observe(frame, row)
                 render_started = time.perf_counter()
                 packet, summary = live_scene_result(
                     frame,
@@ -1080,6 +1153,8 @@ def run(
             pool.close()
         if capture:
             capture.join(timeout=2)
+        if flow is not None:
+            flow.close()
         if camera and camera.is_connected:
             camera.disconnect()
         if history:

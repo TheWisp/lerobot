@@ -537,6 +537,7 @@
                             <span id="flash-live-initial-depth" hidden title="Recorded initial sensor depth converts model coordinates to metres. No ongoing depth inference.">Initial depth: Sensor</span><label id="flash-live-depth-model-control">Depth source <select id="flash-live-geometry-source" name="depth_source"><option value="sensor">Sensor</option><option value="foundation_stereo">FoundationStereo</option><option value="lingbot">LingBot</option><option value="lite_any_stereo_v2_s">Lite stereo S</option><option value="lite_any_stereo_v2_m">Lite stereo M</option><option value="lite_any_stereo_v2_l">Lite stereo L</option><option value="lite_any_stereo_v2">Lite stereo H</option></select></label>
                             <label id="flash-live-window-control" hidden>Input images <select id="flash-live-mose3-window" data-type="number" name="mose3_window_images"><option value="4">4 frames</option><option value="8">8 frames</option></select></label>
                             <label id="flash-live-memory-control" hidden title="Uses the configured 4 or 8 images. Recent frames uses the original reference and three latest images. Retain last visible frame uses the original, last confidently visible, previous and current images; it may help occlusion but hurt recovery after motion.">Frame strategy <select id="flash-live-context-strategy" name="retain_visible_frame" onchange="event.stopPropagation();setFlashLiveContextStrategy(this.value)"><option value="recent" data-value="false">Recent</option><option value="visible_memory" data-value="true">Retain visible</option></select><span id="flash-live-memory-status" role="status"></span></label>
+                            <label id="flash-live-flow-control" hidden title="Update 2D preview and Apply between MoSE3 frames using image motion. RGB-D fit also uses raw sensor depth to update distance. Tilt stays fixed. MoSE3 only supports preview."><input id="flash-live-flow" name="optical_flow" type="checkbox" checked onchange="event.stopPropagation();setFlashOpticalFlow(this.checked)">Optical flow</label>
                         </div>
                         <div class="flash-experiment-tools flash-viewer-toolbar" data-preferences="view">
                             <div id="flash-live-view-mode" class="flash-group-modes" data-mode="2d" role="group" aria-label="Viewer mode"><button type="button" data-mode="2d" aria-pressed="true" onclick="setFlashLiveView('2d')">2D</button><button type="button" data-mode="3d" aria-pressed="false" onclick="setFlashLiveView('3d')">3D</button><button type="button" data-mode="depth" aria-pressed="false" onclick="setFlashLiveView('depth')">Depth</button></div>
@@ -1177,10 +1178,10 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_experiments.js?v=59"></script>
     <script src="/static/flash_pipeline_settings.js?v=4"></script>
     <script src="/static/flash_trajectory.js?v=6"></script>
-    <script src="/static/flash_live.js?v=84"></script>
+    <script src="/static/flash_live.js?v=92"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=68"></script>
-    <script src="/static/flash_editor_preview.js?v=30"></script>
+    <script src="/static/flash_editor.js?v=69"></script>
+    <script src="/static/flash_editor_preview.js?v=31"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>

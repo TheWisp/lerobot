@@ -228,6 +228,41 @@ at an unmarked outer edge.
 With closed loop on, FLASH replaces unsent targets on the same demo clock. Already issued commands
 and recorded gripper actions stay unchanged.
 
+In all three MoSE3 modes, optical flow follows pixels from one camera image
+to the next. Each MoSE3 result starts a fresh set of tracks at its own image.
+The worker keeps the last 16 grayscale captures to catch up while the model
+runs. It fits motion once from the original pixels to the newest capture, so
+intermediate images never add up rotations or depth changes. All objects
+share each image pair. RGB-D fit uses corners inside the current mask.
+The other modes use visible MoSE3 points without running segmentation or
+depth again. An affine fit moves the landmark centre in the image. Only the in-plane rotation transfers to
+the [object pose](docs/glossary.md#object-coordinates-and-pose). Tilt stays fixed.
+
+In RGB-D fit, the worker also measures the change in distance at matched pixels
+using raw sensor depth from both images, even when the model frames use
+FoundationStereo. It takes the median change across at least six inliers with
+valid depth in both 5×5 patches. With less evidence or in the other modes,
+distance stays fixed until the next model result.
+MoSE3 only keeps the model's units for preview. The two robot modes use metres.
+
+Switch **Optical flow** beside **Frame strategy** in Live. The setting applies
+to both the processed 2D preview and Apply, even during a run. Off sends only
+model observations. Closed loop separately controls whether new poses change
+unsent targets within a stage. The preview displays the latest SAM outline
+unchanged until the next segmentation result, even when optical flow misses
+a frame. With optical flow on, the camera summary shows the rate
+of distinct images drawn. Expand it to compare image age and model timing.
+
+A missed match holds that object's last estimate with its actual capture
+time. A blank image leaves the previous features available for the next
+capture. Objects that run out of matches while others continue get fresh
+features at the next model result. Dashed axes indicate uncertain visibility or a held pose. Losing the
+object clears the estimate. The planner still checks the one-second age limit
+against the original model image. Native MoSE3, depth, 3D and recorded model
+results stay tied to their original frames.
+With **Closed loop** off the planner can use that estimate at stage entry.
+Only **Closed loop** allows further estimates to change the same stage.
+
 Each arm keeps its own IK and gripper commands. The longer approach sets the
 duration for both arms. The controller sends one combined command per demo
 frame. There is no inter-arm collision planning.

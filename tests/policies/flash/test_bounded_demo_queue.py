@@ -613,3 +613,59 @@ def test_failed_later_ik_chunk_stops_execution_without_publishing_partial_work(r
     assert not loop.thread.is_alive()
     robot.connect.assert_not_called()
     robot.send_action.assert_not_called()
+
+
+def test_single_tool_flow_matches_an_equivalent_tracker_update(robot, tmp_path, monkeypatch):  # noqa: F811
+    """Feed one planner pixels and the other a new pose. Compare dispatched tool targets."""
+    from types import SimpleNamespace
+
+    from lerobot.policies.flash import demo_live_worker
+    from lerobot.policies.flash.pose_flow import PoseFlow
+
+    plan = range_plan(robot, size=18, reference="object_1")
+    plan.update(tracking_method="mose3", mose3_pose_mode="rgbd", demo_motion_resolved=True)
+    for key in plan["keyframes"]:
+        key.update(reference_key="toy", gripper=10)
+    center = np.eye(4)
+    center[2, 3] = 0.4
+    rgb = np.random.default_rng(9).integers(0, 256, (128, 160, 3), dtype=np.uint8)
+    mask = np.ones(rgb.shape[:2], bool)
+
+    def dispatch(use_flow):
+        driver = Driver(plan, robot, tmp_path)
+        loop = driver.loop
+        monkeypatch.setattr(demo_live_worker, "time", SimpleNamespace(perf_counter=lambda: driver.now))
+        obj = {
+            "status": "depth_supported",
+            "reference_key": "toy",
+            "pose": np.eye(4),
+            "diagnostics": {"action_eligible": True},
+            "anchors": [{"camera_pose": center}],
+        }
+        frame = SimpleNamespace(
+            rgb=rgb,
+            frame_id=10,
+            source_time_s=driver.now,
+            intrinsics=np.array([[400, 0, 80], [0, 400, 64], [0, 0, 1]]),
+        )
+        flow = PoseFlow()
+        row = {"objects": {"object_1": obj}}
+        flow.reset(frame, row, {"object_1": mask}, loop.observe)
+        while loop.index < 3:
+            assert len(driver.sent) < 15
+            driver.step()
+        if use_flow:
+            flow.advance(SimpleNamespace(frame_id=11, source_time_s=driver.now, rgb=np.roll(rgb, 3, axis=1)))
+        else:
+            moved = np.eye(4)
+            moved[0, 3] = 0.003
+            loop.observations = {"object_1": dict(obj, pose=moved, source_time_s=driver.now)}
+        driver.complete()
+        return np.array([a.tool_target for a in driver.sent if a.interval.startswith("demo:")])
+
+    via_flow = dispatch(True)
+    via_pose = dispatch(False)
+    assert len(via_flow) == 18
+    np.testing.assert_allclose(via_flow, via_pose, atol=0.0001)
+    assert np.linalg.norm(via_flow[0, :3, 3] - via_flow[-1, :3, 3]) > 0.0029
+    robot.connect.assert_not_called()
