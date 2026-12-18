@@ -32,8 +32,10 @@ SUPPORT_COUNT = 512
 MODEL_LONG_EDGE = 518
 
 
-def load_model(progress=None):
+def load_model(progress=None, *, accelerate_live=False):
     import torch
+
+    from .live_tracking import supports_mose3_acceleration
 
     def report(message):
         if progress is not None:
@@ -75,7 +77,37 @@ def load_model(progress=None):
     report("Loading MoSE3 weights…")
     model.load_state_dict(load_file(weights_path), strict=True, assign=True)
     report("Moving MoSE3 to GPU…")
+    if accelerate_live and supports_mose3_acceleration():
+        _prepare_live_inference(model)
     return model.cuda().eval()
+
+
+def _prepare_live_inference(model):
+    """Prepare the model used exclusively under live CUDA BF16 autocast."""
+    import torch
+
+    # Transfer these projections directly in the dtype used by autocast.
+    # Moving the full FP32 checkpoint first would double peak GPU memory.
+    # The pinned model disables autocast in the output heads. Leave those
+    # and the normalization layers in their original precision.
+    blocks = (
+        "base.encoder.",
+        "base.decoder.",
+        "tracking_blocks.",
+        "base.camera_decoder.",
+        "base.point_decoder.",
+        "base.conf_decoder.",
+        "track_decoder.",
+        "rigid_decoder.",
+    )
+    for name, module in model.named_modules():
+        if isinstance(module, torch.nn.Linear) and name.startswith(blocks):
+            module.to(device="cuda", dtype=torch.bfloat16, non_blocking=True)
+    try:
+        from .mose3_rope import install
+    except ImportError:
+        return
+    install(model)
 
 
 def spaced_indices(points, count):

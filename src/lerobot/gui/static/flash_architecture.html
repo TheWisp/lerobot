@@ -678,6 +678,11 @@
           Objects initialized on the same camera frame share a model call. The previous
           frame stays in the window. Remaining slots take the newest distinct last-visible
           images across those objects, then recent images. Windows stay in capture order.
+          MoSE3 GPU acceleration is on by default under Advanced tracking settings.
+          When enabled on CUDA GPUs with native BF16 support, live MoSE3 loads
+          selected linear layers in BF16.
+          When available, a Triton kernel combines the rotary position calculations.
+          Normalization and output heads keep their original precision.
           During demo tracking, the encoder reuses features of unchanged full images.
           The decoder still receives the entire window. Each Apply clears the cache.
           After initialization, RGB-D tracking runs MoSE3, segmentation and depth

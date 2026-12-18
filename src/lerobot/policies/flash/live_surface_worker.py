@@ -756,7 +756,7 @@ def run(
 
                         if not model_loaded:
                             loading("Loading tracking model…")
-                            model = load_tracking_model(tracking_method, settings, loading)
+                            model = load_tracking_model(tracking_method, config, loading)
                             model_loaded = True
                         if stop.is_set():
                             break

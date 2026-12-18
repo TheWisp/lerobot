@@ -13,14 +13,13 @@ import torch
 
 from lerobot.gui.flash_live_scene import live_scene_result
 from lerobot.policies.flash import mose3_session
-from lerobot.policies.flash.live_tracking import make_live_session
+from lerobot.policies.flash.live_tracking import load_tracking_model, make_live_session
 from lerobot.policies.flash.observations import RGBDFrame
 from lerobot.policies.flash.surface_session_config import defaults
 from lerobot.policies.flash.tracking_graph import tracking_graph
 
 
-@pytest.mark.parametrize("missing_weight", [False, True])
-def test_loader_uses_checkpoint_without_random_initialization(tmp_path, monkeypatch, missing_weight):
+def _mock_mose3_checkpoint(tmp_path, monkeypatch, *, missing_weight=False):
     pytest.importorskip("accelerate")
     import huggingface_hub
     from safetensors.torch import save_file
@@ -59,6 +58,12 @@ def test_loader_uses_checkpoint_without_random_initialization(tmp_path, monkeypa
     monkeypatch.setitem(sys.modules, "mose3.models.mose3", SimpleNamespace(MoSE3=TinyModel))
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", cached_file)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    return empty
+
+
+@pytest.mark.parametrize("missing_weight", [False, True])
+def test_loader_uses_checkpoint_without_random_initialization(tmp_path, monkeypatch, missing_weight):
+    empty = _mock_mose3_checkpoint(tmp_path, monkeypatch, missing_weight=missing_weight)
     if missing_weight:
         with pytest.raises(RuntimeError, match="Missing key"):
             mose3_session.load_model()
@@ -69,6 +74,31 @@ def test_loader_uses_checkpoint_without_random_initialization(tmp_path, monkeypa
         assert not model.training
         assert stages[-1] == "Moving MoSE3 to GPU…"
     assert empty == [True], "Checkpoint loading must skip random initialization of real parameters"
+
+
+@pytest.mark.parametrize(
+    "config,native_bf16,accelerated",
+    [
+        ({}, True, True),
+        ({"mose3_gpu_acceleration": True}, True, True),
+        ({"mose3_gpu_acceleration": False}, True, False),
+        ({"mose3_gpu_acceleration": True}, False, False),
+    ],
+)
+def test_live_acceleration_requires_preference_and_native_bf16(
+    tmp_path, monkeypatch, config, native_bf16, accelerated
+):
+    _mock_mose3_checkpoint(tmp_path, monkeypatch)
+    monkeypatch.setattr(torch.version, "cuda", "12.8")
+    monkeypatch.setattr(
+        torch.cuda, "is_bf16_supported", lambda including_emulation=True: native_bf16 or including_emulation
+    )
+    prepared = []
+    monkeypatch.setattr(mose3_session, "_prepare_live_inference", prepared.append)
+
+    model = load_tracking_model("mose3", config)
+
+    assert prepared == ([model] if accelerated else [])
 
 
 class ProjectiveModel(torch.nn.Module):

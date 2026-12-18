@@ -245,6 +245,7 @@ async function populateFlashEditorSettings(refresh){
         editorElement(id).value=setup[id]||'';
     }
     editorElement('tracking-method').value=setup.live_tracking_method||'surface';
+    editorElement('mose3-acceleration').checked=setup.mose3_gpu_acceleration!==false;
     editorElement('queue-actions').value=setup.queue_actions;
     editorElement('queue-actions').disabled=!!flashEditor.runActive;
     editorElement('matcher').replaceChildren(...Object.entries(flashEditor.defaults.matchers).map(([value,label])=>new Option(label,value)));
@@ -273,8 +274,32 @@ async function openFlashEditorSettings(){
         const dialog=editorElement('settings-dialog');
         if(!flashEditor.visible||generation!==flashEditor.generation||dialog.open)return;
         editorElement('settings-status').textContent='';dialog.showModal();
+        flashEditor.accelerationCheck=null;flashEditor.accelerationSupported=false;
+        updateFlashMoSE3Acceleration();
     }catch(error){
         if(flashEditor.visible&&generation===flashEditor.generation)editorStatus(error.message);
+    }
+}
+async function updateFlashMoSE3Acceleration(){
+    const section=editorElement('mose3-options'),input=editorElement('mose3-acceleration');
+    section.hidden=editorElement('tracking-method').value!=='mose3';
+    if(section.hidden||!editorElement('advanced').open||!editorElement('settings-dialog').open)return;
+    if(flashEditor.accelerationCheck)return;
+    const hint=editorElement('acceleration-hint');
+    hint.textContent='Checking the tracking GPU…';
+    input.disabled=true;
+    const check=flashEditor.accelerationCheck=liveRequest('mose3-acceleration',{});
+    try{
+        const {supported}=await check;
+        if(check!==flashEditor.accelerationCheck)return;
+        flashEditor.accelerationSupported=supported;
+        input.disabled=!supported||flashEditor.runActive||flashEditor.previewRunning;
+        if(!supported)input.checked=false;
+        hint.textContent=supported?
+            'Speed up live tracking and Apply with BF16 weights and fused position encoding when available.':
+            'Unavailable. The tracking environment needs a CUDA GPU with native BF16 support.';
+    }catch{
+        if(check===flashEditor.accelerationCheck)hint.textContent='Could not check the tracking GPU. Reopen Settings to retry.';
     }
 }
 async function saveFlashEditorSettings(){
@@ -286,6 +311,8 @@ async function saveFlashEditorSettings(){
             camera:editorElement('setup-camera').value,
             queue_actions:Number(editorElement('queue-actions').value),
             pipeline_settings:flashEditor.settingsForm.read()};
+        const acceleration=editorElement('mose3-acceleration');
+        if(!acceleration.disabled)setup.mose3_gpu_acceleration=acceleration.checked;
         if(!editorElement('surface-options').hidden)setup.depth_source=editorElement('depth-source').value;
         flashEditor.setup=await editorRequest('/api/run/flash/editor/settings',setup,'PUT');
         editorElement('settings-dialog').close();
@@ -1319,6 +1346,7 @@ async function pollFlashDemo(){
         editorElement('execution').textContent=execution.reason||`${rest?'Reset robot':execution.mode==='robot'?'Robot':execution.mode==='simulation'?'Test run · no motion':'Run'} · ${executionState||'idle'}${execution.total?` · ${Math.min((execution.keyframe||0)+1,execution.total)} / ${execution.total}`:''}${execution.running&&execution.state==='complete'&&!rest?' · Stopping automatically':''}`;
         if(wasExecuting&&!execution.running&&flashEditor.mode==='live')editorStatus(execution.reason||(rest?'Robot reset ended.': 'Rollout saved. Check placement in the recorded frames.'));
         for(const id of ['robot','teleop','setup-camera','matching','matcher','depth-source','tracking-method','queue-actions','settings-save'])editorElement(id).disabled=!!status.running||!!data.preview_running;
+        editorElement('mose3-acceleration').disabled=!flashEditor.accelerationSupported||flashEditor.runActive||flashEditor.previewRunning;
         flashEditor.settingsForm?.update();
         if(own?.running){flashEditor.mode='live';await showFlashDemoViewer();}
         else if(data.preview_running && flashEditor.visible && flashEditor.mode==='live' && !flashLive.visible && !flashEditor.busy)mountFlashEditorPreview();

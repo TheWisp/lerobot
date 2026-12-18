@@ -23,14 +23,21 @@ def tracking_capabilities(method: LiveTrackingMethod, graph=None) -> dict[str, b
     }
 
 
-def load_tracking_model(method, settings, progress=None):
+def supports_mose3_acceleration() -> bool:
+    """Check the current device in the tracking environment, excluding BF16 emulation."""
+    import torch
+
+    return torch.version.cuda is not None and torch.cuda.is_bf16_supported(including_emulation=False)
+
+
+def load_tracking_model(method, config, progress=None):
     if method == "mose3":
         from .mose3_session import load_model
 
-        return load_model(progress)
+        return load_model(progress, accelerate_live=config.get("mose3_gpu_acceleration", True))
     from .surface_tracking import load_ufm
 
-    shared = settings["shared_matching"]
+    shared = config["pipeline_settings"]["shared_matching"]
     return load_ufm() if shared is None or shared["backend"] == "ufm" else None
 
 
