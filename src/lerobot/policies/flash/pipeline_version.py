@@ -7,7 +7,7 @@ versions are legacy results, never evidence that the current code produced them.
 
 # Surface demos and prepared plans from main remain valid when only MoSE3 changes.
 PIPELINE_VERSION = 2
-MOSE3_PIPELINE_VERSION = 27
+MOSE3_PIPELINE_VERSION = 28
 
 
 def is_current(result):

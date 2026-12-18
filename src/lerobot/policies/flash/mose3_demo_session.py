@@ -43,6 +43,7 @@ class MoSE3DemoSession:
         prepare_bundle=None,
         context_strategy="recent",
         window_images=4,
+        reference_mask=None,
     ):
         self.config = VisionPipelineConfig.from_dict(settings["config"])
         self.mask_source, self.model, self.context = mask_source, model, dict(context)
@@ -70,12 +71,15 @@ class MoSE3DemoSession:
                     continue
                 if progress:
                     progress(f"Finding {context['stage']['name']} in demo frame {int(index)}…")
+                self.depth_key = str(stored["depth_keys"][0]) if "depth_keys" in stored else None
                 self.mask_source.reset_tracking()
                 self.demo = RGBDFrame(
                     int(index), rgb, depth, stored["intrinsics"], 1.0, np.eye(4), 0.0, 0.0, "demo-preview"
                 )
-                masks = self.mask_source.masks(self.demo)
-                mask = masks.get("object", np.zeros(self.demo.depth.shape, bool))
+                mask = reference_mask
+                if mask is None:
+                    masks = self.mask_source.masks(self.demo)
+                    mask = masks.get("object", np.zeros(self.demo.depth.shape, bool))
                 if np.count_nonzero(mask) >= self.config.registration_min_inliers:
                     self.context["reference_frame"] = int(index)
                     self.context["reference_outside_stage"] = not (

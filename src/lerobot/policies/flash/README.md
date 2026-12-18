@@ -44,7 +44,7 @@ position and orientation at the start of that stage. Tracking continues, but
 later changes do not affect the current path. Overlapping arm stages and
 connected transitions share the same start. Each separate stage uses the
 latest object positions and orientations when its approach is planned.
-MoSE3 prepares only the entry references in this mode. A poor initial match or inverse kinematics solution
+In this mode the planner reads only each stage's entry from the saved track. A poor initial match or inverse kinematics solution
 can still cause sudden motion in either mode.
 
 With **Closed loop** enabled, each valid observation updates the relative target.
@@ -55,9 +55,31 @@ tool targets. If a push moves the object exactly as demonstrated, the next targe
 advances by the recorded amount. Gripper changes leave feedback active. Only
 the references and transitions marked in the demo determine which updates apply.
 A missing recorded pose leaves the previous alignment in place for that sample.
-In this mode MoSE3 prepares the recorded motion in batches before execution.
-The two modes use separate plans. Existing MoSE3 plans need to be prepared
-again when first opened with this version.
+
+With MoSE3 selected, saving or opening a demo prepares the recorded object
+tracks for playback and Apply. Each stage starts with up to eight images spaced
+from the selected reference through the entry frame. Each following batch uses
+that reference and up to seven consecutive frames, ending at the stage boundary.
+An object with no stage yet can be previewed from its reference to the end
+of the recording. Unmarked gaps between stages have no planned poses.
+
+The editor stores results under the episode's `mose3/` directory, separately
+from surface tracking. The first pass can take over a minute.
+
+- `samples/` stores the [MoSE3 predictions](docs/glossary.md#mose3-output-and-pose-processing)
+  for every queried point, including hidden ones. Each batch keeps the ordered
+  frame IDs, reference pixels, 2D tracks in recorded image pixels, 3D tracks
+  in model camera units, visibility scores, focal length and the reference
+  features used to derive local rotations.
+- `masks/` stores the reference and every SAM mask for a recorded RGB-D range,
+  including empty masks. SAM depends on earlier images, so only a complete
+  sequence with the same selection, range and SAM settings can be reused.
+- `tracks/` stores the resulting poses and displayed landmarks for each range.
+  Changing pose processing or depth can reuse the same samples and masks.
+
+A new plan reuses unchanged ranges. Moving a stage boundary can change the
+images in a batch. Reuse requires the same model, ordered images and query
+pixels. Each Apply matches the live scene again.
 
 Demo editor **Settings → Execution → Action queue size** sets the maximum
 number of queued commands (`queue_actions` in the saved editor settings).

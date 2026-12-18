@@ -6,7 +6,7 @@ flashEditor.match = {generation:0, data:null, index:0, request:null, active:fals
 
 async function clearFlashDemoMatch({keepTracking=false}={}){
     window.FlashStagePreview?.reset();
-    const match=flashEditor.match;match.generation++;match.request=null;match.active=false;match.loading=false;
+    const match=flashEditor.match;match.generation++;match.request=null;match.active=false;match.loading=false;match.preparing=false;
     clearTimeout(match.timer);match.failed=false;match.image=null;match.landmarks=[];match.images={};match.referenceFrame=null;
     match.bounds=null;
     flashLive.overlay=null;flashLive.packet=null;flashLive.processed=null;
@@ -396,6 +396,7 @@ function mountFlashEditorPreview(){
         window.FlashStagePreview?.status(data);
         const match=flashEditor.match,state=data.estimate;
         if(match.request&&state?.demo_preview?.request_id===match.request){
+            match.preparing=!!state.preparing_recording;
             if(state.status==='error'){match.active=false;match.loading=false;match.failed=true;editorElement('match-status').textContent=state.message;editorStatus(state.message);renderFlashPreviewStage();}
             else if(state.status==='loading_models')editorElement('match-status').textContent=state.message;
         }else if(match.active&&match.landmarks.length&&state?.status==='tracking'){
@@ -497,6 +498,7 @@ async function openFlashDemoEntry(entry){
 }
 async function keepFlashDemo(){
     if(!(await saveFlashDemo()))return;
+    if(flashEditor.setup?.live_tracking_method==='mose3')void pollFlashDemoTracking(true);
     try{
         if(flashEditor.entry){
             flashEditor.library=await editorRequest('/api/run/flash/editor/library/save',{
@@ -618,6 +620,7 @@ function openFlashDemoPlayer() {
     restoreFlashDemoViewer();
     flashEditor.player?.close();
     flashEditor.player=null;
+    flashEditor.overlay=null;
     const dataset=flashEditor.dataset, source=flashEditor.source, camera=flashEditor.document.camera;
     const canvas=editorElement('image');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
     editorElement('play').disabled=true;editorElement('position').disabled=true;
@@ -1063,7 +1066,7 @@ function renderFlashEditor({poll=false}={}){
     editorElement('record').disabled=busy||!!flashEditor.recording||(!flashEditor.setup?.robot)||(!flashEditor.setup?.teleop)||!!flashEditor.trackingPid;
     editorElement('start').hidden=!!flashEditor.previewRunning||!!flashEditor.recording||!!flashEditor.execution?.running;
     editorElement('start').disabled=busy||!!flashEditor.trackingPid||!!flashLive.optionsPending;
-    editorElement('apply').disabled=busy||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
+    editorElement('apply').disabled=busy||(live&&!!flashEditor.match.preparing)||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
     editorElement('rest').disabled=busy||!flashEditor.setup?.robot||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running|| (!!flashEditor.runActive&&!flashEditor.previewRunning);
     const stopLabel=flashEditor.rebuildPid?'Cancel tracking':flashEditor.recording?'Finish recording':
         flashEditor.execution?.running?(flashEditor.execution.mode==='robot'?'Stop robot':flashEditor.execution.mode==='simulation'?'Stop test run':'Stop run'):
@@ -1085,6 +1088,8 @@ function renderFlashEditor({poll=false}={}){
     renderFlashDemoLibrary();
     renderFlashPreviewStage();
     editorElement('add-object').disabled=!doc||!flashEditor.player||doc.objects.length>=3||busy;
+    const recordedMoSE3=flashEditor.setup?.live_tracking_method==='mose3';
+    editorElement('track').textContent=recordedMoSE3?'Track objects':'Track surface';
     editorElement('track').disabled=!doc||!doc.objects.length||busy||!!flashEditor.trackingPid;
     editorElement('mark').title=flashEditor.endReference?'A change of reference needs a range. Use Mark start and Mark end.':'';
     editorElement('mark').disabled=!doc||!flashEditor.player||busy||!!flashEditor.endReference||!!flashEditor.rangeStart;
@@ -1158,8 +1163,11 @@ function drawFlashDemoMarks(){
     canvas.hidden=marks.hidden=view!=='2d';scene.hidden=view!=='3d';depthCanvas.hidden=view!=='depth';
     editorElement('scene-host').hidden=view!=='3d';
     editorElement('reset-view').hidden=view!=='3d';editorElement('depth-info').hidden=view!=='depth';
-    editorElement('outline').closest('label').hidden=view!=='2d';
-    for(const id of ['surface','pose','rejected'])editorElement(id).closest('label').hidden=view==='depth';
+    const mose3=flashEditor.setup?.live_tracking_method==='mose3';
+    editorElement('outline').closest('label').hidden=mose3||view!=='2d';
+    editorElement('groups').closest('.flash-group-control').hidden=mose3;
+    editorElement('pose').closest('label').hidden=view==='depth';
+    for(const id of ['surface','rejected'])editorElement(id).closest('label').hidden=mose3||view==='depth';
     if(marks.width!==canvas.width||marks.height!==canvas.height){marks.width=canvas.width;marks.height=canvas.height;}
     const host=editorElement('image-host').getBoundingClientRect();
     if(host.width && host.height && canvas.width && canvas.height){
@@ -1178,7 +1186,8 @@ function drawFlashDemoMarks(){
         flashGroupMode('flash-editor-groups')):[];
     for(const state of editorElement('objects').querySelectorAll('[data-object-state]')){
         const evidence=overlay?.objects[state.dataset.objectState];
-        state.textContent=evidence?' · '+(evidence.status==='observed_candidate'?'observed':evidence.status):'';
+        const label={observed_candidate:'observed',external_depth:'RGB-D fit',metric_prediction:'predicted',native:'MoSE3'};
+        state.textContent=evidence?' · '+(label[evidence.status]||evidence.status):'';
         state.title=evidence?.reason||'';
     }
     if(view==='depth'){
@@ -1193,6 +1202,14 @@ function drawFlashDemoMarks(){
         for(const object of doc.objects){
             const evidence=overlay.objects[object.id];if(!evidence)continue;
             const color=['#ffb45b','#69d4ee','#ad9fff'][Number(object.id.at(-1))-1];
+            if(evidence.anchors){
+                if(!editorElement('pose').checked)continue;
+                for(const anchor of evidence.anchors)if(anchor.camera_pose)descriptions.push({
+                    layer:'estimate',points:[[0,0,0]],pose:anchor.camera_pose,surface:false,
+                    axisPoints:[[0,0,0],[0.025,0,0],[0,0.025,0],[0,0,0.025]],
+                    color:parseInt(color.slice(1),16),label:anchor.label});
+                continue;
+            }
             descriptions.push({layer:'estimate',points:evidence.surface||[],surface:editorElement('surface').checked,pose:evidence.pose,
                 axisPoints:evidence.axis_points,color:parseInt(color.slice(1),16),label:object.name});
             if(editorElement('rejected').checked)for(const [kind,pose] of Object.entries(flashRejectedPoses(evidence))){
@@ -1212,6 +1229,10 @@ function drawFlashDemoMarks(){
         for(const object of doc.objects){
             const evidence=overlay.objects[object.id];if(!evidence)continue;
             const color=['#ffb45b','#69d4ee','#ad9fff'][Number(object.id.at(-1))-1];
+            if(evidence.anchors){
+                if(editorElement('pose').checked)drawFlashAnchors(ctx,evidence.anchors,object.name,{intrinsics,pixelSize:canvas.width/(rect.width||canvas.width)});
+                continue;
+            }
             ctx.fillStyle=color;ctx.globalAlpha=.2;
             for(const [start,length] of editorElement('outline').checked?overlay.masks_rle?.[object.id]||[]:[]){
                 let index=start,left=length;
@@ -1696,7 +1717,8 @@ async function trackFlashDemo(){
     if(!flashEditor.document.revision && !(await saveFlashDemo()))return;
     try{
         const result=await editorRequest('/api/run/flash/editor/track',{dataset_id:flashEditor.dataset.id,episode:flashEditor.episode,revision:flashEditor.document.revision});
-        flashEditor.trackingPid=result.pid;flashEditor.overlay=null;
+        flashEditor.trackingPid=result.pid;
+        if(result.state!=='complete')flashEditor.overlay=null;
         await pollFlashDemoTracking();
     }catch(error){editorElement('tracking-status').textContent=error.message;}
     renderFlashEditor();
@@ -1708,7 +1730,7 @@ async function pollFlashDemoTracking(ensureCurrent=false){
     try{
         let status=await editorRequest(`/api/run/flash/editor/tracking?dataset_id=${encodeURIComponent(flashEditor.dataset.id)}&episode=${flashEditor.episode}`);
         if(generation!==flashEditor.generation)return;
-        if(ensureCurrent&&flashEditor.setup?.live_tracking_method!=='mose3'&&!flashEditor.dirty&&flashEditor.document?.revision&&flashEditor.document.objects.length&&
+        if(ensureCurrent&&!flashEditor.dirty&&flashEditor.document?.revision&&flashEditor.document.objects.length&&
             (status.stale||status.state==='none')){
             editorElement('tracking-status').textContent=(status.stale_reason||'Tracking missing')+'. Updating…';
             flashEditor.overlay=null;flashEditor.displaySchema=false;flashEditor.displayResult=null;
@@ -1723,13 +1745,19 @@ async function pollFlashDemoTracking(ensureCurrent=false){
         }
         flashEditor.trackingPid=running?status.pid:null;
         editorElement('cancel-track').hidden=!running;
-        editorElement('tracking-status').textContent=status.stale?`${status.stale_reason}. Updating required.`:status.state==='complete'?`Surface playback · v${status.pipeline_version}. Masks, surface and poses come from the surface tracker.`:status.state==='failed'?status.reason:running?`Tracking ${status.done||0}${status.total?' / '+status.total:''} frames…`:flashEditor.setup?.live_tracking_method==='mose3'?'MoSE3 Apply tracks objects from the initial reference across stages. Recorded MoSE3 playback is not available yet.':'';
+        const playback=status.tracking_method==='mose3'?`MoSE3 playback · v${status.pipeline_version} · reference frame ${flashEditor.document.reference_frame}`:
+            `Surface playback · v${status.pipeline_version}. Masks, surface and poses come from the surface tracker.`;
+        const progress=status.selection_changed?'Finishing previous selection…':`Tracking ${status.object||''} ${status.done||0}${status.total?' / '+status.total:''} frames…`;
+        editorElement('tracking-status').textContent=status.stale?`${status.stale_reason}. Updating required.`:
+            status.state==='complete'?playback:status.state==='failed'?status.reason:running?progress:'';
         flashEditor.displaySchema=status.state==='complete'&&!status.stale&&!!status.display_schema;
         if(status.state==='complete'&&!status.stale&&flashEditor.displayResult!==status.result_id){
-            flashEditor.displayResult=status.result_id;openFlashDemoPlayer();
+            const loaded=flashEditor.overlay?.result_id===status.result_id&&status.tracking_method==='mose3';
+            flashEditor.displayResult=status.result_id;
+            if(!loaded)openFlashDemoPlayer();
         }
         renderFlashEditor();
-        if(running && flashEditor.visible)flashEditor.trackingTimer=setTimeout(()=>pollFlashDemoTracking(),1000);
+        if(running && flashEditor.visible)flashEditor.trackingTimer=setTimeout(()=>pollFlashDemoTracking(!!status.selection_changed),1000);
     }catch(error){editorElement('tracking-status').textContent=error.message;}
 }
 async function cancelFlashDemoTracking(){
