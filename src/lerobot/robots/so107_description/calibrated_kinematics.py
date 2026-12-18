@@ -32,34 +32,6 @@ def calibrated_motor_limits(calibration) -> dict[str, tuple[float, float]]:
     return limits
 
 
-class _CalibratedPinkKinematics(PinkKinematics):
-    """Measured FK and explicitly supplied planning bounds on one private model.
-
-    The CAD export's +/-pi coordinates are not measured motor travel limits.
-    Unspecified joints remain unconstrained for offline geometric IK. Hardware
-    callers must supply every controlled joint's calibrated motor bounds.
-    """
-
-    def __init__(self, solver_limits):
-        super().__init__(str(get_urdf_path()), URDF_ANCHOR_FRAME, list(URDF_JOINT_NAMES), max_iters=50)
-        model = self.robot.model
-        model.lowerPositionLimit[:] = -np.inf
-        model.upperPositionLimit[:] = np.inf
-        for name, bounds in solver_limits.items():
-            index = model.joints[model.getJointId(name)].idx_q
-            model.lowerPositionLimit[index], model.upperPositionLimit[index] = np.deg2rad(bounds)
-        self.q_lo = model.lowerPositionLimit.copy()
-        self.q_hi = model.upperPositionLimit.copy()
-
-    def forward_kinematics(self, joint_pos_deg: np.ndarray) -> np.ndarray:
-        import pinocchio as pin
-
-        q = np.deg2rad(joint_pos_deg[: len(self.joint_names)])
-        pin.framesForwardKinematics(self.robot.model, self.robot.data, q)
-        fid = self.robot.model.getFrameId(self.target_frame_name)
-        return self.robot.data.oMf[fid].homogeneous.copy()
-
-
 def make_calibrated_so107_kinematics(
     calibration: Mapping, *, arm: str, joint_limits_deg: dict[str, tuple[float, float]] | None = None
 ):
@@ -106,5 +78,36 @@ def make_calibrated_so107_kinematics(
         for motor, urdf in zip(MOTOR_NAMES, URDF_JOINT_NAMES, strict=True)
         if (bounds := (joint_limits_deg or {}).get(motor)) is not None
     }
-    inner = _CalibratedPinkKinematics(solver_limits)
+    # The CAD export's +/-pi coordinates are not measured motor travel, so a
+    # joint without calibrated bounds stays unconstrained (offline use only).
+    unconstrained = dict.fromkeys(URDF_JOINT_NAMES, (-np.inf, np.inf))
+    inner = PinkKinematics(
+        str(get_urdf_path()),
+        URDF_ANCHOR_FRAME,
+        list(URDF_JOINT_NAMES),
+        max_iters=50,
+        joint_range_deg=unconstrained | solver_limits,
+    )
     return JointMappedKinematics(TipOffsetKinematics(inner, tip), list(MOTOR_NAMES), corrected)
+
+
+def cartesian_model_from_description(description: dict, geometry: Mapping):
+    """Rebuild a recorded arm model from its description and recorded geometry, with no robot or profile."""
+    from lerobot.robots.cartesian_model import CartesianModel
+    from lerobot.robots.kinematics import SelectedJointKinematics
+
+    model_id = description["model_id"]
+    if model_id not in {"so107:left:measured-tool", "so107:right:measured-tool"}:
+        raise ValueError(f"Recorded Cartesian model is not supported: {model_id}")
+    names = tuple(name.removesuffix(".pos") for name in description["joint_names"])
+    kinematics = make_calibrated_so107_kinematics(
+        geometry,
+        arm=model_id.split(":")[1],
+        joint_limits_deg=dict(
+            zip(names, zip(description["lower_deg"], description["upper_deg"], strict=True), strict=True)
+        ),
+    )
+    return CartesianModel(
+        SelectedJointKinematics(kinematics, MOTOR_NAMES, names, {"gripper": 0.0}),
+        **{key: tuple(value) if isinstance(value, list) else value for key, value in description.items()},
+    )

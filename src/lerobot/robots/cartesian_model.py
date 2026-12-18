@@ -5,8 +5,17 @@ editors and policies consume this interface without selecting a robot family.
 """
 
 from dataclasses import dataclass, replace
+from importlib import import_module
 
 import numpy as np
+
+#: The first field of a recorded ``model_id`` names the robot description that
+#: can rebuild it: ``description, geometry -> CartesianModel``. Each is imported
+#: only when a recording of that robot is opened, so its solver stays optional.
+RECORDED_MODEL_BUILDERS = {
+    "so107": "lerobot.robots.so107_description.calibrated_kinematics:cartesian_model_from_description",
+    "openarm": "lerobot.robots.openarm_description.cartesian_ik:cartesian_model_from_description",
+}
 
 
 @dataclass
@@ -31,24 +40,12 @@ class CartesianModel:
                 },
                 geometry,
             )
-        if model_id not in {"so107:left:measured-tool", "so107:right:measured-tool"}:
+        family = str(model_id).split(":", 1)[0]
+        if family not in RECORDED_MODEL_BUILDERS:
             raise ValueError(f"Recorded Cartesian model is not supported: {model_id}")
-        from .kinematics import SelectedJointKinematics
-        from .so107_description.calibrated_kinematics import make_calibrated_so107_kinematics
-        from .so107_description.joint_alignment import MOTOR_NAMES
-
-        names = tuple(name.removesuffix(".pos") for name in description["joint_names"])
-        kinematics = make_calibrated_so107_kinematics(
-            geometry,
-            arm=model_id.split(":")[1],
-            joint_limits_deg=dict(
-                zip(names, zip(description["lower_deg"], description["upper_deg"], strict=True), strict=True)
-            ),
-        )
-        return cls(
-            SelectedJointKinematics(kinematics, MOTOR_NAMES, names, {"gripper": 0.0}),
-            **{key: tuple(value) if isinstance(value, list) else value for key, value in description.items()},
-        )
+        module, function = RECORDED_MODEL_BUILDERS[family].split(":")
+        model: CartesianModel = getattr(import_module(module), function)(description, geometry)
+        return model
 
     @property
     def gripper_names(self):
