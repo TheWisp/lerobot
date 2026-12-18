@@ -31,15 +31,38 @@ remains imperfect, especially through occlusion and recovery.
 
 The action path is in `demo_execution.py` and `demo_live_worker.py`. Every run
 first moves to the saved rest position; Stop interrupts that move and prevents
-any demo command. Planning starts from the joints read back afterwards. For each
-keyframe range, the tool poses are taken relative to the range's object, placed
-at that object's live pose, and converted to joint actions through the robot's
-`CartesianModel`. `ActionQueue` and `MotorLoop` send them at 30 Hz. A single
-object range can update unsent commands as its pose changes until grasping.
-Overlapping ranges and changes of reference use a fixed snapshot at entry.
+any demo command. Planning starts from the joints read back afterwards.
+The demo stage supplies timed tool targets and gripper commands. The robot's
+`CartesianModel` converts targets to joint actions. `ActionQueue` and `MotorLoop`
+send them at 30 Hz.
+
+In either **Live** or a saved demo, open **Control options** beside **Apply to
+robot**. Hover over a setting for details. Apply uses these settings for the entire run.
+
+**Closed loop** is off by default. FLASH plans each stage using the object's
+position and orientation at the start of that stage. Tracking continues, but
+later changes do not affect the current path. Overlapping arm stages and
+connected transitions share the same start. Each separate stage uses the
+latest object positions and orientations when its approach is planned.
+MoSE3 prepares only the entry references in this mode. A poor initial match or inverse kinematics solution
+can still cause sudden motion in either mode.
+
+With **Closed loop** enabled, each valid observation updates the relative target.
+FLASH looks up the last demo command sent by the time the image was captured.
+It compares the object's live [position and orientation](docs/glossary.md#object-coordinates-and-pose) with the recorded
+object at that sample and applies the difference to upcoming
+tool targets. If a push moves the object exactly as demonstrated, the next target
+advances by the recorded amount. Gripper changes leave feedback active. Only
+the references and transitions marked in the demo determine which updates apply.
+A missing recorded pose leaves the previous alignment in place for that sample.
+In this mode MoSE3 prepares the recorded motion in batches before execution.
+The two modes use separate plans. Existing MoSE3 plans need to be prepared
+again when first opened with this version.
+
 Demo editor **Settings → Execution → Action queue size** sets the maximum
 number of queued commands (`queue_actions` in the saved editor settings).
-It defaults to six commands (200 ms), with a minimum of two. The planning thread
+**Control options → Action queue** overrides that value for this tab.
+Clear it to use the saved size, initially six commands (200 ms), with a minimum of two. The planning thread
 fills it when half or fewer remain, continuing the same IK sequence and approach move.
 The remaining trajectory is solved as needed. If planning falls behind, the motor
 loop keeps reading state and leaves the last commanded goal in place; it resumes
@@ -49,15 +72,30 @@ only the needed targets using the new object pose. Pink reuses its configuration
 within each IK solve, with one kinematics update per correction; its task weights,
 joint limits, convergence threshold and iteration budget are unchanged.
 
+### Smoothing a replacement plan
+
+**Smoothing** is checked by default and available only with **Closed loop**.
+Turn it off to use each updated target in full. With smoothing on, before IK,
+`plan_demo_range` blends each replacement with the unsent target for the
+same demo frame. With four overlapping commands the new trajectory gets
+25%, 50%, 75% and 100% of the weight. Positions interpolate linearly and
+rotations follow the shortest path. The recorded gripper commands and
+demo times stay fixed. The approach has its own interpolation.
+
+A longer queue can add lag, especially when updates arrive before the blend
+finishes. With zero or one command left, the full change can arrive in one
+tick. To diagnose lag, look for `evidence.new_target_weights` on
+`plan.published` in the rollout's `events.jsonl`. Match the frame to the
+actual command because some queued frames may have been sent during IK.
+
 Known limits:
 
 - IK for later commands runs when the queue needs them. A later solver error
   fails the run after earlier commands may already have executed.
 - `CartesianModel.inverse` can return an approximate, joint-clipped solution
   without checking that the tool reaches the requested pose.
-- A new plan starts where the arm should be for the object's new pose, not where
-  the arm is. A large object move therefore becomes one large command, and
-  nothing in the software limits how fast the arm follows it.
+- Smoothing depends on the remaining queue. It cannot guarantee a bound on
+  joint speed or tool motion, especially near a joint limit.
 - Queue completion means the actions were sent. It does not establish that the
   tool reached the goal or that the manipulation succeeded.
 
@@ -130,14 +168,18 @@ switching arms keeps the current time. At demo frame 190, for example, the
 left arm is approaching the gamepad (stage 1) while the right arm is already
 pushing the ring (stage 2). An unmarked interval has no stage on that arm.
 
-FLASH matches both objects before approaching and holds those matches during
-the coordinated movement. If the gamepad starts 2 cm left of its recorded
-position, the left tool starts 2 cm left, moves through a 1 cm offset halfway
-through the push, and finishes at its recorded workspace pose. The reference
+Tools can share a reference, use different references or follow World.
+In this example FLASH matches both objects before approaching.
+If the gamepad stays 2 cm left of its recorded position, the left tool starts
+2 cm left, moves through a 1 cm offset halfway through the push, and finishes
+at its recorded workspace pose. The reference
 change uses a smooth interpolation of the two possible poses for each recorded
 sample. The right tool uses the ring's offset and its own timing. Gaps within
 an overlapping motion interpolate between adjacent references, using World
 at an unmarked outer edge.
+
+With closed loop on, FLASH replaces unsent targets on the same demo clock. Already issued commands
+and recorded gripper actions stay unchanged.
 
 Each arm keeps its own IK and gripper commands. The longer approach sets the
 duration for both arms. The controller sends one combined command per demo

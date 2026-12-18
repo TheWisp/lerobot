@@ -4,6 +4,7 @@ import asyncio
 import copy
 import gzip
 import json
+import os
 import shutil
 import struct
 import sys
@@ -460,6 +461,7 @@ async def stop_preview():
 
 
 class DemoPreviewRequest(BaseModel):
+    closed_loop: bool = Field(default=False, strict=True)
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=80)
     demo_id: str | None = None
@@ -532,7 +534,9 @@ async def preview_match(request: DemoPreviewRequest):
             result = prepare_preview(
                 dataset, entry, request.stage, request.revision, EDITOR_DIR / "mose3-previews"
             )
-            prepared = _prepare_demo_plan(PrepareDemo(id=request.demo_id), allow_native=True)
+            prepared = _prepare_demo_plan(
+                PrepareDemo(id=request.demo_id, closed_loop=request.closed_loop), allow_native=True
+            )
             result["plan_directory"] = str(EDITOR_DIR / "plans" / prepared["plan"])
             return result
 
@@ -1138,6 +1142,7 @@ async def recording_jaws():
 
 class PrepareDemo(BaseModel):
     id: str
+    closed_loop: bool = Field(default=False, strict=True)
 
 
 def _plan_setup(settings: dict) -> dict:
@@ -1167,6 +1172,9 @@ def _plan_inputs(profile: dict) -> dict:
 
 
 class ApplyDemo(BaseModel):
+    smoothing: bool = Field(default=True, strict=True)
+    queue_actions: int | None = Field(default=None, strict=True, ge=2)
+    closed_loop: bool = Field(default=False, strict=True)
     plan: str = Field(pattern=r"^[0-9a-f]{32}$")
     simulate: bool = True
 
@@ -1249,7 +1257,9 @@ async def execution_log(pid: int):
 async def run_demo(request: PrepareDemo, client: Request = None):
     """One user action; preparation and validation still precede robot launch."""
     prepared = await prepare_demo(request)
-    return await apply_demo(ApplyDemo(plan=prepared["plan"], simulate=False), client)
+    return await apply_demo(
+        ApplyDemo(plan=prepared["plan"], simulate=False, closed_loop=request.closed_loop), client
+    )
 
 
 def _rollout_directory(identity):
@@ -1265,6 +1275,16 @@ def _rollout_directory(identity):
     return directory
 
 
+def _snapshot_reference(source, destination):
+    # Prepared bundles are immutable. Each rollout keeps a name for the same
+    # data even if the prepared plan or another rollout is deleted.
+    try:
+        os.link(source, destination)
+    except OSError:
+        # The rollout directory may be on a different filesystem.
+        shutil.copy2(source, destination)
+
+
 @lru_cache(maxsize=128)
 def _rollout_size(directory, manifest_mtime, refresh):
     # Finished runs are immutable; active recordings refresh at most every 30 s.
@@ -1272,7 +1292,10 @@ def _rollout_size(directory, manifest_mtime, refresh):
     for path in directory.rglob("*"):
         try:
             if path.is_file() and not path.is_symlink():
-                total += path.stat().st_size
+                info = path.stat()
+                # Shared reference bytes are already stored with the prepared plan.
+                if info.st_nlink == 1 or path.parent != directory / "references":
+                    total += info.st_size
         except FileNotFoundError:
             pass  # An active writer atomically renamed its temporary file.
     return total
@@ -1578,6 +1601,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     signature = {
         "setup": setup.model_dump(),
         "profile": _plan_inputs(profile),
+        "closed_loop": request.closed_loop,
         "entry": entry,
         "document": document.model_dump(mode="json"),
         "pipeline": MOSE3_PIPELINE_VERSION if setup.live_tracking_method == "mose3" else PIPELINE_VERSION,
@@ -1617,6 +1641,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
             destination,
             setup.pipeline_settings,
             setup.depth_source if setup.rgbd_assistance else "sensor",
+            closed_loop=request.closed_loop,
         )
         plan["rgbd_assistance"] = setup.rgbd_assistance
         plan["mose3_pose_mode"] = setup.mose3_pose_mode
@@ -1628,7 +1653,15 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
         tracking_folder = folder / latest
         if tracking_folder.parent != folder:
             raise ValueError("Invalid tracking output directory")
-        plan = compile_demo(dataset, entry["episode"], document, tracking_folder, robot, setup.camera)
+        plan = compile_demo(
+            dataset,
+            entry["episode"],
+            document,
+            tracking_folder,
+            robot,
+            setup.camera,
+            closed_loop=request.closed_loop,
+        )
         if setup.depth_source != plan["depth_source"] or not same_settings(
             plan["settings"], setup.pipeline_settings
         ):
@@ -1647,6 +1680,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     )
     result = {
         "plan": identity,
+        "closed_loop": plan["closed_loop"],
         "tracking_method": plan["tracking_method"],
         "name": document.name,
         "keyframes": [
@@ -1699,6 +1733,8 @@ async def _start_demo(request, identity, client):
 
         folder = EDITOR_DIR / "plans" / request.plan
         plan = json.loads((folder / "plan.json").read_text())
+        if plan.get("closed_loop") is not request.closed_loop:
+            raise ValueError("Closed loop selection changed. Prepare the demo again.")
         if plan.get("tracking_method") == "mose3":
             from lerobot.policies.flash.mose3_execution import validate_references
 
@@ -1749,7 +1785,8 @@ async def _start_demo(request, identity, client):
                     # The profile's name of the tracked camera; the run records the profile's other cameras.
                     "camera": setup.camera,
                     "simulate": request.simulate,
-                    "queue_actions": setup.queue_actions,
+                    "queue_actions": request.queue_actions or setup.queue_actions,
+                    "smoothing": request.closed_loop and request.smoothing,
                 },
                 "initial_selection": {"id": "editor-demo", "action": "select", "prompt": "demo objects"},
             },
@@ -1816,13 +1853,21 @@ async def _start_demo(request, identity, client):
                 "state": "running",
                 "outcome": "unknown",
                 "warm_camera": warm_process is not None,
+                "closed_loop": request.closed_loop,
+                "smoothing": extra["demo_execution"]["smoothing"],
+                "queue_actions": extra["demo_execution"]["queue_actions"],
                 "mode": "simulation" if request.simulate else "robot",
             },
         )
         for name in ("plan.json", "source.json"):
             shutil.copyfile(folder / name, destination / name)
         if (folder / "references").exists():
-            shutil.copytree(folder / "references", destination / "references")
+            shutil.copytree(
+                folder / "references",
+                destination / "references",
+                copy_function=_snapshot_reference,
+                ignore=shutil.ignore_patterns("*.tmp.npz"),
+            )
         if (folder / "reference.npz").exists():
             shutil.copyfile(folder / "reference.npz", destination / "reference.npz")
 

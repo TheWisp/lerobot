@@ -154,6 +154,7 @@ class WarmDemo:
                 rest_position=setup["robot"].get("rest_position"),
                 journal=self.journal,
                 queue_actions=setup["queue_actions"],
+                smoothing=setup.get("smoothing", True),
                 gripper_calibration=setup["robot"].get("gripper_calibration"),
                 kinematic_models=self.kinematic_models,
             )

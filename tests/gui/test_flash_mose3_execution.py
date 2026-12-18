@@ -94,6 +94,31 @@ async def test_replacing_geometry_in_place_blocks_cached_prepare_and_apply(
 
 
 @pytest.mark.asyncio
+async def test_closed_loop_requires_the_matching_prepared_motion(prepared_mose3, robot):  # noqa: F811
+    from fastapi import HTTPException
+
+    from lerobot.policies.flash.demo_document import DemoKeyframe
+
+    ds, doc = prepared_mose3
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(5)]
+    atomic_json(document_path(ds, 0), doc.model_dump(mode="json"))
+    off = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    on = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3", closed_loop=True))
+    assert off["plan"] != on["plan"]
+    assert await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3")) == off
+    for result, enabled in [(on, True), (off, False)]:
+        folder = flash_editor.EDITOR_DIR / "plans" / result["plan"]
+        plan = json.loads((folder / "plan.json").read_text())
+        assert plan["closed_loop"] is enabled
+        assert bool(plan["stages"][0]["motion"]) is enabled
+        with pytest.raises(HTTPException, match="Closed loop selection changed"):
+            await flash_editor.apply_demo(
+                flash_editor.ApplyDemo(plan=result["plan"], closed_loop=not enabled)
+            )
+    robot.connect.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("assistance", [True, False])
 async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     prepared_mose3,

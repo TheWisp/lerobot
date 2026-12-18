@@ -91,6 +91,7 @@ def plan_for(robot, *, reference="object_1"):
     ref = camera if reference != "world" else np.eye(4)
     return {
         "version": PLAN_VERSION,
+        "closed_loop": True,
         "planning_frame": "camera",
         "document": {"camera": "observation.images.camera", "objects": []},
         # Choose a World aligned with this test robot to exercise a nonidentity

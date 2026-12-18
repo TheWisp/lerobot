@@ -58,9 +58,11 @@ class ControlledPlanner:
 
 
 class Driver:
-    def __init__(self, plan, robot, directory, *, capacity=6):  # noqa: F811
+    def __init__(self, plan, robot, directory, *, capacity=6, smoothing=True):  # noqa: F811
         self.now = 1.0
-        self.loop = ExecutionLoop(plan, robot, directory, Event(), simulate=True, queue_actions=capacity)
+        self.loop = ExecutionLoop(
+            plan, robot, directory, Event(), simulate=True, queue_actions=capacity, smoothing=smoothing
+        )
         self.loop.observations = evidence()
         self.loop._planner.shutdown(wait=True)
         self.planner = self.loop._planner = ControlledPlanner()
@@ -384,7 +386,7 @@ def test_late_target_update_preserves_remaining_approach_and_demo_order(robot, t
     )
 
 
-def test_gripper_change_during_pending_target_update_keeps_committed_reference(robot, tmp_path):  # noqa: F811
+def test_gripper_change_during_pending_target_update_keeps_tracking(robot, tmp_path):  # noqa: F811
     plan = range_plan(robot, reference="object_1")
     for key in plan["keyframes"][2:]:
         key["gripper"] = 60
@@ -402,10 +404,111 @@ def test_gripper_change_during_pending_target_update_keeps_committed_reference(r
         driver.step(finish=False)
     driver.planner.finish()
     driver.loop._publish_ready()
-    assert driver.loop.evidence["camera_from_reference"] == np.eye(4).tolist()
-    driver.loop.observations = {}  # Refill after a grasp must work through occlusion.
+    assert driver.loop.evidence["camera_from_reference"] == moved.tolist()
+    driver.loop.observations = {}
     driver.complete()
-    assert command_values(driver.sent) == command_values(expected.actions)
+    assert [a.interval for a in driver.sent] == [a.interval for a in expected.actions]
+    np.testing.assert_allclose(
+        driver.sent[-1].tool_target,
+        np.asarray(plan["base_from_camera"]) @ moved @ plan["keyframes"][-1]["reference_from_tool"],
+    )
+
+
+@pytest.mark.parametrize("late_ticks", [0, 2])
+def test_replacement_smooths_only_matching_unsent_targets(robot, tmp_path, late_ticks):  # noqa: F811
+    from scipy.spatial.transform import Rotation
+
+    plan = range_plan(robot, reference="object_1")
+    driver = Driver(plan, robot, tmp_path)
+    for _ in range(7):
+        driver.step()
+    first = driver.loop.index
+    pending = driver.loop._queue.snapshot().pending
+    assert len(pending) == 5
+    moved = np.eye(4)
+    moved[1, 3] = 0.012
+    moved[:3, :3] = Rotation.from_euler("z", 9, degrees=True).as_matrix()
+    driver.loop.observations = evidence(moved, source=driver.now)
+    for _ in range(late_ticks):
+        driver.step(finish=False)
+    driver.step()
+    assert driver.loop.evidence["new_target_weights"] == {
+        action.interval: step / 5 for step, action in enumerate(pending, 1)
+    }
+    driver.complete()
+    sent = [a for a in driver.sent if a.interval.startswith("demo:")]
+    keys = plan["keyframes"]
+    assert [a.interval for a in sent] == [f"demo:{k['frame']}" for k in keys]
+    base = np.asarray(plan["base_from_camera"])
+    for i, (key, action) in enumerate(zip(keys, sent, strict=True)):
+        assert action.action["gripper.pos"] == key["gripper"]
+        old = base @ key["reference_from_tool"]
+        new = base @ moved @ key["reference_from_tool"]
+        fraction = 0 if i < first + late_ticks else min(1, (i - first + 1) / len(pending))
+        actual = np.asarray(action.tool_target)
+        np.testing.assert_allclose(actual[:3, 3], old[:3, 3] + fraction * (new - old)[:3, 3], atol=1e-10)
+        angle = Rotation.from_matrix(actual[:3, :3] @ old[:3, :3].T).magnitude()
+        assert np.degrees(angle) == pytest.approx(9 * fraction, abs=1e-8)
+    robot.connect.assert_not_called()
+
+
+def test_next_target_tracks_the_last_observed_demo_sample(robot, tmp_path):  # noqa: F811
+    plan = range_plan(robot, size=15, reference="object_1")
+    plan["demo_poses"] = {}
+    for i, key in enumerate(plan["keyframes"]):
+        pose = np.eye(4)
+        pose[0, 3] = i * 0.0002
+        plan["demo_poses"][str(i)] = {"object_1": pose.tolist()}
+        key["demo_camera_from_reference"] = np.eye(4).tolist()
+        key["demo_tool"] = deepcopy(key["reference_from_tool"])
+    # Leave at most one unsent command to isolate the live target from smoothing.
+    driver = Driver(plan, robot, tmp_path, capacity=2)
+    for _ in range(30):
+        i = driver.loop.index
+        if i == 15:
+            break
+        # A stationary measured object can lag the moving demonstration.
+        # A delayed observation must use its capture time, even after a grip.
+        j = max(0, i - (3 if i == 10 else 1))
+        observed = np.eye(4)
+        if i >= 3:
+            observed[0, 3] = 0.001
+        if i == 10:
+            observed[0, 3] = 0.009  # Older than the last accepted observation.
+        stamp = driver.now - (2 / 30 if i == 10 else 0)
+        driver.loop.observations = evidence(observed, source=stamp)
+        receipt = driver.step()
+        if not receipt or not receipt.requested.interval.startswith("demo:"):
+            continue
+        target = np.linalg.inv(plan["base_from_camera"]) @ receipt.requested.tool_target
+        delta = target - plan["keyframes"][i]["demo_tool"]
+        if i == 10:
+            j, observed[0, 3] = 8, 0.001
+        assert delta[0, 3] == pytest.approx(observed[0, 3] - j * 0.0002, abs=1e-10)
+    driver.complete()
+    assert [a.interval for a in driver.sent if a.interval.startswith("demo:")] == [
+        f"demo:{i}" for i in range(15)
+    ]
+
+
+def test_open_loop_samples_each_range_only_at_entry(robot, tmp_path):  # noqa: F811
+    plan = range_plan(robot, size=10, reference="object_1")
+    plan["closed_loop"] = False
+    for key in plan["keyframes"][5:]:
+        key["reference_frame"] = 5
+    driver = Driver(plan, robot, tmp_path)
+    first, second = np.eye(4), np.eye(4)
+    first[1, 3], second[1, 3] = 0.004, -0.006
+    driver.loop.observations = evidence(first)
+    driver.step()
+    driver.loop.observations = evidence(second)
+    driver.complete()
+    sent = [a for a in driver.sent if a.interval.startswith("demo:")]
+    targets = np.linalg.inv(plan["base_from_camera"]) @ np.array([a.tool_target for a in sent])
+    for i, key in enumerate(plan["keyframes"]):
+        expected = (first if i < 5 else second) @ key["reference_from_tool"]
+        np.testing.assert_allclose(targets[i], expected, atol=1e-10)
+    robot.connect.assert_not_called()
 
 
 def test_ranges_finish_only_after_their_last_frame_then_acquire_next_reference(robot, tmp_path):  # noqa: F811

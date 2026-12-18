@@ -1,7 +1,7 @@
 """Small keyframe executor: shared tracked poses -> robot-owned FK/IK -> actions.
 
 A consecutive range stores measured tool poses relative to its selected object
-at range entry (or World), and the demonstrated gripper commands.
+at range entry (or World), plus the recorded motion of the reference itself.
 The live reference can update the unissued command queue. There is no new
 matcher, confidence estimator, attachment inference or recovery search here.
 """
@@ -9,6 +9,7 @@ matcher, confidence estimator, attachment inference or recovery search here.
 from __future__ import annotations
 
 import json
+from bisect import bisect_right
 from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -28,7 +29,7 @@ from .observations import RGBDFrame
 from .pipeline_version import PIPELINE_VERSION
 from .surface_kalman import PoseKalmanFilter
 
-PLAN_VERSION = 7
+PLAN_VERSION = 8
 POSE_AVAILABLE = {"initialized", "observed_candidate", "predicted"}
 
 
@@ -51,7 +52,9 @@ def load_reference(path, roles, *, frame_id=0, time_s=0.0, calibration_version="
     return initial, masks
 
 
-def compile_demo(dataset, episode, document, tracking_directory: Path, robot, camera_name):
+def compile_demo(
+    dataset, episode, document, tracking_directory: Path, robot, camera_name, *, closed_loop=False
+):
     model = validate_demo(dataset, document, robot, camera_name)
     inputs = json.loads((tracking_directory / "input.json").read_text())
     status = json.loads((tracking_directory / "status.json").read_text())
@@ -74,14 +77,22 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
         raise ValueError("Track this demo again to save its object reference")
     load_reference(tracking_directory / "reference.npz", [obj.id for obj in document.objects])
     references = {}
+    demo_poses = {}
     for frame, simultaneous in groupby(stages, key=lambda stage: stage["start"]):
-        packet = json.loads((tracking_directory / "frames" / f"{frame:06d}.json").read_text())
-        for stage in simultaneous:
-            role = stage["reference"]
-            evidence = packet["objects"][role]
-            if evidence["status"] not in POSE_AVAILABLE or evidence["pose"] is None:
-                raise ValueError(f"Range starting at frame {frame}: {role} has no usable pose")
-            references[frame, role] = evidence
+        group = list(simultaneous)
+        end = group[0]["end"] if closed_loop else frame
+        for sample in range(frame, end + 1):
+            packet = json.loads((tracking_directory / "frames" / f"{sample:06d}.json").read_text())
+            poses = demo_poses[str(sample)] = {}
+            for stage in group:
+                role = stage["reference"]
+                evidence = packet["objects"].get(role)
+                if evidence and evidence["status"] in POSE_AVAILABLE and evidence["pose"] is not None:
+                    poses[role] = evidence["pose"]
+                    if sample == frame:
+                        references[frame, role] = evidence
+                elif sample == frame:
+                    raise ValueError(f"Range starting at frame {frame}: {role} has no usable pose")
     return compile_actions(
         dataset,
         episode,
@@ -92,6 +103,8 @@ def compile_demo(dataset, episode, document, tracking_directory: Path, robot, ca
         references,
         {
             "tracking_method": "surface",
+            "closed_loop": closed_loop,
+            "demo_poses": demo_poses,
             "settings": inputs["settings"],
             "depth_source": inputs["depth_source"],
         },
@@ -361,6 +374,13 @@ class PlannedDemoRange:
     entry_ticks: int
     remaining_actions: Iterator[TimedAction]
 
+    @property
+    def references(self):
+        """Object records actually used to solve this revision, including independent arms."""
+        if self.evidence is None:
+            return {}
+        return self.evidence.get("anchors", {self.evidence["reference"]: self.evidence})
+
     def take(self, count):
         """Compute the next chunk, without restarting IK or the entry move."""
         return replace(self, actions=tuple(islice(self.remaining_actions, count)))
@@ -406,18 +426,29 @@ def required_references(key):
     return {} if key["reference"] == "world" else {key["reference"]: key}
 
 
-def missing_reference(plan, key, observations, *, now):
+def _contributes(key, role):
+    """Only the demo's reference weights control feedback, including at a World endpoint."""
+    return "lanes" not in key or any(
+        (lane["start"] == role and lane["weight"] < 1) or (lane["end"] == role and lane["weight"] > 0)
+        for lane in key["lanes"]
+    )
+
+
+def missing_reference(plan, key, observations, *, now, initial=True):
+    if not initial and not plan.get("closed_loop", False):
+        return None
     return next(
         (
             role
             for role, anchor in required_references(key).items()
-            if not reference_available(plan, anchor, observations.get(role), now=now)
+            if (initial or _contributes(key, role))
+            and not reference_available(plan, anchor, observations.get(role), now=now)
         ),
         None,
     )
 
 
-def _lane_targets(bases, key, offsets):
+def _lane_targets(key, offsets):
     """Blend two mapped poses of the *same* recorded tool sample, in camera coordinates."""
     demo = np.asarray(key["demo_tool"])
     tools = []
@@ -430,19 +461,14 @@ def _lane_targets(bases, key, offsets):
             tools.append(offsets[end] @ tool)
         else:
             tools.append(interpolate(a, offsets[end] @ tool, weight))
-    return bases @ np.asarray(tools).reshape(demo.shape)
+    return np.asarray(tools).reshape(demo.shape)
 
 
-def _reference_for_range(plan, first, observations, now):
-    role = first["reference"]
-    if role == "world":
-        return np.asarray(plan["camera_from_world"]), None
-    observed = observations.get(role)
-    if not reference_available(plan, first, observed, now=now):
-        raise ValueError(f"{role} needs a pose before this range")
+def _reference_record(plan, first, observed, frame):
     reference = transform(observed["pose"])
-    evidence = {
-        "reference": role,
+    return {
+        "reference": first["reference"],
+        "demo_frame": frame,
         "reference_frame": first["reference_frame"],
         "arms": first.get("arms"),
         "status": observed["status"],
@@ -453,7 +479,6 @@ def _reference_for_range(plan, first, observations, now):
         "available_time_s": observed.get("available_time_s"),
         "camera_from_reference": reference.tolist(),
     }
-    return reference, evidence
 
 
 def _tool_poses(value):
@@ -484,6 +509,12 @@ class PreparedDemoPlan:
         self.base_from_camera = _tool_poses(self.data["base_from_camera"])
         transform(self.data["camera_from_world"])
         keys = self.data["keyframes"]
+        # Both trackers provide the recorded object's pose in camera coordinates.
+        # Keep gaps explicit so a missing measurement cannot reset a live correction.
+        self.demo_poses = {
+            int(frame): {role: transform(pose) for role, pose in poses.items()}
+            for frame, poses in self.data.get("demo_poses", {}).items()
+        }
         self.reference_tools = tuple(_tool_poses(key["reference_from_tool"]) for key in keys)
         # Reject incomplete multi-arm plans before connecting or moving to rest.
         arms = self.data.get("robot_cartesian", {}).get("arms")
@@ -556,6 +587,100 @@ class PreparedDemoPlan:
         return length
 
 
+class DemoStage:
+    """Match observations to the demo clock and resolve the next timed tool targets."""
+
+    def __init__(self, prepared, index, observations, now, *, previous=None, dispatched=()):
+        self.prepared = prepared
+        self.index = index
+        self.now = now
+        keys = prepared.data["keyframes"]
+        key = keys[index]
+        self.records = previous.references if previous else {}
+        self.updates = {}
+        self.missing = missing_reference(prepared.data, key, observations, now=now, initial=previous is None)
+        # Keep the entry alignment for this range. World transitions still use each sample's weights.
+        if previous is not None and not prepared.data.get("closed_loop", False):
+            return
+        for role, anchor in required_references(key).items():
+            old = self.records.get(role)
+            if old and not _contributes(key, role):
+                continue
+            obs = observations.get(role)
+            if not reference_available(prepared.data, anchor, obs, now=now):
+                continue
+            stamp = obs.get("source_time_s")
+            if (
+                old
+                and stamp is not None
+                and old.get("source_time_s") is not None
+                and stamp < old["source_time_s"]
+            ):
+                continue
+            # Find the last commanded sample at capture, even if the queue
+            # advanced while the measurement was in flight.
+            last = len(dispatched) if stamp is None else bisect_right(dispatched, stamp)
+            frame = key["reference_frame"]
+            if last and keys[last - 1]["reference_frame"] == frame:
+                frame = keys[last - 1]["frame"]
+            elif not dispatched and previous is None:
+                frame = key["frame"]
+            if frame in prepared.demo_poses and role not in prepared.demo_poses[frame] and old:
+                continue
+            if (
+                old
+                and np.array_equal(obs["pose"], old["camera_from_reference"])
+                and (frame not in prepared.demo_poses or old.get("demo_frame") == frame)
+            ):
+                continue
+            self.updates[role] = (obs, frame)
+
+    def targets(self):
+        prepared = self.prepared
+        plan = prepared.data
+        keys = plan["keyframes"]
+        first = keys[self.index]
+        if self.missing:
+            raise ValueError(f"{self.missing} needs a pose before this range")
+        records = dict(self.records)
+        anchors = required_references(first)
+        for role, (obs, frame) in self.updates.items():
+            records[role] = _reference_record(plan, anchors[role], obs, frame)
+
+        offsets = {"world": np.eye(4)}
+        reference = np.asarray(plan["camera_from_world"])
+        for role, record in records.items():
+            live = np.asarray(record["camera_from_reference"])
+            entry = np.asarray(anchors[role].get("demo_camera_from_reference", np.eye(4)))
+            recorded = prepared.demo_poses.get(record["demo_frame"], {}).get(role, entry)
+            # Express every upcoming tool sample relative to the object at
+            # capture time. A push advances by the demonstrated increment.
+            offsets[role] = live @ np.linalg.inv(recorded)
+            if role == first["reference"]:
+                reference = offsets[role] @ entry
+
+        evidence = None
+        if records:
+            evidence = {**records[first["reference"]], "planned_at_s": self.now}
+            if "anchors" in first:
+                evidence["anchors"] = records
+
+        selected = prepared.arm_indices.get(first["reference_frame"])
+
+        def target(i):
+            if "lanes" in keys[i]:
+                return prepared.base_from_camera @ _lane_targets(keys[i], offsets)
+            return stage_tool_targets(
+                prepared.base_from_camera,
+                reference,
+                prepared.reference_tools[i],
+                keys[i].get("demo_tool"),
+                selected,
+            )
+
+        return target, reference, evidence
+
+
 def plan_demo_range(
     plan,
     model,
@@ -568,54 +693,66 @@ def plan_demo_range(
     max_actions=None,
     include_entry=True,
     entry_gripper=None,
+    stage=None,
+    pending=(),
 ):
-    """Solve only the requested prefix; keep the rest as a lazy continuation.
-
-    The robot owns IK and joint units. The editor supplies only the recorded
-    tool path, the latest reference pose, and the recorded gripper actions.
-    Omitting ``max_actions`` materializes the complete range for offline callers.
-    Live execution prepares a PreparedDemoPlan once and advances the continuation
-    in its planning thread. Plain dictionaries remain supported for offline use.
-    """
+    """Resolve a demo stage, then plan the requested prefix of its timed targets."""
     prepared = plan if isinstance(plan, PreparedDemoPlan) else PreparedDemoPlan(plan)
-    plan = prepared.data
-    keys = plan["keyframes"]
-    first = keys[index]
+    stage = stage or DemoStage(prepared, index, observations, now)
+    desired, reference, evidence = stage.targets()
+    keys = prepared.data["keyframes"]
     end = prepared.range_ends[index]
-    range_keys = keys[index:end]
-    offsets = {"world": np.eye(4)}
-    if first.get("anchors"):
-        # A coordinated push is planned from a single scene snapshot. Never
-        # feed the motion of an object being pushed back into its own start.
-        records = {}
-        for role, anchor in first["anchors"].items():
-            live, records[role] = _reference_for_range(plan, anchor, observations, now)
-            offsets[role] = live @ np.linalg.inv(anchor["demo_camera_from_reference"])
-        primary = records[first["reference"]]
-        reference = np.asarray(primary["camera_from_reference"])
-        evidence = {**primary, "anchors": records}
-    else:
-        reference, evidence = _reference_for_range(plan, first, observations, now)
-    if evidence is not None:
-        evidence["planned_at_s"] = now
+    path_m = prepared.path_length(index, end, reference)
+    # Smooth a replacement before IK, pairing only unsent targets for the same
+    # demo frame. The last overlapping frame reaches the new trajectory exactly.
+    overlap = {a.interval: a.tool_target for a in pending if a.tool_target is not None}
+    weights = {frame: step / len(overlap) for step, frame in enumerate(overlap, 1)}
+    if len(overlap) > 1 and evidence is not None:
+        evidence["new_target_weights"] = weights
 
-    selected = prepared.arm_indices.get(first["reference_frame"])
+    def target(i):
+        new = desired(i)
+        interval = f"demo:{keys[i]['frame']}"
+        weight = weights.get(interval, 1.0)
+        if weight == 1.0:
+            return new
+        old = np.asarray(overlap[interval]).reshape(-1, 4, 4)
+        tools = zip(old, new.reshape(-1, 4, 4), strict=True)
+        return np.asarray([interpolate(a, b, weight) for a, b in tools]).reshape(new.shape)
 
-    def ik_target(i):
-        if "lanes" in keys[i]:
-            return _lane_targets(prepared.base_from_camera, keys[i], offsets)
-        return stage_tool_targets(
-            prepared.base_from_camera,
-            reference,
-            prepared.reference_tools[i],
-            keys[i].get("demo_tool"),
-            selected,
-        )
+    actions, seed, speed, duration_s, entry_ticks = _plan_targets(
+        model,
+        state,
+        keys[index:end],
+        index,
+        target,
+        path_m,
+        fps=fps,
+        include_entry=include_entry,
+        entry_gripper=entry_gripper,
+    )
+    return PlannedDemoRange(
+        (),
+        end,
+        target(end - 1),
+        evidence,
+        speed,
+        seed,
+        path_m,
+        duration_s,
+        reference,
+        index,
+        entry_ticks,
+        actions,
+    ).take(max_actions)
 
+
+def _plan_targets(model, state, range_keys, index, ik_target, path_m, *, fps, include_entry, entry_gripper):
+    """One clock and robot IK for any sequence of tool targets and gripper actions."""
+    first = range_keys[0]
     first_target = ik_target(index)
     seed = model.degrees(state)
     period = 1.0 / fps
-    path_m = prepared.path_length(index, end, reference)
     duration_s = (range_keys[-1]["frame"] - first["frame"]) * period
     speed = first.get("entry_demo_speed_m_s") or (path_m / duration_s if duration_s and path_m else 0.04)
     # Join a newly acquired range at the demo's measured approach speed.
@@ -649,7 +786,7 @@ def plan_demo_range(
                 yield TimedAction(tick, action, f"entry:{first['frame']}")
                 tick += 1
         for i, key in enumerate(range_keys, start=index):
-            target = ik_target(i)
+            target = first_target if i == index else ik_target(i)
             # The approach already ends at the first solved configuration.
             # Solving that same pose again can move an approximate IK result
             # further in one tick, creating a jump at the demo boundary.
@@ -664,17 +801,4 @@ def plan_demo_range(
             )
             tick += 1
 
-    return PlannedDemoRange(
-        (),
-        end,
-        ik_target(end - 1),
-        evidence,
-        speed,
-        seed,
-        path_m,
-        duration_s,
-        reference,
-        index,
-        entry_ticks + 1 if include_entry else 0,
-        actions(),
-    ).take(max_actions)
+    return actions(), seed, speed, duration_s, entry_ticks + 1 if include_entry else 0
