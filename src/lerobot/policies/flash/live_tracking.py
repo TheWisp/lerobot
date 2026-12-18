@@ -27,7 +27,7 @@ def load_tracking_model(method, settings, progress=None):
     if method == "mose3":
         from .mose3_session import load_model
 
-        return load_model(progress)
+        return load_model(progress, live=True)
     from .surface_tracking import load_ufm
 
     shared = settings["shared_matching"]
