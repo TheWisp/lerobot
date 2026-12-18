@@ -20,17 +20,16 @@ from .appearance import Sam3MaskSource
 from .demo_document import atomic_json
 from .demo_execution import (
     DemoRunTracker,
+    DemoStage,
     PreparedDemoPlan,
     gripper_values,
     load_reference,
     missing_reference,
     plan_demo_range,
-    reference_available,
     tool_steps,
 )
 from .demo_rest import move_to_rest_position
 from .execution import DEFAULT_QUEUE_ACTIONS, ActionQueue, MotorLoop, TimedAction
-from .geometry import transform
 from .jaw_contact import JawContact
 from .live_surface_session import LIVE_METHOD
 from .live_surface_worker import run
@@ -70,6 +69,7 @@ class ExecutionLoop:
         rest_position=None,
         journal=None,
         queue_actions=DEFAULT_QUEUE_ACTIONS,
+        smoothing=True,
         gripper_calibration=None,
         kinematic_models=None,
     ):
@@ -79,6 +79,7 @@ class ExecutionLoop:
         if not isinstance(queue_actions, int) or queue_actions < 2:
             raise ValueError("The action queue must hold at least two commands")
         self.queue_actions = queue_actions
+        self.smoothing = smoothing and plan.get("closed_loop", False)
         self.robot, self.directory, self.stop_event = robot, directory, stop
         self.journal = journal
         # The profile's gripper measurement, by action key: each measured gripper is judged every motor tick. One
@@ -123,7 +124,7 @@ class ExecutionLoop:
         self.evidence = None
         self.target = None
         self._planned = None
-        self._range_start_index = None
+        self._dispatched = []
         self._future = None
         self._future_append = False
         self._refill_waited_for_tracking = False
@@ -219,6 +220,7 @@ class ExecutionLoop:
         elif interval.startswith("demo:"):
             self._demo_first_command_s = self._demo_first_command_s or receipt.dispatched_s
             self._demo_last_command_s = receipt.dispatched_s
+            self._dispatched.append(receipt.dispatched_s)
             self.index = self._frame_to_index[int(interval.removeprefix("demo:"))] + 1
             if receipt.requested.interval_complete:
                 self._awaiting_final_read = True
@@ -260,47 +262,30 @@ class ExecutionLoop:
         issued = self._queue.snapshot().last_issued
         return gripper_values(self.model, issued if issued is not None else self.state)
 
-    def _reference_locked(self):
-        first = self.plan["keyframes"][self.index]
-        if first["reference"] == "world" or "lanes" in first:
-            return True
-        # Once a demo changes its gripper command, the range may carry a
-        # grasped object. Keep the range-entry object frame through that motion.
-        range_first = self.plan["keyframes"][self._range_start_index]
-        selected = self._planning_plan.arm_indices.get(first["reference_frame"])
-        for key in self.plan["keyframes"][self._range_start_index : self.index]:
-            if selected is None:
-                changed = key["gripper"] != range_first["gripper"]
-            else:
-                changed = any(key["gripper"][i] != range_first["gripper"][i] for i in selected)
-            if changed:
-                return True
-        return False
+    def _stage(self, observations):
+        return DemoStage(
+            self._planning_plan,
+            self.index,
+            observations,
+            time.perf_counter(),
+            previous=self._planned,
+            dispatched=self._dispatched,
+        )
 
     def _target_changed(self, observations):
         if self._planned is None or self._future is not None or self.index >= self._planned.next_index:
             return False
-        if self._reference_locked():
-            return False
-        first = self.plan["keyframes"][self.index]
-        observed = observations.get(first["reference"])
-        if not reference_available(self.plan, first, observed, now=time.perf_counter()):
-            return False
-        return not np.array_equal(
-            transform(observed["pose"]),
-            self._planned.reference_pose,
-        )
+        return bool(self._stage(observations).updates)
 
-    def _submit(self):
+    def _submit(self, observations=None, stage=None):
         if self.index >= len(self.plan["keyframes"]):
             self.status = "complete"
             return
-        observations = self._current_observations()
-        first = self.plan["keyframes"][self.index]
-        missing = missing_reference(self.plan, first, observations, now=time.perf_counter())
-        if missing:
-            if self._planned is None:
-                self.status = f"waiting: {missing} needs a pose"
+        if observations is None:
+            observations = self._current_observations()
+        stage = stage or self._stage(observations)
+        if stage.missing:
+            self.status = f"waiting: {stage.missing} needs a pose"
             return
         self._future_append = False
         self._future = self._planner.submit(
@@ -310,7 +295,10 @@ class ExecutionLoop:
             self.index,
             dict(self.state),
             observations,
-            time.perf_counter(),
+            stage.now,
+            stage=stage,
+            # Approach replacements already interpolate from the last issued command.
+            pending=self._queue.snapshot().pending if self.smoothing and not self._entry_remaining else (),
             # During a long approach only its new endpoint is needed. The
             # first demo solution also seeds the rest of this new plan.
             max_actions=1 if self._entry_remaining >= self.queue_actions else self.queue_actions,
@@ -331,8 +319,10 @@ class ExecutionLoop:
             self._publish_ready()
         if self._future is not None or self.status == "complete" or self._awaiting_final_read:
             return
-        if self._planned is None or self._target_changed(self._current_observations()):
-            self._submit()
+        observations = self._current_observations()
+        stage = self._stage(observations)
+        if self._planned is None or stage.updates:
+            self._submit(observations, stage)
         elif not self._planned.actions[-1].interval_complete:
             pending = self._queue.snapshot().pending
             if len(pending) <= self.queue_actions // 2:
@@ -353,12 +343,12 @@ class ExecutionLoop:
         if self.index >= planned.next_index:
             return  # The motor finished this range during planning.
         append = self._future_append
-        if self.plan.get("tracking_method") == "mose3" and (
-            self._planned is None or not self._reference_locked()
-        ):
+        if self.plan.get("tracking_method") == "mose3":
             first = self.plan["keyframes"][self.index]
             observations = self._current_observations()
-            if missing := missing_reference(self.plan, first, observations, now=time.perf_counter()):
+            if missing := missing_reference(
+                self.plan, first, observations, now=time.perf_counter(), initial=self._planned is None
+            ):
                 if append:
                     self._future = future
                     self._refill_waited_for_tracking = True
@@ -371,13 +361,6 @@ class ExecutionLoop:
                     self._planned, remaining_actions=chain(planned.actions, planned.remaining_actions)
                 )
                 return
-        if (
-            not append
-            and self._planned is not None
-            and self._reference_locked()
-            and not np.array_equal(planned.reference_pose, self._planned.reference_pose)
-        ):
-            return  # A gripper change committed the old reference while IK ran.
         actions = planned.actions
         queued = self._queue.snapshot()
         pending = queued.pending
@@ -422,7 +405,14 @@ class ExecutionLoop:
             # Only interpolation and already solved actions run here. The next
             # IK remains in the planning thread, even if the old queue drained.
             actions = tuple(islice(continuation, min(self.queue_actions, entry_ticks + len(remaining))))
-            planned = replace(planned, actions=actions, remaining_actions=continuation)
+            planned = replace(
+                planned,
+                actions=actions,
+                remaining_actions=continuation,
+                start_index=self._planned.start_index,
+                demo_path_m=self._planned.demo_path_m,
+                demo_duration_s=self._planned.demo_duration_s,
+            )
         first_tick = pending[-1].tick + 1 if append and pending else self._motor.metrics.ticks
         published = [replace(action, tick=first_tick + offset) for offset, action in enumerate(actions)]
         self._queue.publish(self._revision, published)
@@ -448,8 +438,6 @@ class ExecutionLoop:
                 ],
             )
         self._revision += 1
-        if self._range_start_index is None:
-            self._range_start_index = planned.start_index
         self._planned = planned
         self.evidence = planned.evidence
         self.target = planned.target
@@ -516,7 +504,6 @@ class ExecutionLoop:
         if self.journal:
             self.journal.emit("execution.range_finished", **self._completed_ranges[-1], observed=self.state)
         self._planned = None
-        self._range_start_index = None
         self._entry_remaining = 0
         self._awaiting_final_read = False
         self._range_first_command_s = None
@@ -681,6 +668,7 @@ def main():
             rest_position=setup["robot"].get("rest_position"),
             journal=journal,
             queue_actions=setup.get("queue_actions", DEFAULT_QUEUE_ACTIONS),
+            smoothing=setup.get("smoothing", True),
             gripper_calibration=setup["robot"].get("gripper_calibration"),
         )
 

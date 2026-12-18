@@ -1543,9 +1543,14 @@ Fit / initialization / IK / command feedback → separate diagnostic distributio
             <text x="932" y="95" font-size="14">30 Hz → Robot.send_action</text>
           </g>
         </svg>
-        <p>The planner converts Cartesian targets to joint and gripper actions before
-          publishing the unissued queue. New live poses can revise future commands;
-          already issued commands remain issued. The motor loop reads robot state and
+        <p>In Live or a saved demo, <strong>Control options</strong> defaults to one alignment
+          per stage, before the approach. Overlapping arm stages and connected transitions share
+          that alignment. With <strong>Closed loop</strong> enabled, FLASH compares each live object
+          with its recorded pose at the last demo command sent by capture time. Only unsent targets
+          change. <strong>Smoothing</strong> blends those corrections across queued demo frames
+          before the planner converts tool targets into joint actions. Recorded gripper commands
+          keep their timing.</p>
+        <p>The motor loop reads robot state and
           sends joint actions at 30 Hz without waiting for a tracker frame or an IK solve.
           The robot's <code>send_action</code> API does not receive Cartesian targets.
           The current IK adapter can return a joint-clipped approximation; issuing its

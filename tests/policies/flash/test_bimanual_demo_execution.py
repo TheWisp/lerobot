@@ -276,22 +276,27 @@ def test_arm_selection_changes_stage_and_only_adapts_selected_targets(episode, r
         save_document(ds, 0, saved)
 
 
-def test_only_gripping_with_selected_arm_locks_the_stage(episode, robot, tmp_path):
+def test_gripper_change_does_not_disable_selected_stage(episode, robot, tmp_path):
+    from tests.policies.flash.test_bounded_demo_queue import Driver
+
     ds, doc = episode
     for key in doc.keyframes:
         key.reference = "object_1"
         key.arms = ["right"]
     model = validate_demo(ds, doc, robot, "top")
-    plan = compile_actions(
-        ds, 0, doc, robot, "top", model, {0: {"status": "observed_candidate", "pose": np.eye(4)}}, {}
-    )
-    plan["keyframes"][1]["gripper"] = [30, 40]
-    loop = ExecutionLoop(plan, robot, tmp_path, Event(), simulate=True)
-    loop._range_start_index = 0
-    loop.index = 2
-    assert not loop._reference_locked()
-    loop.plan["keyframes"][1]["gripper"] = [50, 30]
-    assert loop._reference_locked()
+    initial = {"status": "observed_candidate", "pose": np.eye(4)}
+    plan = compile_actions(ds, 0, doc, robot, "top", model, {0: initial}, {"closed_loop": True})
+    driver = Driver(plan, robot, tmp_path)
+    while driver.loop.index < 2:
+        assert len(driver.sent) < 20
+        driver.step()
+    moved = np.eye(4)
+    moved[0, 3] = 0.012
+    driver.loop.observations = {"object_1": dict(initial, pose=moved)}
+    driver.complete()
+    target = np.linalg.inv(plan["base_from_camera"]) @ driver.sent[-1].tool_target
+    diff = target - plan["keyframes"][-1]["demo_tool"]
+    np.testing.assert_allclose(diff[:, 0, 3], [0, 0.012], atol=1e-10)
 
 
 def test_parallel_pushes_use_both_matches_then_end_at_recorded_tools(episode, robot):
@@ -375,3 +380,188 @@ def test_offset_ranges_share_one_approach_regardless_of_annotation_order():
         assert tracks[1][1]["weight"] == 0.5
         assert tracks[3][0] == {"start": "object_1", "end": "world", "weight": 0.5}
         assert tracks[4][0]["weight"] == 1.0
+
+
+@pytest.fixture
+def parallel_push(episode, robot):
+    """Two tools travel 1 mm per sample toward each other after frame 12."""
+    from copy import deepcopy
+
+    ds, doc = episode
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    roles = ["object_1", "object_2"]
+    doc.keyframes = [
+        DemoKeyframe(frame=i, reference=role, end_reference="world", arms=[arm])
+        for i in range(3)
+        for arm, role in zip(("left", "right"), roles, strict=True)
+    ]
+    observed = {
+        role: {
+            "pose": np.eye(4),
+            "status": "depth_supported",
+            "reference_key": role,
+            "diagnostics": {"action_eligible": True},
+            "source_time_s": 1.0,
+        }
+        for role in roles
+    }
+    plan = compile_actions(
+        ds,
+        0,
+        doc,
+        robot,
+        "top",
+        validate_demo(ds, doc, robot, "top"),
+        {(0, role): observed[role] for role in roles},
+        {
+            "tracking_method": "mose3",
+            "mose3_pose_mode": "rgbd",
+            "demo_motion_resolved": True,
+            "closed_loop": True,
+        },
+    )
+    first = plan["keyframes"][0]
+    plan["keyframes"] = []
+    for frame in range(48):
+        key = deepcopy(first)
+        key["frame"] = frame
+        for arm, lane in enumerate(key["lanes"]):
+            if frame < 12:
+                lane["end"] = lane["start"]
+            elif frame > 42:
+                lane["start"] = "world"
+            else:
+                lane["weight"] = (frame - 12) / 30
+            key["demo_tool"][arm][0][3] += (1 if arm == 0 else -1) * max(0, frame - 12) / 1000
+        plan["keyframes"].append(key)
+    return plan, observed
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_live_stage_updates_every_sample_through_contact(parallel_push, robot, tmp_path, monkeypatch, shared):
+    from types import SimpleNamespace
+
+    from lerobot.policies.flash import demo_live_worker
+    from tests.policies.flash.test_bounded_demo_queue import Driver
+
+    plan, observed = parallel_push
+    keys = plan["keyframes"]
+    plan["demo_poses"] = {}
+    for i, key in enumerate(keys):
+        key["gripper"][0] += int(i >= 2)
+        # Both the tool and the pushed object move 1 mm per frame from frame 12.
+        pose = np.eye(4)
+        pose[0, 3] = max(0, i - 12) / 1000
+        plan["demo_poses"][str(i)] = {"object_1": pose.tolist()}
+        if shared:
+            key["anchors"].pop("object_2", None)
+            key["lanes"][1] = {"start": "object_1", "end": "object_1", "weight": 0}
+    # Leave at most one unsent command to isolate the live target from smoothing.
+    driver = Driver(plan, robot, tmp_path, capacity=2)
+    monkeypatch.setattr(demo_live_worker, "time", SimpleNamespace(perf_counter=lambda: driver.now))
+    expected = []
+    for _ in range(100):
+        i = driver.loop.index
+        if i == len(keys):
+            break
+        # Observe the last command. Vary the deviation even after a gripper change.
+        offset = (i % 4) / 1000 if i >= 3 else 0
+        pose = np.asarray(plan["demo_poses"][str(max(0, i - 1))]["object_1"])
+        pose[0, 3] += offset
+        live = {role: dict(obj, source_time_s=driver.now) for role, obj in observed.items()}
+        live["object_1"]["pose"] = pose
+        driver.loop.observations = live
+        receipt = driver.step()
+        if receipt and receipt.requested.interval.startswith("demo:"):
+            influence = np.clip((42 - i) / 30, 0, 1)
+            expected.append([offset * influence, offset if shared else 0])
+    driver.complete()
+    actions = [a for a in driver.sent if a.interval.startswith("demo:")]
+    assert [a.interval for a in actions] == [f"demo:{i}" for i in range(48)]
+    targets = np.linalg.inv(plan["base_from_camera"]) @ np.asarray([a.tool_target for a in actions])
+    delta = targets - np.asarray([key["demo_tool"] for key in keys])
+    np.testing.assert_allclose(delta[:, :, 0, 3], expected, atol=1e-10)
+    robot.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("arm", [0, 1])
+@pytest.mark.parametrize("closed_loop,smoothing", [(False, True), (True, False), (True, True)])
+def test_replan_uses_each_object_and_keeps_the_world_endpoint(
+    parallel_push, robot, tmp_path, monkeypatch, arm, closed_loop, smoothing
+):
+    """Move just one object after a gripper change. Both tools keep their own clock and handoff."""
+    from types import SimpleNamespace
+
+    from lerobot.policies.flash import demo_live_worker
+    from tests.policies.flash.test_bounded_demo_queue import Driver
+
+    plan, observed = parallel_push
+    for key in plan["keyframes"][2:]:
+        key["gripper"][arm] += 1
+    plan["closed_loop"] = closed_loop
+    driver = Driver(plan, robot, tmp_path, smoothing=smoothing)
+    monkeypatch.setattr(demo_live_worker, "time", SimpleNamespace(perf_counter=lambda: driver.now))
+    for _ in range(100):
+        if driver.loop.status == "complete":
+            break
+        live = {role: dict(obj, source_time_s=driver.now) for role, obj in observed.items()}
+        pose = np.eye(4)
+        if driver.loop.index >= 4:
+            pose[1, 3] = 0.020
+        live[f"object_{arm + 1}"]["pose"] = pose
+        driver.loop.observations = live if driver.loop.index < 42 else {}
+        driver.step()
+        assert driver.loop.status != "failed"
+    assert driver.loop.status == "complete"
+    actions = [a for a in driver.sent if a.interval.startswith("demo:")]
+    assert [a.interval for a in actions] == [f"demo:{i}" for i in range(48)]
+    camera = np.linalg.inv(plan["base_from_camera"])
+    delta = np.array(
+        [
+            (camera @ action.tool_target - key["demo_tool"])[:, :3, 3]
+            for action, key in zip(actions, plan["keyframes"], strict=True)
+        ]
+    )
+    np.testing.assert_allclose(delta[:, 1 - arm], 0, atol=1e-10)
+    np.testing.assert_allclose(delta[:4], 0, atol=1e-10)
+    if not closed_loop:
+        np.testing.assert_allclose(delta, 0, atol=1e-10)
+        robot.connect.assert_not_called()
+        return
+    # Three commands were waiting when the new measurement arrived.
+    expected = np.arange(1, 4) * 0.020 / 3 if smoothing else 0.020
+    np.testing.assert_allclose(delta[4:7, arm, 1], expected, atol=1e-10)
+    np.testing.assert_allclose(delta[7:12, arm, 1], 0.020, atol=1e-10)
+    # No 5 mm cap. At the midpoint an offset of 20 mm contributes 10 mm.
+    np.testing.assert_allclose(delta[27, arm], [0, 0.010, 0], atol=1e-10)
+    np.testing.assert_allclose(delta[42:], 0, atol=1e-10)
+    robot.connect.assert_not_called()
+
+
+def test_secondary_reference_replans_after_gripper_change(parallel_push, robot, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from lerobot.policies.flash import demo_live_worker
+    from tests.policies.flash.test_bounded_demo_queue import Driver
+
+    plan, observed = parallel_push
+    for key in plan["keyframes"][2:]:
+        key["gripper"][0] += 1
+    driver = Driver(plan, robot, tmp_path)
+    monkeypatch.setattr(demo_live_worker, "time", SimpleNamespace(perf_counter=lambda: driver.now))
+    driver.loop.observations = observed
+    while driver.loop.index < 4:
+        assert len(driver.sent) < 20
+        driver.step()
+    moved = np.eye(4)
+    moved[0, 3] = 0.012
+    other = dict(observed["object_2"], pose=moved, source_time_s=driver.now)
+    for bad in ({"reference_key": "wrong"}, {"source_time_s": driver.now - 2}, {"diagnostics": {}}):
+        assert not driver.loop._target_changed({"object_2": other | bad})
+    driver.loop.observations = {**observed, "object_2": other}
+    driver.step()
+    targets = np.linalg.inv(plan["base_from_camera"]) @ driver.loop._planned.actions[-1].tool_target
+    delta = targets - np.asarray(plan["keyframes"][0]["demo_tool"])
+    np.testing.assert_allclose(delta[0], 0, atol=1e-10)
+    np.testing.assert_allclose(delta[1, :3, 3], [0.012, 0, 0], atol=1e-10)
+    robot.connect.assert_not_called()

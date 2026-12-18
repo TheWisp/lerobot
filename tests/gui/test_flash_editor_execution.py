@@ -3,6 +3,7 @@
 import asyncio
 import json
 import shutil
+from pathlib import Path
 from threading import Event
 from time import perf_counter, sleep
 from types import SimpleNamespace
@@ -416,6 +417,11 @@ def test_apply_starts_robot_directly_and_shows_execution(
 
     async def start(request, **kwargs):
         assert kwargs["extra"]["demo_execution"]["simulate"] is False
+        settings = kwargs["extra"]["demo_execution"]
+        assert settings["smoothing"] is (entry_point == "live")
+        assert settings["queue_actions"] == 8
+        plan = json.loads((Path(settings["plan_directory"]) / "plan.json").read_text())
+        assert plan["closed_loop"] is True
         (tmp_path / "output.log").write_text("Connecting to robot\n")
         monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
         monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
@@ -426,10 +432,28 @@ def test_apply_starts_robot_directly_and_shows_execution(
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    menu = page.locator("#flash-editor-control-options > summary")
+    menu.click()
+    loop = page.locator("#flash-editor-closed-loop")
+    smoothing = page.locator("#flash-editor-smoothing")
+    expect(loop).not_to_be_checked()
+    expect(smoothing).to_be_checked()
+    expect(smoothing).to_be_disabled()
+    loop.check()
+    expect(smoothing).to_be_enabled()
+    page.locator("#flash-editor-control-queue").fill("8")
+    menu.click()
     if entry_point == "demo":
         page.locator("#flash-editor-library-toggle").click()
         page.locator("#flash-editor-demos .flash-demo-nav").click()
         expect(page.locator("#flash-editor-edit-view")).to_be_visible()
+        menu.click()
+        expect(loop).to_be_checked()
+        smoothing.uncheck()
+        loop.uncheck()
+        expect(smoothing).to_be_disabled()
+        loop.check()
+        expect(smoothing).not_to_be_checked()
         page.locator("#flash-editor-run-demo").click()
         expect(page.locator("#flash-editor-live-actions")).to_be_visible()
         expect(page.locator("#flash-editor-apply-demo")).to_have_value("fixture")
@@ -441,6 +465,8 @@ def test_apply_starts_robot_directly_and_shows_execution(
     # A new worker may be importing/loading before writing execution.json.
     # Missing mode must not be presented as a simulation with "no motion".
     expect(page.locator("#flash-editor-execution")).to_have_text("Run · starting")
+    expect(loop).to_be_disabled()
+    expect(smoothing).to_be_disabled()
     expect(page.get_by_role("button", name="Stop run", exact=True)).to_be_visible()
     atomic_json(
         tmp_path / "execution.json",

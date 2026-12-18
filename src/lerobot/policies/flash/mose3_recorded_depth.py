@@ -32,7 +32,11 @@ def save_recorded_bundle(path, frame_ids, frames, stereo_geometry):
             color_from_left=stereo_geometry[1],
             baseline_m=np.asarray(stereo_geometry[2]),
         )
-    np.savez_compressed(path, **arrays)
+    # Rebuilding a plan must never truncate a bundle linked into a past run.
+    path = Path(path)
+    temporary = path.with_suffix(".tmp.npz")
+    np.savez_compressed(temporary, **arrays)
+    temporary.replace(path)
 
 
 def prepare_depth_bundle(path, source, name, *, cache_root=None):

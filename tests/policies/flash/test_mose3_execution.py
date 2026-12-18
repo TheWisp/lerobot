@@ -280,6 +280,35 @@ def test_demo_clicks_do_not_block_live_detection(mose3_episode, robot, tmp_path)
         tracker.close()
 
 
+def test_recorded_motion_follows_each_demo_frame(mose3_episode, robot, tmp_path):  # noqa: F811
+    from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
+
+    ds, doc = mose3_episode
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(5)]
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, defaults(), "sensor", closed_loop=True)
+    source = Sam3MaskSource({"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: MaskAdapter())
+
+    class MovingObject(IdentityImageModel):
+        def forward(self, images, query_frame_idx=0):
+            output = super().forward(images, query_frame_idx=query_frame_idx)
+            # 1 native pixel per sample, 400 mm depth and 100 px focal length.
+            pixels = output["tracks_pix_norm"].clone()
+            scale = images.shape[-1] / 120 / (np.hypot(*images.shape[-2:]) / 2)
+            for i in range(images.shape[1]):
+                pixels[:, i, ..., 0] += i * scale
+            output["tracks_pix_norm"] = pixels
+            return output
+
+    tracker = MoSE3RunTracker(plan, tmp_path, source, MovingObject(), lambda: None)
+    try:
+        tracker.validate_demo_images()
+        offsets = [plan["demo_poses"][str(i)]["object_1"][0][3] for i in range(5)]
+        np.testing.assert_allclose(offsets, np.arange(5) * 0.004, atol=1e-6)
+        assert len({key["reference_key"] for key in plan["keyframes"]}) == 1
+    finally:
+        tracker.close()
+
+
 def test_revisited_stage_uses_its_object_prompt_and_external_depth(mose3_episode, robot, tmp_path):  # noqa: F811
     from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
 

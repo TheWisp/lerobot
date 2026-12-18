@@ -140,7 +140,8 @@ async function startFlashDemoMatch(){
         if(generation!==match.generation)return;
         stopFlashHistoryPlayback();flashLive.historyActive=false;flashLive.streamMode='processed';syncFlashLiveControls();
         const response=await editorRequest('/api/run/flash/editor/preview/match',{
-            request_id:request,demo_id:data.demo_id,stage:stage.reference_index??match.index,revision:data.revision});
+            request_id:request,demo_id:data.demo_id,closed_loop:editorElement('closed-loop').checked,
+            stage:stage.reference_index??match.index,revision:data.revision});
         if(generation!==match.generation)return;
         match.images=response.images||{[response.context.reference_frame]:response.image};
         await showFlashDemoReference(response.context.reference_frame);
@@ -185,7 +186,7 @@ function receiveFlashDemoMatch(packet){
     editorElement('match-status').textContent=object?.status==='depth_supported'?'Tracking · RGB-D support':object?.reason||'Finding matching points…';
 }
 async function editorRequest(url, body, method='POST') {
-    const signal=AbortSignal.timeout(url.endsWith('/prepare')?120000:30000);
+    const signal=AbortSignal.timeout(url.endsWith('/prepare')||url.endsWith('/preview/match')?120000:30000);
     const response=await fetch(url, body===undefined?{signal}:{signal,method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const value=await response.json();
     if(!response.ok)throw new Error(typeof value.detail==='string'?value.detail:JSON.stringify(value.detail||value));
@@ -1047,6 +1048,9 @@ function renderFlashEditor({poll=false}={}){
     editorElement('execution').hidden=!!flashEditor.recordOutput||(!live&&!flashEditor.execution?.running)||(!flashEditor.execution?.running&&flashEditor.execution?.returncode===undefined);
     editorElement('workspace').classList.toggle('flash-editor-rollout',rollout);
     editorElement('live-actions').hidden=!live;editorElement('demo-actions').hidden=live||rollout;
+    editorElement('apply-actions').hidden=rollout;
+    editorElement('apply').hidden=!live;
+    editorElement('run-demo').hidden=live;
     editorElement('edit-view').hidden=live||rollout||!doc;
     editorElement('run-log').hidden=!rollout&&!live;
     editorElement('diagnostics').hidden=!rollout;
@@ -1067,6 +1071,12 @@ function renderFlashEditor({poll=false}={}){
     editorElement('stop').hidden=!stopLabel;
     editorElement('stop').disabled=!stopLabel;
     if(stopLabel)editorElement('stop').textContent=stopLabel;
+    const locked=editorElement('apply').disabled;
+    editorElement('closed-loop').disabled=locked;
+    editorElement('smoothing').disabled=locked||!editorElement('closed-loop').checked;
+    editorElement('control-queue').disabled=locked;
+    editorElement('control-queue').placeholder=flashEditor.setup?.queue_actions??'';
+    if(rollout)editorElement('control-options').open=false;
     editorElement('run-demo').disabled=editorElement('apply').disabled||!doc?.keyframes.length||!flashEditor.library.demos.some(d=>d.id===flashEditor.entry?.id);
     editorElement('run-demo').title='Apply this demo directly to the robot';
     if(flashEditor.execution?.running)editorElement('record').disabled=true;
@@ -1367,10 +1377,23 @@ async function runSelectedFlashDemo(){
     if(flashEditor.dirty&&!(await saveFlashDemo()))return;
     await applyFlashDemo(flashEditor.entry.id);
 }
+function changeFlashControlMode(){
+    editorElement('smoothing').disabled=!editorElement('closed-loop').checked;
+    if(flashEditor.previewRunning)scheduleFlashDemoMatch();
+}
+document.addEventListener('pointerdown',event=>{
+    const menu=editorElement('control-options');
+    if(menu?.open&&!menu.contains(event.target))menu.open=false;
+});
 async function applyFlashDemo(id=editorElement('apply-demo').value){
     if(flashEditor.busy)return;
     if(!id){editorStatus('Choose a demo to apply.');return;}
     if(flashEditor.dirty&&!(await saveFlashDemo()))return;
+    const queue=editorElement('control-queue'),menu=editorElement('control-options');
+    if(!queue.validity.valid){menu.open=true;queue.reportValidity();return;}
+    const closed_loop=editorElement('closed-loop').checked;
+    const smoothing=editorElement('smoothing').checked,queue_actions=queue.value?queue.valueAsNumber:null;
+    menu.open=false;
     flashEditor.busy=true;renderFlashEditor();editorStatus('Checking demo tracking…');
     const generation=flashEditor.generation;
     try{
@@ -1400,11 +1423,11 @@ async function applyFlashDemo(id=editorElement('apply-demo').value){
         }
         if(!flashEditor.visible||generation!==flashEditor.generation)throw new Error('Apply cancelled. Click Apply again when ready.');
         editorStatus('Preparing demo actions…');
-        const prepared=await editorRequest('/api/run/flash/editor/prepare',{id});
+        const prepared=await editorRequest('/api/run/flash/editor/prepare',{id,closed_loop});
         if((prepared.tracking_method||'surface')!==setup.live_tracking_method)throw new Error('The server is using a different tracker. Reload the app before applying.');
         if(!flashEditor.visible||generation!==flashEditor.generation)throw new Error('Apply cancelled. Click Apply again when ready.');
         editorStatus('Starting robot…');
-        await editorRequest('/api/run/flash/editor/apply',{plan:prepared.plan,simulate:false});
+        await editorRequest('/api/run/flash/editor/apply',{plan:prepared.plan,simulate:false,closed_loop,smoothing,queue_actions});
         flashEditor.player?.pause();flashEditor.mode='live';flashEditor.entry=null;renderFlashEditor();
         editorElement('apply-demo').value=id;
         mountFlashEditorPreview();

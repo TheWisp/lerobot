@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=40">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=32">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=34">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -479,12 +479,28 @@
                         <button id="flash-editor-record" class="btn-launch" onclick="recordFlashDemo()">Record · teleop</button>
                         <span class="flash-editor-toolbar-divider"></span>
                         <select id="flash-editor-apply-demo" aria-label="Demo to preview or apply" onchange="selectFlashPreviewDemo()"><option value="">Choose a demo</option></select>
-                        <button id="flash-editor-apply" onclick="applyFlashDemo()">Apply to robot</button>
                     </div>
                     <div id="flash-editor-demo-actions" class="flash-editor-actions" hidden>
                         <input id="flash-editor-name" placeholder="Name this demo" maxlength="80" aria-label="Demo name" oninput="flashEditorName()" onchange="renameFlashDemo()">
                         <button id="flash-editor-save" onclick="keepFlashDemo()" title="Save demo name, objects and keyframes" disabled>Save changes</button><span id="flash-editor-save-state"></span>
-                        <button id="flash-editor-run-demo" onclick="runSelectedFlashDemo()" disabled>Apply to robot</button>
+                    </div>
+                    <div id="flash-editor-apply-actions" class="flash-editor-actions">
+                        <details id="flash-editor-control-options" onkeydown="if(event.key==='Escape'){this.open=false;this.firstElementChild.focus()}">
+                            <summary>Control options</summary>
+                            <div id="flash-editor-control-panel">
+                                <label title="When on, the robot adjusts its path as the object moves. When off, it uses the object’s position and orientation at the start of each stage.">
+                                    <input id="flash-editor-closed-loop" type="checkbox" autocomplete="off" onchange="changeFlashControlMode()"> Closed loop
+                                </label>
+                                <label title="With closed loop on, spread each correction over the next few commands instead of applying it all at once.">
+                                    <input id="flash-editor-smoothing" type="checkbox" autocomplete="off" checked disabled> Smoothing
+                                </label>
+                                <label title="How many commands to plan ahead. Clear to use the saved queue size.">
+                                    Action queue <input id="flash-editor-control-queue" type="number" min="2" step="1" autocomplete="off">
+                                </label>
+                            </div>
+                        </details>
+                        <button id="flash-editor-apply" onclick="applyFlashDemo()">Apply to robot</button>
+                        <button id="flash-editor-run-demo" onclick="runSelectedFlashDemo()" disabled hidden>Apply to robot</button>
                     </div>
                     <div class="flash-editor-actions">
                         <button id="flash-editor-rest" onclick="returnFlashRobotToRest()" title="Move the robot back to its saved starting position. Stop robot cancels the move.">Reset robot</button>
@@ -1146,7 +1162,7 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_trajectory.js?v=6"></script>
     <script src="/static/flash_live.js?v=82"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=62"></script>
+    <script src="/static/flash_editor.js?v=64"></script>
     <script src="/static/flash_editor_preview.js?v=28"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
