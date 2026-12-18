@@ -193,6 +193,7 @@
 #flash-editor-settings-dialog summary {cursor:pointer; padding:8px 0;}
 #flash-editor-geometry {color:#9db4c9; font-size:12px; margin:0 0 12px;}
 #flash-editor-settings-dialog .flash-editor-setup-grid:nth-of-type(3) {margin-top:20px;}
+#flash-editor-mose3-options label {display:flex; align-items:center; gap:8px; margin-bottom:6px;}
 #flash-editor-settings-status {color:#ffba99;}
 #flash-editor-workspace [hidden], #flash-editor-workspace[hidden] {display:none!important;}
 @media(max-width:1000px) {#flash-editor-edit-tools {width:200px;} #flash-editor-main {padding:10px;} .flash-editor-header {gap:10px;}}

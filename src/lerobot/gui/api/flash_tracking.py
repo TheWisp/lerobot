@@ -47,6 +47,7 @@ class TrackingStart(BaseModel):
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     retain_visible_frame: bool = False
     mose3_window_images: Literal[4, 8] = 4
+    mose3_gpu_acceleration: bool = True
     pipeline_settings: dict | None = None
     other_cameras: dict = Field(default_factory=dict)
     serial: str = ""
@@ -195,6 +196,31 @@ async def shared_defaults() -> dict:
         "fields": pipeline_fields(),
         "default_depth_source": preferred_depth_source(),
     }
+
+
+@router.post("/mose3-acceleration")
+async def mose3_acceleration() -> dict:
+    """Probe the tracking interpreter only when the advanced settings are opened."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            _python(),
+            "-c",
+            "from lerobot.policies.flash.live_tracking import supports_mose3_acceleration; "
+            "print(int(supports_mose3_acceleration()))",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+        except (TimeoutError, asyncio.CancelledError):
+            proc.kill()
+            await proc.wait()
+            raise
+    except (OSError, TimeoutError) as exc:
+        raise HTTPException(503, "Could not check the tracking GPU") from exc
+    if proc.returncode or stdout.strip() not in (b"0", b"1"):
+        raise HTTPException(503, "Could not check the tracking GPU")
+    return {"supported": stdout.strip() == b"1"}
 
 
 @router.post("/cameras")

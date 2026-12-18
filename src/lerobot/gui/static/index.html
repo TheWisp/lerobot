@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=40">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=31">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=32">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -682,7 +682,7 @@
                 <p id="flash-editor-geometry" role="status"></p>
                 <div><button type="button" onclick="editFlashDemoProfile('robot')">Robot / cameras…</button> <button type="button" onclick="editFlashDemoProfile('teleop')">Teleoperator…</button></div>
                 <div class="flash-editor-setup-grid">
-                    <label>Live camera and Apply tracker<select id="flash-editor-tracking-method"><option value="surface">Surface tracking</option><option value="mose3">MoSE3 anchors</option></select></label>
+                    <label>Live camera and Apply tracker<select id="flash-editor-tracking-method" onchange="updateFlashMoSE3Acceleration()"><option value="surface">Surface tracking</option><option value="mose3">MoSE3 anchors</option></select></label>
                     <label>Surface matcher<select id="flash-editor-matcher" onchange="flashEditor.settingsForm?.update()"></select></label>
                 </div>
                 <div id="flash-editor-surface-options" hidden>
@@ -706,7 +706,15 @@
                     <label><input id="flash-live-depth-temporal" type="checkbox" onchange="controlFlashDepthFilters()"> Temporal smoothing / persistence</label>
                     <label><input id="flash-live-depth-hole-filling" type="checkbox" onchange="controlFlashDepthFilters()"> Fill holes</label>
                 </details>
-                <details><summary>Advanced tracking settings</summary><form id="flash-editor-settings-form" onsubmit="return false"></form></details>
+                <details id="flash-editor-advanced" class="flash-pipeline-form" ontoggle="updateFlashMoSE3Acceleration()">
+                    <summary>Advanced tracking settings</summary>
+                    <section id="flash-editor-mose3-options" hidden>
+                        <h3>MoSE3</h3>
+                        <label class="training-field-label"><input type="checkbox" id="flash-editor-mose3-acceleration" aria-describedby="flash-editor-acceleration-hint" disabled> GPU acceleration</label>
+                        <p class="training-field-hint" id="flash-editor-acceleration-hint" role="status"></p>
+                    </section>
+                    <form id="flash-editor-settings-form" onsubmit="return false"></form>
+                </details>
                 <p id="flash-editor-settings-status" role="status"></p>
             </div>
             <footer><span>Saved locally and reused next time.</span><button type="button" id="flash-editor-settings-save" onclick="saveFlashEditorSettings()">Save setup</button></footer>
@@ -1138,7 +1146,7 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_trajectory.js?v=6"></script>
     <script src="/static/flash_live.js?v=82"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=61"></script>
+    <script src="/static/flash_editor.js?v=62"></script>
     <script src="/static/flash_editor_preview.js?v=28"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>

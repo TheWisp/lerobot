@@ -60,6 +60,7 @@ class EditorSettings(BaseModel):
     rgbd_assistance: bool = True
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     mose3_window_images: Literal[4, 8] = 4
+    mose3_gpu_acceleration: bool = True
     retain_visible_frame: bool = False
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
@@ -381,6 +382,7 @@ async def preview():
             rgbd_assistance=settings.rgbd_assistance,
             mose3_pose_mode=settings.mose3_pose_mode,
             mose3_window_images=settings.mose3_window_images,
+            mose3_gpu_acceleration=settings.mose3_gpu_acceleration,
             retain_visible_frame=settings.retain_visible_frame,
             depth_source=settings.depth_source,
         )
@@ -1140,6 +1142,9 @@ class PrepareDemo(BaseModel):
 
 def _plan_setup(settings: dict) -> dict:
     """Surface plans predate MoSE3. Only compare settings that affect their execution."""
+    # Model loading is a worker preference, independent of the prepared demo.
+    settings = settings.copy()
+    settings.pop("mose3_gpu_acceleration", None)
     if settings.get("live_tracking_method", "surface") != "surface":
         return settings
     unused = {
@@ -1582,6 +1587,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     # Retention changes the live input window, not the recorded stage geometry.
     # Keep the prepared identity so changing it does not rematch the objects.
     signature["setup"].pop("retain_visible_frame", None)
+    signature["setup"].pop("mose3_gpu_acceleration", None)
     identity = (
         hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:32]
         if setup.live_tracking_method == "mose3"
@@ -1733,6 +1739,7 @@ async def _start_demo(request, identity, client):
                 tracking_method=plan.get("tracking_method", "surface"),
                 rgbd_assistance=plan.get("rgbd_assistance", True),
                 mose3_pose_mode=pose_mode_from_options(plan),
+                mose3_gpu_acceleration=setup.mose3_gpu_acceleration,
                 **plan.get("tracking_options", {}),
             ),
             {
@@ -1776,6 +1783,7 @@ async def _start_demo(request, identity, client):
             "tracking_method",
             "mose3_pose_mode",
             "mose3_window_images",
+            "mose3_gpu_acceleration",
             "retain_visible_frame",
             "pipeline_settings",
         )

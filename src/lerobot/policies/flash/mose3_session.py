@@ -32,8 +32,10 @@ SUPPORT_COUNT = 512
 MODEL_LONG_EDGE = 518
 
 
-def load_model(progress=None, *, live=False):
+def load_model(progress=None, *, accelerate_live=False):
     import torch
+
+    from .live_tracking import supports_mose3_acceleration
 
     def report(message):
         if progress is not None:
@@ -75,7 +77,7 @@ def load_model(progress=None, *, live=False):
     report("Loading MoSE3 weights…")
     model.load_state_dict(load_file(weights_path), strict=True, assign=True)
     report("Moving MoSE3 to GPU…")
-    if live and torch.cuda.is_bf16_supported():
+    if accelerate_live and supports_mose3_acceleration():
         _prepare_live_inference(model)
     return model.cuda().eval()
 
