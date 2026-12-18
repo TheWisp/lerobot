@@ -678,6 +678,8 @@
           Objects initialized on the same camera frame share a model call. The previous
           frame stays in the window. Remaining slots take the newest distinct last-visible
           images across those objects, then recent images. Windows stay in capture order.
+          During demo tracking, the encoder reuses features of unchanged full images.
+          The decoder still receives the entire window. Each Apply clears the cache.
           After initialization, RGB-D tracking runs MoSE3, segmentation and depth
           concurrently on one capture. The fit checks matching frame IDs. Stage times
           can overlap, so use frame age to assess latency.
