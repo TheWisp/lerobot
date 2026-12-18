@@ -126,6 +126,7 @@ class ExecutionLoop:
         self._range_start_index = None
         self._future = None
         self._future_append = False
+        self._refill_waited_for_tracking = False
         self._entry_remaining = 0
         self._planner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-editor-ik")
         self._queue = ActionQueue()
@@ -337,6 +338,7 @@ class ExecutionLoop:
             if len(pending) <= self.queue_actions // 2:
                 count = self.queue_actions - len(pending)
                 self._future_append = True
+                self._refill_waited_for_tracking = False
                 self._future = self._planner.submit(self._planned.take, count)
                 if self.journal:
                     self.journal.emit("plan.refill_requested", keyframe=self.index, actions=count)
@@ -350,24 +352,25 @@ class ExecutionLoop:
             return
         if self.index >= planned.next_index:
             return  # The motor finished this range during planning.
-        first = self.plan["keyframes"][self.index]
-        if (
-            self.plan.get("tracking_method") == "mose3"
-            and (self._planned is None or not self._reference_locked())
-            and (
-                missing := missing_reference(
-                    self.plan, first, self._current_observations(), now=time.perf_counter()
-                )
-            )
-        ):
-            # A refill has already consumed the lazy continuation. Keep its
-            # solved actions until current evidence allows publication; dropping
-            # it here would silently skip those demo samples on the next refill.
-            if self._future_append:
-                self._future = future
-            self.status = f"waiting: {missing} needs a current metric match"
-            return
         append = self._future_append
+        if self.plan.get("tracking_method") == "mose3" and (
+            self._planned is None or not self._reference_locked()
+        ):
+            first = self.plan["keyframes"][self.index]
+            observations = self._current_observations()
+            if missing := missing_reference(self.plan, first, observations, now=time.perf_counter()):
+                if append:
+                    self._future = future
+                    self._refill_waited_for_tracking = True
+                self.status = f"waiting: {missing} needs a current metric match"
+                return
+            if append and self._refill_waited_for_tracking and self._target_changed(observations):
+                # Replan on recovery only. Restore the samples consumed by take()
+                # in case tracking drops again before the replacement is ready.
+                self._planned = replace(
+                    self._planned, remaining_actions=chain(planned.actions, planned.remaining_actions)
+                )
+                return
         if (
             not append
             and self._planned is not None
