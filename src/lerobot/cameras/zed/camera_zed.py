@@ -389,6 +389,31 @@ class ZEDCamera(Camera):
         left, depth = self._async_read(timeout_ms, "left", "depth")
         return left, depth
 
+    @check_if_not_connected
+    def read_color_and_aligned_depth_with_timestamp(
+        self, color_mode: ColorMode | None = None, timeout_ms: int = 200
+    ) -> tuple[NDArray[Any], NDArray[np.uint16], float]:
+        """The next grab's left eye, its depth and that grab's capture time, under one lock.
+
+        The time is this driver's monotonic clock just after the SDK returned
+        the grab: an upper bound on exposure time, as for the RealSense read of
+        the same name, so a consumer can order frames against motor commands.
+        """
+        if color_mode is not None and color_mode != self.color_mode:
+            raise ValueError(f"{self} publishes {self.color_mode}; per-read colour modes are not supported.")
+        if not self.use_depth:
+            raise RuntimeError(f"{self}: cannot read depth — camera was configured with use_depth=False.")
+        if self.thread is None or not self.thread.is_alive():
+            raise RuntimeError(f"{self} read thread is not running.")
+        if not self.new_frame_event.wait(timeout=timeout_ms / 1000.0):
+            raise TimeoutError(f"Timed out waiting for frame from camera {self} after {timeout_ms} ms.")
+        with self.frame_lock:
+            left, depth, timestamp = self.latest_color_frame, self.latest_depth_frame, self.latest_timestamp
+            self.new_frame_event.clear()
+        if left is None or depth is None or timestamp is None:
+            raise RuntimeError(f"Internal error: event set but no aligned frames available for {self}.")
+        return left, depth, timestamp
+
     def _latest_frames(
         self, max_age_ms: int
     ) -> tuple[NDArray[Any], NDArray[Any] | None, NDArray[Any] | None]:

@@ -27,6 +27,9 @@ from ..openarm_follower import OpenArmFollowerConfigBase
 class BiOpenArmFollowerConfig(RobotConfig):
     """Configuration class for Bi OpenArm Follower robots."""
 
+    # The same names prefix joint actions and identify per-arm geometry.
+    cartesian_arms = ("left", "right")
+
     id: str | None = "bi_openarm_follower"
 
     left_arm_config: OpenArmFollowerConfigBase

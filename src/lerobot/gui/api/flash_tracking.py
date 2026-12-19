@@ -50,6 +50,10 @@ class TrackingStart(BaseModel):
     mose3_gpu_acceleration: bool = True
     pipeline_settings: dict | None = None
     other_cameras: dict = Field(default_factory=dict)
+    camera_type: Literal["intelrealsense", "zed"] = "intelrealsense"
+    # A ZED's own depth settings from its robot profile: live depth must be
+    # computed the way the demo's recorded depth was.
+    camera: dict = Field(default_factory=dict)
     serial: str = ""
     width: int = Field(default=1280, gt=0)
     height: int = Field(default=720, gt=0)

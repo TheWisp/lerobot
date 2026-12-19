@@ -35,6 +35,7 @@ async function saveFlashLiveTrackingDefaults(){
     const updated={...setup,...options,pipeline_settings:pipeline};
     const saved=await editorRequest('/api/run/flash/editor/settings',updated,'PUT');
     flashEditor.setup=saved;
+    liveElement('geometry-source').value=saved.depth_source;  // A camera without a stereo pair keeps sensor depth.
     return saved;
 }
 async function setFlashLiveGeometry(){

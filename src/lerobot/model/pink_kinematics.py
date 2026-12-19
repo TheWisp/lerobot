@@ -56,6 +56,7 @@ class PinkKinematics:
         converge_threshold: float = 1e-4,
         dt: float = 1.0 / 30,
         solver: str = "proxqp",
+        joint_range_deg: dict[str, tuple[float, float]] | None = None,
     ):
         """
         Args:
@@ -68,6 +69,10 @@ class PinkKinematics:
             converge_threshold: Stop iterating when velocity norm * dt < this (radians).
             dt: Integration timestep for pink (affects how aggressive each iteration is).
             solver: QP solver name (proxqp, quadprog, daqp, ...).
+            joint_range_deg: Optional position range of the hardware, by URDF joint
+                name, replacing the description's range where that is not the
+                hardware's (an infinite bound leaves that side unconstrained).
+                It constrains IK only; FK describes the measured joint values.
         """
         if not _pin_pink_available:
             raise ImportError(
@@ -102,6 +107,15 @@ class PinkKinematics:
 
         mesh_dir = os.path.dirname(urdf_path)
         self.robot = RobotWrapper.BuildFromURDF(urdf_path, [mesh_dir])
+        model = self.robot.model
+        for name, bounds in (joint_range_deg or {}).items():
+            if not model.existJointName(name):
+                raise ValueError(f"Unknown joint in joint range: {name}")
+            joint = model.joints[model.getJointId(name)]
+            limits = np.deg2rad(np.asarray(bounds, dtype=float))
+            if joint.nq != 1 or limits.shape != (2,) or np.isnan(limits).any() or limits[0] >= limits[1]:
+                raise ValueError(f"Invalid joint range: {name}")
+            model.lowerPositionLimit[joint.idx_q], model.upperPositionLimit[joint.idx_q] = limits
         # Seed values can land microscopically past URDF joint limits due to
         # floating-point error in our deg->rad conversion; pink's solve_ik
         # strictly validates seeds, so we clamp with a small safety inset.
@@ -120,7 +134,9 @@ class PinkKinematics:
 
     def forward_kinematics(self, joint_pos_deg: np.ndarray) -> np.ndarray:
         """Return 4x4 SE(3) world->EE transform for given joint positions (degrees)."""
-        q = self._clamp_q(np.deg2rad(joint_pos_deg[: len(self.joint_names)]))
+        # No limit changes a measured pose: a joint read past one is still at
+        # that position, and clamping it moves the tool.
+        q = np.deg2rad(np.asarray(joint_pos_deg, dtype=float)[: len(self.joint_names)])
         pin.forwardKinematics(self.robot.model, self.robot.data, q)
         pin.updateFramePlacements(self.robot.model, self.robot.data)
         fid = self.robot.model.getFrameId(self.target_frame_name)

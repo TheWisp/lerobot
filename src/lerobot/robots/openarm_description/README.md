@@ -29,6 +29,27 @@ finger joint origins are the upstream config shifted into this URDF's
 merged `ee_base_link` frame — identical to the MuJoCo model's finger body
 positions.
 
+## Cartesian model for editors and policies
+
+`BiOpenArmFollower.cartesian_model()` gives FLASH one model for both arms, the
+same way the bimanual SO-107 does: each arm's FK/IK runs in its own base frame
+(`openarm_{side}_base_link`), to its own measured tool point, and both arms are
+in every command.
+
+- **Calibration is one file per arm.** Point the follower's `geometry_path` at a
+  folder holding `<robot id>_left.json` and `<robot id>_right.json`, each with
+  its arm's `T_base_cam` for the shared fixed camera and
+  `tool_point.offset_m`, the tool point in the gripper flange frame
+  (`openarm_{side}_ee_base_link`). The `arm-calibration` agent skill measures
+  both; the FLASH README's Bimanual SO107 section describes the folder. The
+  motor zero is the URDF zero, so a file with `joint_zero_deg` corrections is
+  refused.
+- **Joint range comes from the follower, not the URDF.** The vendored URDF
+  bounds `joint7` at ±45°, while the follower's OpenArm 2.0 standard limits
+  allow ±90° and recorded episodes use that range. The model replaces the
+  URDF's range with the limits `send_action` clips to. FK never clamps a
+  measured joint.
+
 ## Meshes
 
 `meshes/visual/*.dae` are the upstream visual meshes, vendored unmodified

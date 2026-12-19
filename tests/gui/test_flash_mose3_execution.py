@@ -722,3 +722,28 @@ async def test_recorded_mose3_works_before_marking_stages_and_supplies_apply(
         robot.connect.assert_not_called()
     finally:
         tracker.close()
+
+
+@pytest.mark.asyncio
+async def test_warm_apply_refuses_a_preview_opened_with_other_camera_settings(
+    prepared_mose3, monkeypatch, tmp_path
+):
+    """A ZED's depth settings are fixed when it opens: a preview opened with others cannot run the demo."""
+    from fastapi import HTTPException
+
+    plan = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+
+    async def start(camera):
+        # The preview was opened before the robot profile's camera settings changed.
+        monkeypatch.setattr(run, "_active_config", camera.model_dump() | {"camera": {"depth_mode": "neural"}})
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=11, returncode=None))
+        monkeypatch.setattr(run, "_active_command", flash_tracking.LIVE_COMMAND)
+        monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+
+    monkeypatch.setattr(flash_tracking, "start", start)
+    monkeypatch.setattr(run, "_launch_lock", asyncio.Lock())
+    monkeypatch.setattr(flash_editor, "_execution_directory", None)
+    await flash_editor.preview()
+    with pytest.raises(HTTPException, match="Camera settings changed") as refused:
+        await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=plan["plan"], simulate=True))
+    assert refused.value.status_code == 409

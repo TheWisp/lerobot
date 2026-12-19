@@ -31,6 +31,7 @@ from lerobot.policies.flash.demo_document import (
     tracking_stale_reason,
 )
 from lerobot.policies.flash.execution import DEFAULT_QUEUE_ACTIONS
+from lerobot.policies.flash.live_camera import demo_recording, worker_fields
 from lerobot.policies.flash.live_tracking import LiveTrackingMethod
 from lerobot.policies.flash.pipeline_version import MOSE3_PIPELINE_VERSION, PIPELINE_VERSION, is_current
 from lerobot.policies.flash.tracking_graph import MoSE3PoseMode, pose_mode_from_options
@@ -119,13 +120,23 @@ async def save_settings(request: EditorSettings):
     def write():
         # Resolve names now; never silently switch hardware after a profile was deleted.
         # Camera-only tracking shares these defaults and needs no robot profile.
+        from lerobot.policies.flash.live_camera import usable_depth_source
+
         from .robot import ROBOT_PROFILES_DIR, TELEOP_PROFILES_DIR, _read_profile
 
+        saved = request
         for directory, name in ((ROBOT_PROFILES_DIR, request.robot), (TELEOP_PROFILES_DIR, request.teleop)):
             if name:
-                _read_profile(directory, name)
-        atomic_json(EDITOR_DIR / "settings.json", request.model_dump())
-        return request
+                profile = _read_profile(directory, name)
+                if directory == ROBOT_PROFILES_DIR:
+                    # The stereo-model default is chosen before any camera is; a camera without a pair keeps
+                    # its own depth, and the dialog reads back the source that will run.
+                    camera = profile.get("cameras", {}).get(request.camera, {})
+                    saved = request.model_copy(
+                        update={"depth_source": usable_depth_source(camera, request.depth_source)}
+                    )
+        atomic_json(EDITOR_DIR / "settings.json", saved.model_dump())
+        return saved
 
     return await asyncio.get_running_loop().run_in_executor(_io, write)
 
@@ -369,15 +380,9 @@ async def preview():
         cameras = _calibrated_cameras(robot)
         if settings.camera not in cameras:
             raise ValueError("Choose a calibrated camera in Settings")
-        camera = robot["cameras"][settings.camera]
-        if camera["type"] != "intelrealsense":
-            raise ValueError("FLASH live depth preview currently requires a RealSense camera")
         return TrackingStart(
             other_cameras={name: spec for name, spec in robot["cameras"].items() if name != settings.camera},
-            serial=str(camera["serial_number_or_name"]),
-            width=camera["width"],
-            height=camera["height"],
-            fps=camera.get("fps", DEMO_FPS),
+            **worker_fields(robot["cameras"][settings.camera], DEMO_FPS),
             pipeline_settings=settings.pipeline_settings,
             tracking_method=settings.live_tracking_method,
             rgbd_assistance=settings.rgbd_assistance,
@@ -619,18 +624,8 @@ async def record(request: run.RecordRequest):
     # A demo retains model inputs even when preview uses sensor depth. Keep the
     # user's general Robot profile unchanged; this launch records raw RGB-D + IR.
     robot = copy.deepcopy(request.robot)
-    for camera in robot.get("cameras", {}).values():
-        if camera.get("type") == "intelrealsense":
-            camera.update(
-                use_rgb=True,
-                use_depth=True,
-                enable_infrared=True,
-                enable_decimation=False,
-                enable_spatial=False,
-                enable_temporal=False,
-                enable_hole_filling=False,
-            )
-            camera.pop("record_depth", None)  # This is a robot field, not a camera setting.
+    for name, camera in robot.get("cameras", {}).items():
+        robot["cameras"][name] = demo_recording(camera)
     if request.fps != DEMO_FPS:
         raise HTTPException(400, f"FLASH demos are recorded at {DEMO_FPS} fps")
     if len(request.repo_id.split("/")) != 2 or any(
@@ -1846,15 +1841,9 @@ async def _start_demo(request, identity, client):
             raise ValueError("Demo changed; prepare it again")
         if setup.camera not in _calibrated_cameras(profile, expected_geometry=plan["robot_geometry"]):
             raise ValueError("Selected camera is not calibrated")
-        camera = profile["cameras"][setup.camera]
-        if camera["type"] != "intelrealsense":
-            raise ValueError("The shared live worker currently requires RealSense")
         return (
             flash_tracking.TrackingStart(
-                serial=str(camera["serial_number_or_name"]),
-                width=camera["width"],
-                height=camera["height"],
-                fps=camera.get("fps", DEMO_FPS),
+                **worker_fields(profile["cameras"][setup.camera], DEMO_FPS),
                 pipeline_settings=plan["settings"],
                 depth_source=plan["depth_source"],
                 tracking_method=plan.get("tracking_method", "surface"),
@@ -1898,6 +1887,8 @@ async def _start_demo(request, identity, client):
     else:
         active = run._active_config or {}
         fields = (
+            "camera_type",
+            "camera",  # A ZED's depth settings, fixed when it opens.
             "serial",
             "width",
             "height",

@@ -132,6 +132,18 @@ class OpenArmFollower(Robot):
         # Initialize cameras
         self.cameras = make_cameras_from_configs(config.cameras)
 
+    def calibrated_arm_model(self, arm: str, geometry: dict | None):
+        """FK/IK of this arm from its base link to its measured tool point.
+
+        The limits are the ones ``send_action`` clips to, so IK never plans a
+        joint value the arm would refuse.
+        """
+        from lerobot.robots.openarm_description.cartesian_ik import make_openarm_cartesian_model
+
+        if geometry is None:
+            raise ValueError("Cartesian execution needs measured robot geometry")
+        return make_openarm_cartesian_model(arm, self.config.joint_limits, geometry)
+
     @property
     def _motors_ft(self) -> dict[str, type]:
         """Motor features for observation and action spaces."""

@@ -46,6 +46,7 @@ import numpy as np
 
 from lerobot.robots.so107_description.cartesian_ik import (
     CartesianIKController,
+    TipOffsetKinematics,
     make_bimanual_ik_transform,
 )
 
@@ -83,11 +84,75 @@ OPENARM_WORKSPACE_MIN: tuple[float, float, float] = (-0.20, -0.45, -0.55)
 OPENARM_WORKSPACE_MAX: tuple[float, float, float] = (+0.55, +0.45, +0.25)
 
 
+CARTESIAN_MODEL_IDS = {side: f"openarm:{side}:measured-tool" for side in ("left", "right")}
+
+
+def make_openarm_cartesian_model(side: str, joint_limits_deg: dict[str, tuple[float, float]], geometry: dict):
+    """One arm's FK/IK to its measured tool point, in its own action units.
+
+    The base frame is this arm's ``openarm_{side}_base_link``. The tool point is
+    ``geometry["tool_point"]["offset_m"]`` in the gripper flange frame
+    (``openarm_{side}_ee_base_link``). A camera pose used with this model must be
+    measured against the same base link, not the other arm's.
+
+    Args:
+        side: ``"left"`` or ``"right"``.
+        joint_limits_deg: Motor-name limits for ``joint_1..joint_7``, the ones
+            ``OpenArmFollower.send_action`` clips commands to. They are this
+            hardware's range: the vendored URDF bounds joint7 more tightly
+            than the arm is driven and recorded, so IK plans within these.
+        geometry: This arm's measured geometry.
+    """
+    from lerobot.robots.cartesian_model import CartesianModel
+
+    if side not in CARTESIAN_MODEL_IDS:
+        raise ValueError("OpenArm Cartesian execution needs side 'left' or 'right'")
+    tool = geometry.get("tool_point")
+    offset = np.asarray(tool.get("offset_m") if isinstance(tool, dict) else None, dtype=float)
+    if offset.shape != (3,) or not np.isfinite(offset).all():
+        raise ValueError("OpenArm Cartesian execution needs a measured tool-point offset")
+    if geometry.get("joint_zero_deg"):
+        # The motor zero is the URDF zero (see the module docstring); nothing here would apply a correction.
+        raise ValueError("OpenArm geometry cannot correct joint zeros")
+    arm_joints = MOTOR_NAMES[:-1]
+    missing = set(arm_joints) - set(joint_limits_deg)
+    if missing:
+        raise ValueError(f"OpenArm joint limits are missing {sorted(missing)}")
+    limits = {
+        name: (float(joint_limits_deg[name][0]), float(joint_limits_deg[name][1])) for name in arm_joints
+    }
+    tip = np.eye(4)
+    tip[:3, 3] = offset
+    return CartesianModel(
+        TipOffsetKinematics(make_openarm_arm_kinematics(side, joint_range_deg=limits), tip),
+        tuple(f"{name}.pos" for name in arm_joints),
+        (1.0,) * len(arm_joints),  # Damiao motors report and accept degrees
+        "gripper.pos",
+        tuple(limits[name][0] for name in arm_joints),
+        tuple(limits[name][1] for name in arm_joints),
+        model_id=CARTESIAN_MODEL_IDS[side],
+    )
+
+
+def cartesian_model_from_description(description: dict, geometry: dict):
+    """Rebuild a recorded arm model from its description and that arm's geometry, with no robot or profile."""
+    sides = {model_id: side for side, model_id in CARTESIAN_MODEL_IDS.items()}
+    side = sides.get(description["model_id"])
+    if side is None:
+        raise ValueError(f"Recorded Cartesian model is not supported: {description['model_id']}")
+    limits = zip(description["lower_deg"], description["upper_deg"], strict=True)
+    model = make_openarm_cartesian_model(side, dict(zip(MOTOR_NAMES[:-1], limits, strict=True)), geometry)
+    if model.description() != description:
+        raise ValueError("Recorded OpenArm Cartesian model differs from this robot description")
+    return model
+
+
 def make_openarm_arm_kinematics(
     side: str,
     *,
     posture_cost: float = 0.05,
     max_iters: int = 50,
+    joint_range_deg: dict[str, tuple[float, float]] | None = None,
 ):
     """Build the kinematics for one OpenArm 2.0 arm.
 
@@ -109,6 +174,9 @@ def make_openarm_arm_kinematics(
             Pink defaults to 10; 50 closes per-call lag on a moving teleop
             target to mm-scale at typical teleop speeds. Negligible CPU
             impact at 30 Hz.
+        joint_range_deg: Optional hardware position range by motor name
+            (``joint_1..joint_7``), replacing the URDF's. Motor degrees are
+            URDF degrees for this arm, so the values pass through unconverted.
 
     Requires the optional ``pin-pink`` dependency (raises ``ImportError``
     otherwise).
@@ -117,12 +185,20 @@ def make_openarm_arm_kinematics(
 
     from . import get_urdf_path
 
+    if set(joint_range_deg or {}) - set(MOTOR_NAMES[:-1]):
+        raise ValueError("Unknown motor in joint range")
+    urdf_range = {
+        urdf: joint_range_deg[motor]
+        for motor, urdf in zip(MOTOR_NAMES[:-1], urdf_joint_names(side), strict=True)
+        if joint_range_deg and motor in joint_range_deg
+    }
     return PinkKinematics(
         urdf_path=str(get_urdf_path(side)),
         target_frame_name=urdf_tip_frame(side),
         joint_names=urdf_joint_names(side),
         posture_cost=posture_cost,
         max_iters=max_iters,
+        joint_range_deg=urdf_range or None,
     )
 
 

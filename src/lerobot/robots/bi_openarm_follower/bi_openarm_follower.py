@@ -142,6 +142,22 @@ class BiOpenArmFollower(BimanualMixin, Robot):
         except Exception:
             logger.exception("%s: Cartesian-IK kinematics unavailable; Cartesian teleop disabled", self.name)
 
+    def cartesian_model(self):
+        from ..cartesian_model import MultiArmCartesianModel
+
+        geometry = self.geometry.to_dict() if self.geometry else {}
+        if "shared_camera" not in geometry:
+            raise NotImplementedError(
+                "Bi-OpenArm execution needs left and right measurements of a shared camera"
+            )
+        return MultiArmCartesianModel(
+            {
+                side: arm.calibrated_arm_model(side, geometry["arms"][side])
+                for side, arm in (("left", self.left_arm), ("right", self.right_arm))
+            },
+            geometry,
+        )
+
     @property
     def camera_feature_names(self) -> dict[str, str]:
         """The name each camera's features carry: top-level cameras keep their
@@ -253,6 +269,14 @@ class BiOpenArmFollower(BimanualMixin, Robot):
             except Exception:
                 logger.exception("Failed to disconnect left arm while rolling back bimanual connection")
             raise
+
+    @check_if_not_connected
+    def get_state_observation(self) -> RobotObservation:
+        """Both arms' motor state under the keys ``get_observation`` uses, with no camera read."""
+        return {
+            **{f"left_{key}": value for key, value in self.left_arm.get_state_observation().items()},
+            **{f"right_{key}": value for key, value in self.right_arm.get_state_observation().items()},
+        }
 
     @check_if_not_connected
     def get_observation(self) -> RobotObservation:
