@@ -1548,6 +1548,18 @@ Fit / initialization / IK / command feedback → separate diagnostic distributio
             <text x="932" y="95" font-size="14">30 Hz → Robot.send_action</text>
           </g>
         </svg>
+        <p>In all MoSE3 modes, optical flow follows pixels between successive captures.
+          Each model result starts new tracks at its own image. Up to 16 recent grayscale
+          images let the worker catch up. All objects share each image pair.
+          One affine fit from the model image to the latest capture moves the
+          landmark centre. The preview draws the latest SAM outline at its measured pixels.
+          The pose uses the in-plane rotation and keeps its tilt. In RGB-D fit,
+          six or more matched inliers with raw sensor depth in both images
+          also update distance by the median depth change. Otherwise distance stays fixed. The <strong>Optical flow</strong> switch beside Frame strategy
+          controls both the processed 2D view and Apply. Turn it off during preview or
+          execution to use only model frames. A missed match holds the last pose and its
+          timestamp. Dashed axes indicate uncertain visibility or missing flow.
+          MoSE3 only provides preview in model units.</p>
         <p>In Live or a saved demo, <strong>Control options</strong> defaults to one alignment
           per stage, before the approach. Overlapping arm stages and connected transitions share
           that alignment. With <strong>Closed loop</strong> enabled, FLASH compares each live object

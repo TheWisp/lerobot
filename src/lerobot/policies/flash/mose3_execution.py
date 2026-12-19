@@ -351,7 +351,7 @@ class MoSE3RunTracker:
             for role, session in self.sessions.items()
         }
 
-    def step(self, frame, *, measured_masks=None, rgb_prediction=None):
+    def step(self, frame, *, measured_masks=None, rgb_prediction=None, flow_points=None):
         if measured_masks is None:
             measured_masks = self.measure_masks(frame)
         started = time.perf_counter()
@@ -390,6 +390,8 @@ class MoSE3RunTracker:
                 memories=memories.get(session.live_reference_frame),
                 rgb_prediction=rgb_prediction[role] if rgb_prediction is not None else None,
                 current_depth=current_depth,
+                flow_points=flow_points,
+                flow_role=role,
             )
             obj = result["objects"]["object"]
             # Geometry, support gates and occlusion fallback are shared with

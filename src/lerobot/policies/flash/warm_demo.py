@@ -181,16 +181,19 @@ class WarmDemo:
             if self.history is not None:
                 self.history.submit_frame(frame)
 
-    def observe(self, frame, row):
+    def attach_context(self, row):
         if self.context is not None and self.tracker is not None:
             preview = row.setdefault("demo_preview", {})
             for key in ("demo_id", "request_id", "document_revision", "revision"):
                 if key in self.context:
                     preview[key] = self.context[key]
-        if self.motor is not None:
-            self.motor.observe(frame, row)
-            if self.motor.thread is None and row.get("execution_ready"):
-                self.motor.start()
+
+    def observe(self, frame, row):
+        motor = self.motor
+        if motor is not None:
+            motor.observe(frame, row)
+            if motor.thread is None and row.get("execution_ready"):
+                motor.start()
 
     def record_result(self, frame, packet, summary, depth_source, masks_rle):
         if self.history is not None:

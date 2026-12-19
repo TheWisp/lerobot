@@ -82,6 +82,7 @@ class EditorSettings(BaseModel):
     mose3_window_images: Literal[4, 8] = 4
     mose3_gpu_acceleration: bool = True
     retain_visible_frame: bool = False
+    optical_flow: bool = True
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
     queue_actions: int = Field(default=DEFAULT_QUEUE_ACTIONS, strict=True, ge=2)
@@ -426,6 +427,7 @@ async def preview():
             mose3_window_images=settings.mose3_window_images,
             mose3_gpu_acceleration=settings.mose3_gpu_acceleration,
             retain_visible_frame=settings.retain_visible_frame,
+            optical_flow=settings.optical_flow,
             depth_source=settings.depth_source,
             depth_processing=settings.active_depth_filters,
         )
@@ -1279,6 +1281,7 @@ def _plan_setup(settings: dict) -> dict:
     settings = settings.copy()
     settings.pop("preferences", None)
     settings.pop("mose3_gpu_acceleration", None)
+    settings.pop("optical_flow", None)
     if settings.get("live_tracking_method", "surface") != "surface":
         return settings
     unused = {
@@ -1738,6 +1741,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     # Keep the prepared identity so changing it does not rematch the objects.
     signature["setup"].pop("retain_visible_frame", None)
     signature["setup"].pop("mose3_gpu_acceleration", None)
+    signature["setup"].pop("optical_flow", None)
     identity = (
         hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()[:32]
         if setup.live_tracking_method == "mose3"
@@ -1903,6 +1907,7 @@ async def _start_demo(request, identity, client):
                 rgbd_assistance=plan.get("rgbd_assistance", True),
                 mose3_pose_mode=pose_mode_from_options(plan),
                 mose3_gpu_acceleration=setup.mose3_gpu_acceleration,
+                optical_flow=setup.optical_flow,
                 **plan.get("tracking_options", {}),
             ),
             {
@@ -1950,6 +1955,7 @@ async def _start_demo(request, identity, client):
             "mose3_gpu_acceleration",
             "retain_visible_frame",
             "depth_processing",
+            "optical_flow",
             "pipeline_settings",
         )
         expected = camera.model_dump()

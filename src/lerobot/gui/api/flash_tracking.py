@@ -57,6 +57,7 @@ class TrackingStart(CameraOptions):
     rgbd_assistance: bool = True
     mose3_pose_mode: MoSE3PoseMode = "rgbd"
     retain_visible_frame: bool = False
+    optical_flow: bool = True
     mose3_window_images: Literal[4, 8] = 4
     mose3_gpu_acceleration: bool = True
     pipeline_settings: dict | None = None
@@ -118,6 +119,7 @@ class TrackingControl(BaseModel):
         "rgbd_assistance",
         "retain_visible_frame",
         "mose3_inputs",
+        "optical_flow",
     ]
     id: str
     prompt: str = ""
@@ -128,6 +130,8 @@ class TrackingControl(BaseModel):
 
     @model_validator(mode="after")
     def complete_filter_change(self):
+        if self.action == "optical_flow" and self.enabled is None:
+            raise ValueError("Supply whether optical flow should be enabled")
         if self.action == "mose3_inputs" and self.enabled is None:
             raise ValueError("Supply whether MoSE3 input debug should be enabled")
         if self.action == "retain_visible_frame" and self.enabled is None:
@@ -346,16 +350,23 @@ async def control(req: TrackingControl) -> dict:
     from . import run
 
     proc = run._active_process
-    debug_run = run._active_command == DEMO_RUN_COMMAND and req.action == "mose3_inputs"
-    if (run._active_command != LIVE_COMMAND and not debug_run) or proc is None or proc.returncode is not None:
+    run_control = run._active_command == DEMO_RUN_COMMAND and req.action in {"mose3_inputs", "optical_flow"}
+    if (
+        (run._active_command != LIVE_COMMAND and not run_control)
+        or proc is None
+        or proc.returncode is not None
+    ):
         raise HTTPException(409, "Open the tracking camera first")
+    active = run._active_config or {}
+    if req.action == "optical_flow" and active.get("tracking_method") != "mose3":
+        raise HTTPException(400, "Optical flow requires MoSE3")
     if req.action == "select" and req.point is None and not req.prompt.strip():
         raise HTTPException(400, "Enter an object name or select a point")
-    if req.action == "rgbd_assistance" and (run._active_config or {}).get("tracking_method") != "mose3":
+    if req.action == "rgbd_assistance" and active.get("tracking_method") != "mose3":
         raise HTTPException(400, "Live RGB-D assistance requires MoSE3 tracking")
-    if req.action == "retain_visible_frame" and (run._active_config or {}).get("tracking_method") != "mose3":
+    if req.action == "retain_visible_frame" and active.get("tracking_method") != "mose3":
         raise HTTPException(400, "Retaining a visible frame requires MoSE3 tracking")
-    if req.action == "mose3_inputs" and (run._active_config or {}).get("tracking_method") != "mose3":
+    if req.action == "mose3_inputs" and active.get("tracking_method") != "mose3":
         raise HTTPException(400, "Input debug requires MoSE3 tracking")
     if "." in req.prompt:
         raise HTTPException(400, "Select one object; the name must not contain a period")
@@ -364,10 +375,10 @@ async def control(req: TrackingControl) -> dict:
         await proc.stdin.drain()
     except (BrokenPipeError, ConnectionResetError) as exc:
         raise HTTPException(409, "The tracking process has stopped") from exc
-    if req.action == "retain_visible_frame" and run._active_config is not None:
-        run._active_config["retain_visible_frame"] = req.enabled
-    if req.action == "depth_filters" and run._active_config is not None:
-        run._active_config["depth_processing"] = req.depth_processing
+    if req.action in {"retain_visible_frame", "optical_flow"}:
+        active[req.action] = req.enabled
+    if req.action == "depth_filters":
+        active["depth_processing"] = req.depth_processing
     return {"id": req.id}
 
 

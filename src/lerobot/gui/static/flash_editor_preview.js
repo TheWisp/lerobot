@@ -278,8 +278,8 @@ window.FlashStagePreview = (() => {
         if(debugChanged)render();
         const detail=!data.running?'Stopped':estimate.status==='error'?'Selection failed':estimate.status==='loading_models'?'Finding object…':
             estimate.status==='tracking'?flashTrackingLabel(estimate):data.running?'Live':'Stopped';
-        const fps=estimate.timings?.processed_fps;
-        const rate=data.running&&estimate.status==='tracking'&&Number.isFinite(fps)&&fps>0?` · ${fps.toFixed(1)} fps`:'';
+        const fps=currentFlashFlow()?.fps??estimate.timings?.processed_fps;
+        const rate=data.running&&(estimate.status==='tracking'||currentFlashFlow())&&Number.isFinite(fps)&&fps>0?` · ${fps.toFixed(1)} fps`:'';
         el('camera-summary').textContent=`${camera} · ${detail}${rate}`;
         el('camera-summary').title=estimate.message||'';
         flashLive.cameraError=estimate.status==='error'?estimate.message||'Camera error':null;

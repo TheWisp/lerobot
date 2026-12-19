@@ -491,6 +491,8 @@ class MoSE3DemoSession:
         memories=None,
         rgb_prediction=None,
         current_depth=None,
+        flow_points=None,
+        flow_role="object",
     ):
         if self.last_id is not None and (
             frame.frame_id <= self.last_id or frame.source_time_s <= self.last_time
@@ -626,8 +628,12 @@ class MoSE3DemoSession:
                 axes = (
                     nodes[..., :2] / nodes[..., 2:].clamp_min(1e-6) * current_k.diag()[:2] + current_k[:2, 2]
                 )
-                # One compact readback: displayed points/axes, one body transform,
-                # and diagnostics. Dense predictions and support stay on device.
+                # Keep optional visible flow samples in the same GPU readback.
+                flow_xy = (
+                    xy.masked_fill(~(visible & inside_image)[:, None], torch.nan).flatten()
+                    if flow_points is not None
+                    else xy.new_empty(0)
+                )
                 packed = (
                     torch.cat(
                         (
@@ -645,6 +651,7 @@ class MoSE3DemoSession:
                             in_mask[ids].float(),
                             predicted_poses.flatten(),
                             predicted_lengths,
+                            flow_xy,
                             predicted_points.flatten(),
                             predicted_focal,
                             pose.flatten(),
@@ -699,6 +706,8 @@ class MoSE3DemoSession:
                 mask_cpu = take(n, (n,))
                 predicted_poses_cpu = take(n * 16, (n, 4, 4))
                 predicted_lengths_cpu = take(n, (n,))
+                if flow_points is not None:
+                    flow_points[flow_role] = take(len(self.queries) * 2, (len(self.queries), 2))
                 predicted_points_cpu = take(len(self.queries) * 3, (len(self.queries), 3))
                 predicted_focal_cpu = take(2, (2,))
                 pose_cpu = take(16, (4, 4))

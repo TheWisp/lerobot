@@ -147,6 +147,8 @@ async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     await flash_editor.save_settings(setup)
     original = (document_path(ds, 0).with_suffix("") / "latest.json").read_bytes()
     result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    await flash_editor.save_settings(setup.model_copy(update={"optical_flow": False}))
+    assert (await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3")))["plan"] == result["plan"]
     launches = []
 
     async def launch(args, command, config, extra_env=None, output_log=None):
@@ -163,6 +165,7 @@ async def test_apply_writes_mose3_worker_config_and_stage_bundles(
     plan_folder = Path(config["demo_execution"]["plan_directory"])
     plan = json.loads((plan_folder / "plan.json").read_text())
     assert config["tracking_method"] == "mose3" and config["rgbd_assistance"] == assistance
+    assert config["optical_flow"] is False
     assert launches[0][1] == flash_tracking.DEMO_RUN_COMMAND
     assert "lerobot.policies.flash.demo_live_worker" in launches[0][0]
     loop = None
@@ -200,7 +203,13 @@ def test_apply_button_uses_mose3_without_rebuilding_surface(gui_page, prepared_m
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.get_by_role("button", name="FLASH", exact=True).click()
     page.get_by_role("button", name="Demo editor", exact=True).click()
+    flow = page.locator("#flash-live-tracking-controls #flash-live-flow")
+    expect(flow).to_be_checked()
+    flow.uncheck()
+    page.wait_for_function("flashEditor.setup.optical_flow === false && !flashLive.optionsPending")
     page.locator("#flash-live-depth-assistance").select_option("native")
+    expect(flow).to_be_visible()
+    expect(flow).not_to_be_checked()
     page.wait_for_function("!flashLive.optionsPending")
     page.locator("#flash-editor-apply-demo").select_option("mose3")
     page.locator("#flash-editor-apply").click()
@@ -220,6 +229,7 @@ def test_apply_button_uses_mose3_without_rebuilding_surface(gui_page, prepared_m
     assert config["mose3_window_images"] == 8 and config["retain_visible_frame"]
     assert config["rgbd_assistance"] is False and config["depth_source"] == "sensor"
     assert config["mose3_pose_mode"] == "model"
+    assert config["optical_flow"] is False
     assert not any(url.endswith("/editor/track") for url in requests)
     assert not errors
     monkeypatch.setattr(run, "_active_process", None)
@@ -539,6 +549,13 @@ async def test_warm_apply_rematches_live_points_and_preserves_prepared_demo(
                 "warm_demo": {"plan_directory": str(folder), "ready": True},
             },
         )
+        if mode in ("model", "rgbd"):
+            settings = await flash_editor.save_settings(settings.model_copy(update={"optical_flow": False}))
+            await flash_tracking.control(
+                flash_tracking.TrackingControl(id="flow", action="optical_flow", enabled=False)
+            )
+            assert commands.pop()["enabled"] is False
+            assert active_config["optical_flow"] is False
         applied = await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=prepared["plan"], simulate=True))
         assert applied["warm_camera"] and applied["pid"] == process.pid
         assert [c["action"] for c in commands] == ["demo_preview", "apply_demo"]
