@@ -746,8 +746,63 @@ class SaveDemo(BaseModel):
     document: DemoDocument
 
 
+def _mose3_recording(dataset, episode, document, setup):
+    from lerobot.policies.flash.mose3_recording import Recording
+
+    return Recording(
+        str(dataset.root),
+        episode,
+        dataset.episode_rows(episode)[1],
+        document,
+        setup.pipeline_settings,
+        setup.mose3_pose_mode,
+        setup.depth_source if setup.rgbd_assistance else "sensor",
+    )
+
+
+def _recording_status(recording):
+    from lerobot.policies.flash.mose3_recording import RECORDING_VERSION
+
+    job = recording.folder / "jobs" / recording.identity
+    status = {
+        "tracking_method": "mose3",
+        "result_id": recording.identity,
+        "state": "none",
+        "current_pipeline_version": RECORDING_VERSION,
+        "pipeline_version": RECORDING_VERSION,
+    }
+    path = job / "status.json"
+    if _tracking_job and _tracking_job[0].parent == job.parent and _tracking_job[1].returncode is None:
+        # An object may be added while another is being processed. Finish that
+        # object, then let the editor ensure the newly saved selection.
+        if _tracking_job[0] == job:
+            status.update(json.loads(path.read_text()))
+        else:
+            status["selection_changed"] = True
+        status.update(state="running", pid=_tracking_job[1].pid)
+    elif recording.keys and all(recording.read(span) is not None for span in recording.keys):
+        status.update(state="complete")
+    elif path.exists():
+        last = json.loads(path.read_text())
+        if last["state"] == "failed":
+            status.update(last)
+        elif last["state"] in {"loading", "running"}:
+            status.update(state="failed", reason="Tracking worker stopped. Track again to retry.")
+    return status
+
+
+def _tracking_frame(destination, status, frame):
+    if status.get("tracking_method") == "mose3":
+        return destination.display(frame)
+    packet = destination / "frames" / f"{frame:06d}.json"
+    return json.loads(packet.read_text()) if packet.exists() else None
+
+
 def _tracking_result(dataset, episode, document, setup):
     """Read local artifacts only. Starting a rebuild is always a POST."""
+    if setup.live_tracking_method == "mose3":
+        recording = _mose3_recording(dataset, episode, document, setup)
+        return recording, _recording_status(recording)
     folder = document_path(dataset, episode).with_suffix("")
     latest = folder / "latest.json"
     if not latest.exists():
@@ -814,12 +869,22 @@ async def _track_demo(dataset, request):
         # current-version job forever. The explicit Track button retries it.
         if request.ensure_current and not status.get("stale") and status["state"] != "none":
             return status
+        mose3 = setup.live_tracking_method == "mose3"
+        if mose3 and status["state"] == "complete":
+            return status
         run._ensure_no_active_process()
 
         def prepare():
             from lerobot.policies.flash.demo_tracking import DemoFrames
 
             frames = DemoFrames(dataset, request.episode, document)
+            if mose3:
+                recording = _mose3_recording(dataset, request.episode, document, setup)
+                frames.require_depth_source(recording.depth_source)
+                destination = recording.folder / "jobs" / recording.identity
+                atomic_json(destination / "status.json", {"state": "loading", "done": 0})
+                atomic_json(destination / "settings.json", setup.pipeline_settings)
+                return destination, recording.depth_source
             frames.require_depth_source(setup.depth_source)
             folder = document_path(dataset, request.episode).with_suffix("")
             destination = folder / uuid.uuid4().hex
@@ -835,10 +900,10 @@ async def _track_demo(dataset, request):
             atomic_json(destination / "status.json", {"state": "loading", "done": 0})
             atomic_json(destination / "settings.json", setup.pipeline_settings)
             atomic_json(folder / "latest.json", {"directory": destination.name})
-            return destination
+            return destination, setup.depth_source
 
         try:
-            destination = await asyncio.get_running_loop().run_in_executor(_io, prepare)
+            destination, depth_source = await asyncio.get_running_loop().run_in_executor(_io, prepare)
         except (KeyError, ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
         args = [
@@ -856,8 +921,10 @@ async def _track_demo(dataset, request):
             "--settings",
             str(destination / "settings.json"),
             "--depth-source",
-            setup.depth_source,
+            depth_source,
         ]
+        if mose3:
+            args.extend(["--mose3-pose-mode", setup.mose3_pose_mode])
         try:
             await run._launch_subprocess(args, command="flash_editor", config=request.model_dump())
         except BaseException:
@@ -871,6 +938,8 @@ async def _track_demo(dataset, request):
             )
             raise
         _tracking_job = (destination, run._active_process)
+        if mose3:
+            return {**status, "state": "loading", "pid": run._active_process.pid}
         return {
             "state": "loading",
             "pid": run._active_process.pid,
@@ -900,9 +969,9 @@ async def tracking(dataset_id: str, episode: int = 0, frame: int | None = None):
         document, _ = load_document(dataset, episode)
         destination, status = _tracking_result(dataset, episode, document, _read_settings())
         if frame is not None and status["state"] == "complete" and not status.get("stale"):
-            packet = destination / "frames" / f"{frame:06d}.json"
-            if packet.exists():
-                status["frame_result"] = json.loads(packet.read_text())
+            result = _tracking_frame(destination, status, frame)
+            if result is not None:
+                status["frame_result"] = result
         return status
 
     try:
@@ -941,13 +1010,13 @@ async def display_frames(
                     if path.exists():
                         observation = json.loads(path.read_text())["observation_frame"]
                         processed[frame] = (destination / "scenes" / f"{observation:06d}.bin.gz").read_bytes()
-            return document, processed
+            recording = destination if tracked and status.get("tracking_method") == "mose3" else None
+            return document, processed, recording
         if not tracked:
             return Response(json.dumps([None] * count), media_type="application/json")
         rows = []
         for frame in range(start, start + count):
-            path = destination / "frames" / f"{frame:06d}.json"
-            result = json.loads(path.read_text()) if path.exists() else None
+            result = _tracking_frame(destination, status, frame)
             if result:
                 result = {key: value for key, value in result.items() if key != "objects"} | {
                     "objects": {
@@ -967,14 +1036,20 @@ async def display_frames(
         result = await loop.run_in_executor(_io, read)
         if not scene:
             return result
-        document, packets = result
+        document, packets, recording = result
         missing = [frame for frame in range(start, start + count) if frame not in packets]
         if missing:
             from . import datasets
 
             # Off the editor's one-worker pool: a chunk of depth must not queue its other requests.
             packets |= await loop.run_in_executor(
-                datasets._decode_pool(), _recorded_depth_packets, dataset, episode, document.camera, missing
+                datasets._decode_pool(),
+                _recorded_depth_packets,
+                dataset,
+                episode,
+                document.camera,
+                missing,
+                recording,
             )
     except (OSError, KeyError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -987,7 +1062,9 @@ async def display_frames(
     return Response(await loop.run_in_executor(_io, join), media_type="application/octet-stream")
 
 
-def _recorded_depth_packets(dataset, episode: int, camera: str, frames: list[int]) -> dict[int, bytes]:
+def _recorded_depth_packets(
+    dataset, episode: int, camera: str, frames: list[int], recording=None
+) -> dict[int, bytes]:
     """Scene packets of the recorded depth alone, in the wire format tracking saves, for exactly `frames`."""
     import numpy as np
 
@@ -1014,8 +1091,16 @@ def _recorded_depth_packets(dataset, episode: int, camera: str, frames: list[int
     }
     packets = {}
     for frame in frames:
+        values = depth[frame - low]
+        if recording is not None:
+            header["objects"] = (recording.display(frame) or {}).get("objects", {})
+            processed = recording.display_depth(frame)
+            header["depth_source"] = "sensor"
+            if processed is not None and processed.shape == values.shape and processed.dtype == values.dtype:
+                values = processed
+                header["depth_source"] = recording.depth_source
         metadata = json.dumps({**header, "frame": frame}, separators=(",", ":")).encode()
-        packet = struct.pack("<I", len(metadata)) + metadata + depth[frame - low].tobytes()
+        packet = struct.pack("<I", len(metadata)) + metadata + values.tobytes()
         packets[frame] = gzip.compress(packet, compresslevel=1)
     return packets
 

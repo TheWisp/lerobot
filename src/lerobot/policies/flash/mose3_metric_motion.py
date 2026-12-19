@@ -57,12 +57,28 @@ def metric_prediction(output, query, reference_xyz, reference_valid, intrinsics,
     """Return reference-camera → current-camera motion, in metres, on the GPU."""
     local = torch.stack([sample(output["tracks_local"][0, i], query) for i in (0, -1)])
     height, width = output["tracks_local"].shape[2:4]
-    size = query.new_tensor([width, height])
-    scale_xy = query.new_tensor(image_size) / size
+    return metric_from_samples(
+        local,
+        output["track_focal"][0].float(),
+        (width, height),
+        reference_xyz,
+        reference_valid,
+        intrinsics,
+        image_size,
+        config,
+    )
+
+
+def metric_from_samples(
+    local, focal, model_size, reference_xyz, reference_valid, intrinsics, image_size, config
+):
+    """Fit the same metric motion from live or saved query samples."""
+    size = local.new_tensor(model_size)
+    scale_xy = local.new_tensor(image_size) / size
     valid = reference_valid & torch.isfinite(local).all((0, 2)) & (local[..., 2] > 0).all(0)
     valid &= torch.isfinite(reference_xyz).all(1) & (reference_xyz[:, 2] > 0)
     depth_scale = (reference_xyz[:, 2] / local[0, :, 2]).masked_fill(~valid, torch.nan).nanmedian()
-    pixels = local[..., :2] / local[..., 2:] * output["track_focal"][0].float() + size / 2 - 0.5
+    pixels = local[..., :2] / local[..., 2:] * focal + size / 2 - 0.5
     native = (pixels + 0.5) * scale_xy - 0.5
     z = local[..., 2:] * depth_scale
     metric = torch.cat(((native - intrinsics[:2, 2]) / intrinsics.diag()[:2] * z, z), -1)

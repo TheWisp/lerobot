@@ -22,6 +22,20 @@ def prediction_geometry(output, query, landmark_ids, *, query_valid=None):
     source = sample(output["tracks_local"][0, 0], query)
     target = sample(output["tracks_local"][0, -1], query)
     embedding = sample(output["rigidity_emb"][0, 0], query)
+    height, width = output["tracks_local"].shape[2:4]
+    return geometry_from_samples(
+        source,
+        target,
+        embedding,
+        landmark_ids,
+        output["track_focal"][0].float(),
+        (width, height),
+        query_valid,
+    )
+
+
+def geometry_from_samples(source, target, embedding, landmark_ids, focal, model_size, query_valid=None):
+    """Derive local axes for any subset of the original queries, live or recorded."""
     finite = torch.isfinite(source).all(1) & torch.isfinite(target).all(1) & torch.isfinite(embedding).all(1)
     if query_valid is not None:
         finite &= query_valid
@@ -38,18 +52,14 @@ def prediction_geometry(output, query, landmark_ids, *, query_valid=None):
     correction[:, -1] = torch.linalg.det(vh.transpose(-1, -2) @ u.transpose(-1, -2))
     rotation = (vh.transpose(-1, -2) * correction[:, None]) @ u.transpose(-1, -2)
     origin = target[landmark_ids]
-    focal = output["track_focal"][0].float()
     length = 18 * origin[:, 2] / focal[0]
     nodes = torch.cat(
         (origin[:, None], origin[:, None] + rotation.transpose(-1, -2) * length[:, None, None]), 1
     )
-    height, width = output["tracks_local"].shape[2:4]
-    axes = (
-        nodes[..., :2] / nodes[..., 2:].clamp_min(1e-6) * focal + query.new_tensor([width, height]) / 2 - 0.5
-    )
+    axes = nodes[..., :2] / nodes[..., 2:].clamp_min(1e-6) * focal + source.new_tensor(model_size) / 2 - 0.5
     valid = finite[landmark_ids] & (finite.sum() >= 3)
     valid &= singular[:, 1] > torch.maximum(singular[:, 0] * 1e-4, singular.new_tensor(1e-12))
     valid &= torch.isfinite(axes).all((1, 2)) & (nodes[..., 2] > 0).all(1)
-    poses = torch.eye(4, device=query.device).expand(len(landmark_ids), 4, 4).clone()
+    poses = torch.eye(4, device=source.device).expand(len(landmark_ids), 4, 4).clone()
     poses[:, :3, :3], poses[:, :3, 3] = rotation, origin
     return axes, valid, poses, length, target

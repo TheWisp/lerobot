@@ -273,7 +273,7 @@ def run(
         # once per consumed frame instead of competing with the tracker on the GPU.
         return paused or published_id <= last_id
 
-    def prepare_recorded_bundle(path):
+    def prepare_recorded_bundle(path, *, in_memory=False):
         from .mose3_recorded_depth import prepare_depth_bundle
 
         if not graph.needs("depth"):
@@ -281,7 +281,7 @@ def run(
         stream = depth_stream or parked_depth_stream
         lock = stream.inference_lock if stream is not None else contextlib.nullcontext()
         with lock:
-            return prepare_depth_bundle(path, depth_source, configured_depth_source)
+            return prepare_depth_bundle(path, depth_source, configured_depth_source, in_memory=in_memory)
 
     def prepare_reference_frame(frame):
         from .depth_enhancement import tracking_frame_with_depth_source
@@ -792,12 +792,19 @@ def run(
                             loading("Finding the object in the demo reference…")
                             if warm is not None and command.get("plan_directory"):
                                 loading("Preparing the shared demo and execution tracker…")
+
+                                def recording_progress(message):
+                                    if stop.is_set():
+                                        raise ValueError("Demo preparation stopped")
+                                    state("loading_models", message=message, preparing_recording=True)
+
                                 live = warm.select(
                                     command["plan_directory"],
                                     preview_context,
                                     source,
                                     model,
                                     prepare_recorded_bundle,
+                                    progress=recording_progress,
                                 )
                             else:
                                 live = MoSE3DemoSession(

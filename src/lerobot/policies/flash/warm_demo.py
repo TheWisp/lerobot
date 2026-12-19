@@ -65,7 +65,7 @@ class WarmDemo:
                 return {**key, **selected}
         raise ValueError("No matching reference in the prepared demo")
 
-    def select(self, directory, context, source, model, prepare_bundle):
+    def select(self, directory, context, source, model, prepare_bundle, *, progress=None):
         if self.active:
             raise ValueError("End the robot run before changing its reference")
         self.prepared_for = None
@@ -74,6 +74,7 @@ class WarmDemo:
             return self.tracker
         if self.tracker is not None:
             self.tracker.close()
+            self.tracker = None
         self.plan_directory = Path(directory)
         # Load kinematics while selecting the demo, before Apply. Some native
         # imports hold the GIL long enough to starve an already-running camera.
@@ -83,7 +84,7 @@ class WarmDemo:
         self.robot = _make_robot_from_profile(prepared_source["profile"])
         self.kinematic_models = (self.robot.cartesian_model(), self.robot.cartesian_model())
         plan = json.loads((self.plan_directory / "plan.json").read_text())
-        self.tracker = MoSE3RunTracker(
+        tracker = MoSE3RunTracker(
             plan,
             self.plan_directory,
             source,
@@ -92,8 +93,14 @@ class WarmDemo:
             prepare_bundle=prepare_bundle,
             allow_native=True,
         )
-        self.tracker.validate_demo_images()
-        return self.tracker
+        # A cancelled or failed recording must not become a reusable warm session.
+        try:
+            tracker.validate_demo_images(progress=progress)
+        except Exception:
+            tracker.close()
+            raise
+        self.tracker = tracker
+        return tracker
 
     def prepare_apply(self, rollout_id):
         """Invalidate preview evidence before matching for this specific rollout."""

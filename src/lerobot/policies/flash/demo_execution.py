@@ -185,7 +185,10 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
     # World stays fixed in the workspace. For a stationary rig choose its axes
     # to coincide with the scene camera at recording time.
     camera_from_world = np.eye(4)
-    first, _ = dataset.episode_rows(episode)
+    # Read the recorded joint columns directly. Fetching each whole row would
+    # also decode the scene, depth, stereo and wrist images during every edit.
+    first, length = dataset.episode_rows(episode)
+    joints = dataset.hf_dataset.select_columns(["observation.state", "action"])[first : first + length]
     state_names = dataset.meta.features["observation.state"]["names"]
     action_names = dataset.meta.features["action"]["names"]
     keys = []
@@ -193,9 +196,8 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
     names = sorted(model.description().get("arms", {}))
     labels = {key.frame: key.label for key in document.keyframes if key.label}
     for frame, stage, focus, extra in _samples(document, names, references):
-        row = dataset[first + frame]
-        state = dict(zip(state_names, row["observation.state"].tolist(), strict=True))
-        action = dict(zip(action_names, row["action"].tolist(), strict=True))
+        state = dict(zip(state_names, joints["observation.state"][frame].tolist(), strict=True))
+        action = dict(zip(action_names, joints["action"][frame].tolist(), strict=True))
         tool = camera_from_base @ model.forward(state)
         reference = np.asarray(focus.get("demo_camera_from_reference", camera_from_world))
         gripper = gripper_values(model, action)
@@ -209,7 +211,7 @@ def compile_actions(dataset, episode, document, robot, camera_name, model, refer
             # not themselves keyframes.
             positions = []
             for frame_index in range(previous, frame + 1):
-                recorded = dataset[first + frame_index]["observation.state"]
+                recorded = joints["observation.state"][frame_index]
                 recorded_state = dict(zip(state_names, recorded.tolist(), strict=True))
                 positions.append((camera_from_base @ model.forward(recorded_state))[..., :3, 3])
             path_m = float(tool_steps(positions).sum())

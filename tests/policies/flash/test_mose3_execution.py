@@ -81,6 +81,8 @@ class MaskAdapter:
 
     def set_control(self, control):
         self.prompt = control.get("prompt", getattr(self, "prompt", "toy"))
+        if "click_name" in control:
+            self.prompt = next(iter(control["click_name"].values()))
 
     def reset(self):
         pass
@@ -307,6 +309,220 @@ def test_recorded_motion_follows_each_demo_frame(mose3_episode, robot, tmp_path)
         assert len({key["reference_key"] for key in plan["keyframes"]}) == 1
     finally:
         tracker.close()
+
+
+def test_cached_poses_equal_original_direct_stage_inference(mose3_episode, robot, tmp_path):  # noqa: F811
+    """Compare the original dense-output consumer with both levels of the disk cache."""
+    import torch
+
+    from lerobot.policies.flash.mose3_demo_session import MODEL_SIZE, MoSE3DemoSession
+    from lerobot.policies.flash.mose3_execution import MoSE3RunTracker
+    from lerobot.policies.flash.mose3_geometry import measured_motion, tracked_pixels
+    from lerobot.policies.flash.mose3_metric_motion import metric_prediction
+    from lerobot.policies.flash.mose3_prediction import sample
+
+    class Motion(IdentityImageModel):
+        def forward(self, images, query_frame_idx=0):
+            out = super().forward(images, query_frame_idx=query_frame_idx)
+            # Different motion for each position and window length. The middle
+            # motion frame loses depth support and must use model motion instead.
+            n = images.shape[1]
+            step = torch.arange(n) * n
+            for key in ("tracks_pix_norm", "tracks_local", "visibility_logits"):
+                out[key] = out[key].clone()
+            out["tracks_pix_norm"][0, ..., 0] += step[:, None, None] * 0.002
+            out["tracks_local"][0, ..., 1] += step[:, None, None] * 0.003
+            if n == 4:
+                out["visibility_logits"][0, 2] = -1
+            return out
+
+    ds, doc = mose3_episode
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(1, 5)]
+    settings = defaults()
+    plan = compile_mose3_demo(ds, 0, doc, robot, "camera", tmp_path, settings, "sensor", closed_loop=True)
+    frames = list(DemoFrames(ds, 0, doc))
+
+    def source():
+        return Sam3MaskSource(
+            {"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: MaskAdapter()
+        )
+
+    def direct(session, use_depth):
+        # The pre-cache planner on main used the last entry view, then each
+        # successive prediction relative to the author view in the next call.
+        expected = {}
+        scale = session.tensor(np.asarray(session.demo.rgb.shape[1::-1]) / MODEL_SIZE)
+        query = (session.queries + 0.5) / scale - 0.5
+        for ids in ([0, 1], [0, 2, 3, 4]):
+            images = [session.full_image(session.tensor(frames[i].rgb).permute(2, 0, 1) / 255) for i in ids]
+            output = session.model(torch.stack(images)[None], query_frame_idx=0)
+            for i, frame_id in enumerate(ids[1:], 1):
+                view = {k: v if k == "track_focal" else v[:, : i + 1] for k, v in output.items()}
+                frame = frames[frame_id]
+                pose, ok, *_ = metric_prediction(
+                    view,
+                    query,
+                    session.xyz,
+                    session.depth_valid,
+                    session.k,
+                    frame.rgb.shape[1::-1],
+                    session.config,
+                )
+                assert ok
+                if use_depth:
+                    xy, _ = tracked_pixels(view, query)
+                    visible = sample(view["visibility_logits"][0, -1, ..., None], query)[:, 0] > 0
+                    measured, valid, *_ = measured_motion(
+                        session.xyz,
+                        session.depth_valid,
+                        (xy + 0.5) * scale - 0.5,
+                        visible,
+                        session.tensor(frame.metric_depth()),
+                        session.tensor(session.mask_source.masks(frame)["object"]),
+                        session.k,
+                        session.config,
+                    )
+                    assert bool(valid) == (frame_id != 3)
+                    if valid:
+                        pose = measured
+                expected[str(frame_id)] = {"object_1": pose.tolist()}
+        return expected
+
+    stage = plan["stages"][0]
+    with torch.inference_mode(), torch.random.fork_rng(devices=[]):
+        for mode in ("rgbd", "model"):
+            session = MoSE3DemoSession(
+                settings, source(), Motion(), tmp_path / stage["bundle"], stage["context"]
+            )
+            try:
+                torch.random.default_generator.manual_seed(105)
+                expected = direct(session, mode == "rgbd")
+            finally:
+                session.close()
+            translations = [np.asarray(row["object_1"])[:3, 3] for row in expected.values()]
+            assert len(np.unique(translations, axis=0)) == len(expected)
+            for repeat in (False, True):
+                run = dict(plan, mose3_pose_mode=mode)
+                tracker = MoSE3RunTracker(run, tmp_path, source(), Motion(), lambda: None)
+                try:
+                    torch.random.default_generator.manual_seed(105)
+                    tracker.validate_demo_images()
+                    assert run["demo_poses"] == expected
+                    assert len(tracker.model.calls) == (2 if mode == "rgbd" and not repeat else 0)
+                finally:
+                    tracker.close()
+
+
+def test_recorded_windows_preserve_stage_context_and_partial_batches():
+    from lerobot.policies.flash.mose3_recording import RecordedRange
+
+    assert list(RecordedRange("ring", 40, 49).windows(0)) == [
+        [0, 5, 11, 17, 22, 28, 34, 40],
+        [0, 41, 42, 43, 44, 45, 46, 47],
+        [0, 48, 49],
+    ]
+    assert list(RecordedRange("ring", 5, 5).windows(5)) == [[5]]
+    assert list(RecordedRange("ring", 7, 8).windows(5)) == [[5, 6, 7], [5, 8]]
+
+
+def test_same_last_frame_with_different_context_needs_a_new_prediction(mose3_episode, robot, tmp_path):  # noqa: F811
+    ds, doc = mose3_episode
+
+    def run(start, name):
+        doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(start, 5)]
+        folder = tmp_path / name
+        plan = compile_mose3_demo(ds, 0, doc, robot, "camera", folder, defaults(), "sensor", closed_loop=True)
+        tracker = make_tracker(plan, folder, lambda: None)
+        try:
+            return [n for n, _ in tracker.model.calls]
+        finally:
+            tracker.close()
+
+    assert run(0, "original") == [1, 5]  # [0], then [0,1,2,3,4]
+    assert run(1, "shifted") == [2, 4]  # [0,1], then [0,2,3,4]
+    assert run(0, "restored") == []
+
+
+def test_recorded_tracks_survive_new_plans_but_follow_the_selected_object(mose3_episode, robot, tmp_path):  # noqa: F811
+    from lerobot.policies.flash.mose3_recording import RecordedRange, Recording
+
+    ds, doc = mose3_episode
+
+    def resolve(folder, *, closed=False, mode="rgbd"):
+        plan = compile_mose3_demo(
+            ds, 0, doc, robot, "camera", folder, defaults(), "sensor", closed_loop=closed
+        )
+        plan.update(
+            mose3_pose_mode=mode,
+            tracking_options={"mose3_window_images": 8 if closed else 4, "retain_visible_frame": closed},
+        )
+        tracker = make_tracker(plan, folder, lambda: None)
+        try:
+            assert all(
+                not session.initialized and session.metric_reference is None
+                for session in tracker.sessions.values()
+            )
+            return plan, len(tracker.model.calls)
+        finally:
+            tracker.close()
+
+    first, calls = resolve(tmp_path / "first")
+    assert calls == 2
+    assert [s["demo_motion"]["input_frame_ids"] for s in first["stages"]] == [[0, 1], [0, 1, 2, 3, 4]]
+    assert resolve(tmp_path / "reuse")[1] == 0
+    assert set(first["demo_poses"]) == {"1", "4"}
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(5)]
+    doc.name = "Moved both boundaries"
+    doc = save_document(ds, 0, doc)
+    moved, calls = resolve(tmp_path / "moved", closed=True)
+    # The new entry needs [0]. The batch [0,1,2,3,4] was cached by the old entry at 4.
+    assert calls == 1
+    assert len(moved["demo_poses"]) == 5
+    assert resolve(tmp_path / "same", closed=True)[1] == 0
+    # A shorter batch ending at 3 must not reuse predictions with frame 4 in view.
+    last = doc.keyframes.pop()
+    assert resolve(tmp_path / "short", closed=True)[1] == 1
+    doc.keyframes.append(last)
+    assert resolve(tmp_path / "restored", closed=True)[1] == 0
+    # A different pose postprocessor reuses sampled model outputs.
+    predicted, calls = resolve(tmp_path / "model", mode="model")
+    assert calls == 0 and predicted["stages"][0]["demo_motion"]["source"] == "metric_prediction"
+    doc.objects.append(DemoObject(id="object_2", name="ring"))
+    doc.keyframes[2].reference = "object_2"
+    # The shortened batch already supplied [0,1,2,3] for the toy. Only the ring is new.
+    assert resolve(tmp_path / "added")[1] == 1
+    doc.objects[1].point = (60, 40)
+    assert resolve(tmp_path / "picked")[1] == 1
+    recording = Recording(str(ds.root), 0, 5, doc, defaults(), "rgbd", "sensor")
+    start = RecordedRange("object_1", 0, 0)
+    cache = recording.path(start)
+    damaged = json.loads(cache.read_text())
+    damaged["result"]["frames"][0]["motion"]["pose"][0][3] += 1
+    cache.write_text(json.dumps(damaged))
+    assert recording.read(start) is None
+    repaired, calls = resolve(tmp_path / "repaired")
+    assert calls == 0
+    np.testing.assert_allclose(repaired["demo_poses"]["0"]["object_1"], np.eye(4), atol=1e-6)
+    robot.connect.assert_not_called()
+
+
+def test_recording_invalidates_samples_and_fits_separately(tmp_path, monkeypatch):
+    from lerobot.policies.flash import mose3_recording
+    from lerobot.policies.flash.demo_document import DemoDocument
+
+    doc = DemoDocument(source="recording", objects=[DemoObject(id="object_1", name="ring")])
+    recording = mose3_recording.Recording(str(tmp_path), 0, 5, doc, defaults(), "rgbd", "sensor")
+    stereo = replace(recording, depth_source="foundation_stereo")
+    assert stereo.samples == recording.samples and stereo.keys != recording.keys
+    for change in ({"source": "different calibration"}, {"camera": "side"}, {"reference_frame": 1}):
+        other = replace(recording, document=doc.model_copy(update=change))
+        assert other.samples != recording.samples and other.keys != recording.keys
+    monkeypatch.setattr(mose3_recording, "RECORDING_VERSION", 1000)
+    changed = replace(recording)
+    assert changed.samples == recording.samples and changed.keys != recording.keys
+    monkeypatch.setattr(mose3_recording, "SAMPLE_VERSION", 1000)
+    changed_again = replace(changed)
+    assert changed_again.samples != changed.samples and changed_again.keys != changed.keys
 
 
 def test_revisited_stage_uses_its_object_prompt_and_external_depth(mose3_episode, robot, tmp_path):  # noqa: F811

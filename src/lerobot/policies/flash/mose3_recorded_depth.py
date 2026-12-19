@@ -1,6 +1,6 @@
 """Recorded depth inputs and cached preparation using the live depth provider.
 
-Inference runs in the camera worker, reusing its loaded provider. The GUI only
+Inference runs in the recording worker or reuses the warm camera provider. The GUI only
 packs recorded inputs; it never initializes another GPU model during preview.
 """
 
@@ -16,7 +16,7 @@ from .observations import RGBDFrame
 RECORDED_DEPTH_VERSION = 1
 
 
-def save_recorded_bundle(path, frame_ids, frames, stereo_geometry):
+def bundle_arrays(frame_ids, frames, stereo_geometry):
     arrays = {
         "frame_ids": np.asarray(frame_ids),
         "rgb": np.stack([f.rgb for f in frames]),
@@ -32,6 +32,11 @@ def save_recorded_bundle(path, frame_ids, frames, stereo_geometry):
             color_from_left=stereo_geometry[1],
             baseline_m=np.asarray(stereo_geometry[2]),
         )
+    return arrays
+
+
+def save_recorded_bundle(path, frame_ids, frames, stereo_geometry):
+    arrays = bundle_arrays(frame_ids, frames, stereo_geometry)
     # Rebuilding a plan must never truncate a bundle linked into a past run.
     path = Path(path)
     temporary = path.with_suffix(".tmp.npz")
@@ -39,25 +44,28 @@ def save_recorded_bundle(path, frame_ids, frames, stereo_geometry):
     temporary.replace(path)
 
 
-def prepare_depth_bundle(path, source, name, *, cache_root=None):
+def depth_cache():
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "lerobot/flash/recorded-depth"
+
+
+def prepare_depth_bundle(path, source, name, *, cache_root=None, in_memory=False):
     """Return a bundle with the requested depth, caching each immutable capture.
 
     The caller serializes use of the provider with any live depth inference.
     Changing stage ranges does not invalidate depth for an unchanged image.
     """
-    path = Path(path)
     if name == "sensor":
         return path
     if source is None:
         raise ValueError(f"Recorded {name} depth needs the selected live depth model")
-    root = (
-        Path(cache_root)
-        if cache_root is not None
-        else Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "lerobot/flash/recorded-depth"
-    )
+    root = Path(cache_root) if cache_root is not None else depth_cache()
     root.mkdir(parents=True, exist_ok=True)
-    with np.load(path, allow_pickle=False) as stored:
-        data = dict(stored)
+    if isinstance(path, dict) and in_memory:
+        data = dict(path)
+    else:
+        path = Path(path)
+        with np.load(path, allow_pickle=False) as stored:
+            data = dict(stored)
     if str(data.get("depth_source", "sensor")) != "sensor":
         raise ValueError("Recorded depth preparation requires the original sensor bundle")
     stereo = None
@@ -99,8 +107,12 @@ def prepare_depth_bundle(path, source, name, *, cache_root=None):
             temporary.replace(cached)
         depths.append(depth)
         keys.append(key)
-    data.update(depth=np.stack(depths), depth_source=np.asarray(name))
-    key = hashlib.sha256(("".join(keys) + str(path)).encode()).hexdigest()
+    data.update(depth=np.stack(depths), depth_source=np.asarray(name), depth_keys=np.asarray(keys))
+    if in_memory:
+        # Motion batches are consumed once. Avoid writing and immediately
+        # decompressing a second copy of RGB, stereo and calculated depth.
+        return data
+    key = hashlib.sha256(("keys:" + "".join(keys) + str(path)).encode()).hexdigest()
     destination = path.with_name(f"{path.stem}.{name}.{key[:16]}.npz")
     if not destination.exists():
         temporary = destination.with_suffix(".tmp.npz")

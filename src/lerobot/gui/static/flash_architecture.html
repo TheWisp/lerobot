@@ -701,7 +701,9 @@
       </section>
       <section>
         <h2>Demo preview and warm Apply</h2>
-        <pre>Recorded images + selected depth provider → versioned stage preparation
+        <pre>Stage entry views, then reference + up to seven successive frames → saved samples
+        ↓
+Selected pose method → saved track → stage entry or per-frame demo pose
         ↓
 Segmented demo/live crop match → shared fixed point IDs → full live-image tracking
         ↓                                                ↓
@@ -711,7 +713,10 @@ Draggable reference/debug preview                  Apply attaches motor executio
         <p>The same pose postprocessor runs in preview and Apply. Native output is preview-only.
           Robot scale uses initial sensor depth; RGB-D fitting uses the selected external-depth
           provider on the corresponding recorded and live images. Recorded IR depth is cached per
-          immutable capture/provider and prepared in the camera worker using its loaded model.</p>
+          immutable capture and provider. The editor saves each object's stage poses with the demo.
+          Preview and Apply can prepare missing poses in the camera worker.
+          Moving a stage boundary may change which images MoSE3 sees. Reuse requires
+          the same ordered images and query points. A depth change only requires a new fit.</p>
         <p>All task objects retain their identities and histories across stage changes. Selecting
           the demo warms kinematics without opening motors. Required reference identities gate
           entry and unlocked replanning; a pending queue refill is retained through missing metric
@@ -1504,7 +1509,7 @@ Fit / initialization / IK / command feedback → separate diagnostic distributio
       </section>
       <section class="panel" id="demo-execution">
         <h2>Demo editor → robot action</h2>
-        <p>Computed results carry the integer <code>PIPELINE_VERSION</code> from
+        <p>Surface results carry the integer <code>PIPELINE_VERSION</code> from
           <code>policies/flash/pipeline_version.py</code>. Increment it whenever processing,
           grouping, association, pose estimation or saved display evidence changes.
           Opening a demo compares this version, object selection, tracking settings and depth source;

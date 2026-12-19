@@ -6,6 +6,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from playwright.sync_api import expect
 
@@ -110,7 +111,15 @@ async def test_closed_loop_requires_the_matching_prepared_motion(prepared_mose3,
         folder = flash_editor.EDITOR_DIR / "plans" / result["plan"]
         plan = json.loads((folder / "plan.json").read_text())
         assert plan["closed_loop"] is enabled
-        assert bool(plan["stages"][0]["motion"]) is enabled
+        # Both controller modes now carry just the author image and share recorded tracks.
+        with np.load(folder / plan["stages"][0]["bundle"]) as bundle:
+            assert bundle["frame_ids"].tolist() == [doc.reference_frame]
+        tracker = make_tracker(plan, folder, lambda: None)
+        try:
+            assert set(plan["demo_poses"]) == (set(map(str, range(5))) if enabled else {"0"})
+            assert len(tracker.model.calls) == (2 if enabled else 0)
+        finally:
+            tracker.close()
         with pytest.raises(HTTPException, match="Closed loop selection changed"):
             await flash_editor.apply_demo(
                 flash_editor.ApplyDemo(plan=result["plan"], closed_loop=not enabled)
@@ -645,3 +654,71 @@ async def test_warm_apply_reserves_one_run_and_cancels_before_dispatch(
     assert sent == ["demo_preview"]
     assert [r["state"] for r in await flash_editor.rollouts()] == ["failed"]
     assert flash_editor._pending_rollout is None
+
+
+@pytest.mark.asyncio
+async def test_recorded_mose3_works_before_marking_stages_and_supplies_apply(
+    prepared_mose3,
+    monkeypatch,
+    robot,  # noqa: F811
+):
+    import gzip
+    import struct
+
+    from lerobot.overlays import adapters
+    from lerobot.policies.flash import live_tracking
+    from lerobot.policies.flash.demo_document import save_document
+    from lerobot.policies.flash.mose3_recording import track_recording
+    from tests.policies.flash.test_mose3_execution import IdentityImageModel, MaskAdapter
+
+    ds, doc = prepared_mose3
+    doc.keyframes = []
+    doc.reference_frame = 1
+    doc = save_document(ds, 0, doc)
+    monkeypatch.setattr(flash_editor, "_dataset", lambda _: ds)
+    # A completed camera recording still has metadata in the editor.
+    monkeypatch.setattr(flash_editor, "_recording", {"id": "last"})
+    setup = flash_editor._read_settings()
+    model = IdentityImageModel()
+    monkeypatch.setattr(live_tracking, "load_tracking_model", lambda *_: model)
+    monkeypatch.setattr(adapters, "Sam3TrackByDetectionAdapter", lambda **_: MaskAdapter())
+    recording, status = flash_editor._tracking_result(ds, 0, doc, setup)
+    assert status["state"] == "none"
+    job = recording.folder / "jobs" / recording.identity
+    track_recording(ds, 0, doc, job, setup.pipeline_settings, "sensor", "rgbd")
+    assert [n for n, _ in model.calls] == [1, 4]
+    ready = await flash_editor.tracking("fixture", frame=1)
+    assert ready["state"] == "complete" and ready["tracking_method"] == "mose3"
+    frames = await flash_editor.display_frames("fixture", start=0, count=5, scene=False)
+    rows = json.loads(gzip.decompress(frames.body))
+    assert rows[0] is None and rows[1] == ready["frame_result"]
+    anchors = rows[1]["objects"]["object_1"]["anchors"]
+    assert anchors and all(a.get("camera_pose") for a in anchors)
+    scene = await flash_editor.display_frames("fixture", start=1, count=1, scene=True)
+    packet = gzip.decompress(scene.body[4:])
+    size = struct.unpack("<I", packet[:4])[0]
+    assert json.loads(packet[4 : 4 + size])["objects"] == rows[1]["objects"]
+    from lerobot.policies.flash.demo_document import DemoKeyframe
+
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(1, 5)]
+    doc = save_document(ds, 0, doc)
+    saved = await flash_editor.track(
+        flash_editor.TrackDemo(dataset_id="fixture", episode=0, revision=doc.revision, ensure_current=True)
+    )
+    assert saved["result_id"] == ready["result_id"] and saved["state"] == "complete"
+    result = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="mose3"))
+    folder = flash_editor.EDITOR_DIR / "plans" / result["plan"]
+    plan = json.loads((folder / "plan.json").read_text())
+    tracker = make_tracker(plan, folder, lambda: None)
+    try:
+        assert not tracker.model.calls
+        assert (
+            plan["demo_poses"]["1"]["object_1"]
+            == recording.read(next(iter(recording.keys)))["frames"][0]["motion"]["pose"]
+        )
+        assert json.loads((recording.folder.parent / "latest.json").read_text()) == {
+            "directory": "surface-original"
+        }
+        robot.connect.assert_not_called()
+    finally:
+        tracker.close()

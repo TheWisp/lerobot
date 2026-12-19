@@ -8,7 +8,6 @@ RGB-D fits and metric model predictions retain distinct evidence labels.
 import hashlib
 import json
 import time
-from itertools import islice
 from pathlib import Path
 
 import numpy as np
@@ -16,14 +15,21 @@ import numpy as np
 from .appearance import Sam3MaskSource
 from .demo_execution import compile_actions, required_references, validate_demo
 from .demo_preview import demo_stages
-from .demo_tracking import DemoFrames
-from .mose3_recorded_depth import RECORDED_DEPTH_VERSION, save_recorded_bundle
+from .mose3_recorded_depth import RECORDED_DEPTH_VERSION
+from .mose3_recording import (
+    MASK_VERSION,
+    RECORDING_VERSION,
+    SAMPLE_VERSION,
+    RecordedRange,
+    Recording,
+    reference_bundle,
+)
 from .mose3_session import MODEL_REVISION
 from .pipeline_version import MOSE3_PIPELINE_VERSION
 from .tracking_graph import tracking_graph
 
 # Independent of recorded surface results and the execution plan schema.
-MOSE3_EXECUTION_VERSION = 9
+MOSE3_EXECUTION_VERSION = 10
 
 
 def execution_protocol():
@@ -31,6 +37,9 @@ def execution_protocol():
         "version": MOSE3_EXECUTION_VERSION,
         "model_revision": MODEL_REVISION,
         "depth_protocol": RECORDED_DEPTH_VERSION,
+        "recording": RECORDING_VERSION,
+        "masks": MASK_VERSION,
+        "sampling": SAMPLE_VERSION,
     }
 
 
@@ -40,50 +49,15 @@ def compile_mose3_demo(
     model = validate_demo(dataset, document, robot, camera_name)
     directory = Path(directory)
     references, stages = {}, []
-    motion = {}
+    digest = None
+    relative = "references/author.npz"
     for index, stage in enumerate(demo_stages(document)):
         if stage["reference"] == "world":
             continue
         if document.reference_frame > stage["start"]:
             raise ValueError("Choose an object reference image before the first object-relative stage")
-        # Recorded preparation can use eight views. Keep the author's visible
-        # image and chronological context through the entry, including occlusion.
-        frame_ids = np.unique(np.linspace(document.reference_frame, stage["start"], 8).astype(int))
-        frames = [
-            next(iter(DemoFrames(dataset, episode, document.model_copy(update={"reference_frame": int(i)}))))
-            for i in frame_ids
-        ]
-        recorded = DemoFrames(dataset, episode, document)
-        recorded.require_depth_source(depth_source)
-        frame = frames[0]
-        if depth_source == "sensor" and not np.any(
-            np.isfinite(frame.metric_depth()) & (frame.metric_depth() > 0)
-        ):
-            raise ValueError(f"Stage {index + 1} has no recorded depth")
-        relative = f"references/{index:04d}.npz"
-        bundle = directory / relative
-        bundle.parent.mkdir(parents=True, exist_ok=True)
-        save_recorded_bundle(bundle, frame_ids, frames, recorded.stereo_geometry)
-        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
-        # Share each recorded window across all stages that refer to it. The
-        # author view and up to seven subsequent samples fit one model call.
-        if closed_loop and stage["start"] not in motion:
-            chunks = motion[stage["start"]] = []
-            samples = iter(
-                DemoFrames(
-                    dataset, episode, document.model_copy(update={"reference_frame": stage["start"] + 1})
-                )
-            )
-            for begin in range(stage["start"] + 1, stage["end"] + 1, 7):
-                batch = list(islice(samples, min(7, stage["end"] + 1 - begin)))
-                path = bundle.parent / f"motion-{begin:06d}.npz"
-                save_recorded_bundle(path, [f.frame_id for f in batch], batch, recorded.stereo_geometry)
-                chunks.append(
-                    {
-                        "bundle": str(path.relative_to(directory)),
-                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-                    }
-                )
+        if digest is None:
+            digest = reference_bundle(dataset, episode, document, directory / relative, depth_source)
         context = {
             "execution_protocol": execution_protocol(),
             "document_revision": document.revision,
@@ -98,7 +72,7 @@ def compile_mose3_demo(
         }
         key = hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
         context["reference_key"] = key
-        stages.append({"bundle": relative, "context": context, "motion": motion.get(stage["start"], [])})
+        stages.append({"bundle": relative, "context": context})
         references[stage["start"], stage["reference"]] = {
             "pose": np.eye(4),
             "status": "pending_mose3",
@@ -114,6 +88,11 @@ def compile_mose3_demo(
         references,
         {
             "tracking_method": "mose3",
+            "recording": {
+                "root": str(dataset.root),
+                "episode": episode,
+                "length": dataset.episode_rows(episode)[1],
+            },
             "closed_loop": closed_loop,
             "pipeline_version": MOSE3_PIPELINE_VERSION,
             "tracking_protocol": execution_protocol(),
@@ -133,8 +112,6 @@ def validate_references(plan, directory):
     if actual != expected:
         raise ValueError("MoSE3 stage references do not match the prepared actions")
     bundles = {s["bundle"]: s["context"]["bundle_sha256"] for s in plan["stages"]}
-    for stage in plan["stages"]:
-        bundles.update({part["bundle"]: part["sha256"] for part in stage["motion"]})
     for bundle, digest in bundles.items():
         path = Path(directory) / bundle
         if not path.is_relative_to(Path(directory)) or ".." in path.parts:
@@ -212,7 +189,7 @@ class MoSE3RunTracker:
             ),
         )
 
-    def _stage_session(self, stage):
+    def _stage_session(self, stage, reference_mask):
         from .mose3_demo_session import MoSE3DemoSession
 
         self._select_stage_object(stage)
@@ -228,6 +205,7 @@ class MoSE3RunTracker:
                 prepare_bundle=self.prepare_bundle,
                 context_strategy=self.strategy,
                 window_images=self.window_images,
+                reference_mask=reference_mask,
             )
             if (
                 self.graph.needs("reference_geometry")
@@ -245,150 +223,20 @@ class MoSE3RunTracker:
                 "Choose an initial object reference where the object is visible with depth."
             ) from exc
 
-    def _recorded_predictions(self, session, stage):
-        """Yield one prediction per recorded sample, keeping at most eight views on device."""
-        import torch
-
-        from .observations import RGBDFrame
-
-        paths = [stage["bundle"], *(part["bundle"] for part in stage["motion"])]
-        for batch, path in enumerate(paths):
-            with np.load(self.prepare_bundle(self.directory / path), allow_pickle=False) as stored:
-                ids = stored["frame_ids"].tolist()
-                rgb, depth, intrinsics = stored["rgb"], stored["depth"], stored["intrinsics"]
-            images = [session.full_image(session.tensor(image).permute(2, 0, 1) / 255) for image in rgb]
-            if batch:
-                images.insert(0, session.full_image(session.demo_rgb))
-            with torch.autocast(
-                session.device.type, dtype=torch.bfloat16, enabled=session.device.type == "cuda"
-            ):
-                output = self.model(torch.stack(images)[None], query_frame_idx=0)
-            for i in range(0 if batch else len(ids) - 1, len(ids)):
-                frame = RGBDFrame(
-                    ids[i],
-                    rgb[i],
-                    depth[i],
-                    intrinsics,
-                    1.0,
-                    np.eye(4),
-                    float(ids[i]),
-                    float(ids[i]),
-                    "demo-preview",
-                )
-                # The geometry helpers compare the first and last prediction.
-                # Slice views of this batch instead of running the model per sample.
-                end = i + 2 if batch else i + 1
-                yield (
-                    frame,
-                    ids,
-                    {
-                        "track_focal": output["track_focal"],
-                        **{
-                            k: output[k][:, :end]
-                            for k in ("tracks_local", "tracks_pix_norm", "visibility_logits")
-                        },
-                    },
-                )
-            del output, images
-
-    def _recorded_motion(self, session, entry, ids, output):
-        import torch
-
-        from .mose3_demo_session import MODEL_SIZE
-        from .mose3_geometry import measured_motion, pose_disagreement, tracked_pixels
-        from .mose3_metric_motion import metric_prediction
-        from .mose3_prediction import sample
-
-        scale = session.tensor(np.asarray(session.demo.rgb.shape[1::-1]) / MODEL_SIZE)
-        query = (session.queries + 0.5) / scale - 0.5
-        predicted_pose, predicted_ok, predicted_count, predicted_error = metric_prediction(
-            output,
-            query,
-            session.xyz,
-            session.depth_valid,
-            session.k,
-            session.demo.rgb.shape[1::-1],
-            session.config,
-        )
-        xy, self_error = tracked_pixels(output, query)
-        xy = (xy + 0.5) * scale - 0.5
-        visibility = sample(output["visibility_logits"][0, -1, ..., None], query)[:, 0] > 0
-        measured_pose = torch.eye(4, device=session.device)
-        measured_ok = torch.tensor(False, device=session.device)
-        measured_count = valid_count = torch.tensor(0, device=session.device)
-        measured_error = torch.tensor(float("nan"), device=session.device)
-        if self.graph.needs("rigid_fit"):
-            entry_mask = self.mask_source.masks(entry).get("object", np.zeros(entry.depth.shape, bool))
-            measured_pose, measured_ok, measured_count, measured_error, valid_count = measured_motion(
-                session.xyz,
-                session.depth_valid,
-                xy,
-                visibility,
-                session.tensor(entry.metric_depth()),
-                session.tensor(entry_mask),
-                session.k,
-                session.config,
-            )
-        difference_m, difference_deg = pose_disagreement(measured_pose, predicted_pose)
-        pose = torch.where(measured_ok, measured_pose, predicted_pose)
-        values = (
-            torch.stack(
-                (
-                    measured_ok.float(),
-                    predicted_ok.float(),
-                    measured_count.float(),
-                    measured_error,
-                    predicted_count.float(),
-                    predicted_error,
-                    valid_count.float(),
-                    session.depth_valid.sum().float(),
-                    self_error.nanmedian(),
-                    difference_m,
-                    difference_deg,
-                )
-            )
-            .cpu()
-            .tolist()
-        )
-        (
-            measured,
-            predicted,
-            count,
-            error,
-            pred_count,
-            pred_error,
-            support,
-            initial_support,
-            pixel_error,
-            distance,
-            angle,
-        ) = values
-        if not (measured or predicted):
-            return None
-        source = "external_depth" if measured else "metric_prediction"
-        return {
-            "pose": pose.cpu().tolist(),
-            "source": source,
-            "depth_source": self.plan["depth_source"],
-            "input_frame_ids": ids,
-            "inliers": int(count if measured else pred_count),
-            "median_error_m": (error if measured else pred_error),
-            "visible_depth_points": int(support),
-            "initial_metric_support": int(initial_support),
-            "depth_inlier_ratio": count / initial_support if initial_support else 0.0,
-            "reference_reconstruction_error_px": pixel_error,
-            "estimator_disagreement": {
-                "translation_m": distance if measured and predicted else None,
-                "rotation_deg": angle if measured and predicted else None,
-            },
-        }
-
-    def validate_demo_images(self):
+    def validate_demo_images(self, *, progress=None):
         """Resolve recorded motion before constructing the motor execution plan."""
         import torch
 
-        from .demo_document import atomic_json
+        from .demo_document import DemoDocument, atomic_json
+        from .tracking_graph import pose_mode_from_options
 
+        recording = Recording(
+            **self.plan["recording"],
+            document=DemoDocument.model_validate(self.plan["document"]),
+            settings=self.plan["settings"],
+            mode=pose_mode_from_options(self.plan),
+            depth_source=self.plan["depth_source"],
+        )
         demo_poses = self.plan["demo_poses"] = {}
         with torch.inference_mode():
             for stage in self.plan["stages"]:
@@ -396,12 +244,19 @@ class MoSE3RunTracker:
                 role = context["stage"]["reference"]
                 name = context["stage"]["name"]
                 print(f"Preparing demo reference for {name}…", flush=True)
+                start = context["entry_frame"]
+                span = RecordedRange(role, start, context["stage"]["end"])
+                saved = recording.read(span)
+                if not self.plan["closed_loop"] and saved is None:
+                    span = RecordedRange(role, start, start)
+                    saved = recording.read(span)
+                masks = recording.read_masks(span) if saved is None else None
                 if role not in self.sessions:
-                    self.sessions[role] = self._stage_session(stage)
-                else:
-                    # The worker shares one SAM adapter. Restore this object's
-                    # prompt and author-frame seed after another object's stage.
+                    self.sessions[role] = self._stage_session(stage, recording.mask(saved or masks))
+                elif saved is None and masks is None and self.graph.needs("current_mask"):
+                    # A revisited stage starts a fresh SAM sequence at the author frame.
                     self._select_stage_object(stage)
+                    self.sessions[role].mask_source = self.mask_source
                     self.mask_source.masks(self.sessions[role].demo)
                 session = self.sessions[role]
                 from .live_surface_io import image_snapshot
@@ -417,22 +272,21 @@ class MoSE3RunTracker:
                 )
                 if not self.graph.needs("metric_motion"):
                     continue
-                for frame, ids, prediction in self._recorded_predictions(session, stage):
-                    motion = self._recorded_motion(session, frame, ids, prediction)
-                    del prediction
-                    poses = demo_poses.setdefault(str(frame.frame_id), {})
+
+                def report(done, name=name, total=span.end - span.start + 1):
+                    progress(f"Tracking recorded {name} · {done}/{total} frames")
+
+                track = saved or recording.track(session, span, report if progress else None, masks=masks)
+                end = span.end if self.plan["closed_loop"] else start
+                for frame_id in range(start, end + 1):
+                    poses = demo_poses.setdefault(str(frame_id), {})
+                    motion = track["frames"][frame_id - start]["motion"]
+                    if frame_id == start:
+                        if motion is None:
+                            raise ValueError(f"MoSE3 could not resolve {name} at demo frame {start}")
+                        stage["demo_motion"] = motion
                     if motion is not None:
                         poses[role] = motion["pose"]
-                    if frame.frame_id == context["entry_frame"]:
-                        if motion is None:
-                            raise ValueError(
-                                f"MoSE3 could not resolve {context['stage']['name']} at demo frame {frame.frame_id}"
-                            )
-                        stage["demo_motion"] = motion
-                    if stage["motion"] and frame.frame_id == ids[-1]:
-                        done = frame.frame_id - context["entry_frame"] + 1
-                        total = context["stage"]["end"] - context["entry_frame"] + 1
-                        print(f"Tracking demo {name} · {done}/{total} frames", flush=True)
                 pose_data = stage["demo_motion"]["pose"]
                 reference_from_camera = np.linalg.inv(pose_data)
                 update = {

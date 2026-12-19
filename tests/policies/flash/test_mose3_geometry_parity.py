@@ -116,6 +116,12 @@ def test_recorded_depth_uses_selected_provider_and_reuses_captures_across_stages
     with np.load(selected) as stored:
         assert str(stored["depth_source"]) == "lingbot"
         np.testing.assert_allclose(stored["depth"], 2.0)
+    in_memory = prepare_depth_bundle(
+        bundle, Depth(), "lingbot", cache_root=tmp_path / "cache", in_memory=True
+    )
+    with np.load(selected) as stored:
+        for key in ("rgb", "frame_ids", "depth", "intrinsics"):
+            np.testing.assert_array_equal(in_memory[key], stored[key])
     assert len(calls) == 2
     # A different stage/document bundle selects the same recorded capture.
     next_bundle = tmp_path / "other-stage.npz"

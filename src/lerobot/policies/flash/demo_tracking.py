@@ -97,7 +97,10 @@ class DemoFrames:
             raise ValueError("This demo has no stereo IR inputs. Record a new demo with stereo enabled.")
 
     def __iter__(self):
-        for index in range(self.document.reference_frame, self.length):
+        return self.frames_at(range(self.document.reference_frame, self.length))
+
+    def frames_at(self, indices):
+        for index in indices:
             row = self.dataset[self.first + index]
             rgb = (
                 np.rint(row[self.document.camera].numpy().transpose(1, 2, 0) * 255)
@@ -273,14 +276,23 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--settings", type=Path)
     parser.add_argument("--depth-source", default="sensor")
+    parser.add_argument("--mose3-pose-mode", choices=("native", "model", "rgbd"))
     args = parser.parse_args()
     dataset = LeRobotDataset(args.root.name, root=args.root)
     document, _ = load_document(dataset, args.episode)
-    if document.revision != args.revision:
+    # MoSE3 verifies the exact object selections and frame ranges in its job key.
+    if not args.mose3_pose_mode and document.revision != args.revision:
         raise ValueError("The demo changed before processing started; process the current edit")
     import json
 
     settings = json.loads(args.settings.read_text()) if args.settings else None
+    if args.mose3_pose_mode:
+        from .mose3_recording import track_recording
+
+        track_recording(
+            dataset, args.episode, document, args.output, settings, args.depth_source, args.mose3_pose_mode
+        )
+        return
     track_demo(
         dataset, args.episode, document, args.output, settings=settings, depth_source=args.depth_source
     )
