@@ -46,15 +46,11 @@ Opening FLASH does not start the camera or run a demo.
 
 ### Adding a control
 
-Give the control a stable form `name` or `id`. Its enclosing panel selects
-storage with `data-preferences="auto"` for server preferences or
-`data-preferences="view"` for browser preferences. Both handle controls
-added after page load. There is no list of settings to update.
-
-Setup and live configuration controls use the same form reader with a
-`name` matching the validated configuration path. The settings dialog saves
-on **Save setup**. The live toolbar saves on change. Keep commands and
-temporary inputs outside preference panels. Restoring values fires no events.
+Give the control a stable `name` or `id` inside an existing preference panel.
+Use `data-preferences="view"` for browser preferences or `data-preferences="auto"`
+for server preferences. The [FLASH settings skill](../../../../.agents/skills/flash-settings/SKILL.md)
+shows how to add a toggle, a control option or a validated setup field and
+verify that the saved value takes effect after reload.
 
 ## Demo execution
 
