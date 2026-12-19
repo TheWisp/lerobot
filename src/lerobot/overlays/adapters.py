@@ -626,6 +626,35 @@ class Sam3TrackByDetectionAdapter(ConceptMaskAdapter):
         # lets _detect_many skip the text encoder entirely on seed/recover.
         self._text_cache: dict[str, tuple] = {}
 
+    def independent_track(self, frame_features):
+        """Share loaded models, but start an independent prompt and video history."""
+        from copy import copy
+
+        track = copy(self)
+        track._init_click_state()
+        track._restart_tracking()
+        track._signs = {}
+        track._frame_features = frame_features
+        return track
+
+    def _advance(self, session, frame, pv):
+        # Live already runs all objects in one session. Independent recorded
+        # sessions can reuse the tracker encoder on the same immutable RGB array.
+        shared = getattr(self, "_frame_features", None)
+        if shared is None:
+            return self.trk(inference_session=session, frame=pv)
+        rgb = frame.numpy()
+        # Passing frame keeps SAM in streaming mode, including its memory selection.
+        index = session.num_frames
+        if shared.get("rgb") is rgb:
+            session.cache.cache_vision_features(index, shared["features"])
+        output = self.trk(inference_session=session, frame=pv)
+        if shared.get("rgb") is not rgb:
+            features = session.cache.get_vision_features(index)
+            if features is not None:
+                shared.update(rgb=rgb, features=features)
+        return output
+
     def set_control(self, control: dict) -> None:
         super().set_control(control)
         if "detection_correction" not in control:
@@ -1383,7 +1412,7 @@ class Sam3TrackByDetectionAdapter(ConceptMaskAdapter):
         else:
             try:
                 with torch.inference_mode():
-                    out = self.trk(inference_session=track["session"], frame=pv)
+                    out = self._advance(track["session"], frame_rgb, pv)
             except Exception as e:
                 # The tracker can degrade mid-stream (e.g. after a re-seed) and throw
                 # "maskmem_features ... empty"; drop the session so the next frame

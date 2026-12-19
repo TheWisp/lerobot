@@ -76,8 +76,19 @@ def measured_motion(reference_xyz, reference_valid, xy, visibility, depth, mask,
     require at least half of its initially valid correspondences as inliers.
     Returns device tensors; callers batch their diagnostic readback.
     """
-    xyz, depth_valid = depth_points(depth, mask, xy, intrinsics)
-    valid = reference_valid & depth_valid & visibility & torch.isfinite(xy).all(1)
+    xyz, valid = measured_points(xy, visibility, depth, mask, intrinsics)
+    return measured_motion_from_points(reference_xyz, reference_valid, xyz, valid, config)
+
+
+def measured_points(xy, visibility, depth, mask, intrinsics):
+    """Gather the current camera points before discarding the image and depth map."""
+    xyz, valid = depth_points(depth, mask, xy, intrinsics)
+    return xyz, valid & visibility & torch.isfinite(xy).all(1)
+
+
+def measured_motion_from_points(reference_xyz, reference_valid, xyz, valid, config):
+    """Fit the observed point pairs after sampling the current depth image."""
+    valid = reference_valid & valid
     pose, ok, count, error = rigid_fit(
         reference_xyz,
         xyz,

@@ -75,6 +75,7 @@ class DemoFrames:
         features = dataset.meta.features
         camera = features[document.camera]
         self.depth_key, self.intrinsics, self.shape = recorded_rgbd(features, document.camera)
+        self.video_keys = {document.camera, self.depth_key}
         self.scale = METRES_PER_UNIT[dataset.depth_output_unit]
         self.stereo = camera.get("info", {}).get("stereo")
         self.stereo_geometry = None
@@ -88,7 +89,10 @@ class DemoFrames:
             for field in ("left_feature", "right_feature", "capture_time_feature", "sequence_feature"):
                 if self.stereo[field] not in features:
                     raise ValueError(f"Missing recorded stereo channel: {self.stereo[field]}")
-            self.capture_origin = int(dataset[self.first][self.stereo["capture_time_feature"]].item())
+            self.video_keys.update(self.stereo[k] for k in ("left_feature", "right_feature"))
+            self.capture_origin = int(
+                dataset.get_raw_item(self.first)[self.stereo["capture_time_feature"]].item()
+            )
 
     def require_depth_source(self, source):
         from .depth_enhancement import needs_stereo_pair
@@ -101,7 +105,7 @@ class DemoFrames:
 
     def frames_at(self, indices):
         for index in indices:
-            row = self.dataset[self.first + index]
+            row = self.dataset.get_item(self.first + index, video_keys=self.video_keys)
             rgb = (
                 np.rint(row[self.document.camera].numpy().transpose(1, 2, 0) * 255)
                 .clip(0, 255)

@@ -415,7 +415,7 @@ class DatasetReader:
             futures = [pool.submit(_decode_single, k, ts) for k, ts in items]
             return dict(f.result() for f in futures)
 
-    def get_item(self, idx) -> dict:
+    def get_item(self, idx, *, video_keys: set[str] | None = None) -> dict:
         """Core __getitem__ logic. Assumes hf_dataset is loaded.
 
         ``idx`` is a *relative* index into the (possibly episode-filtered)
@@ -440,6 +440,8 @@ class DatasetReader:
         if len(self._meta.video_keys) > 0 and self._decode_videos:
             current_ts = item["timestamp"].item()
             query_timestamps = self._get_query_timestamps(current_ts, query_indices)
+            if video_keys is not None:
+                query_timestamps = {k: ts for k, ts in query_timestamps.items() if k in video_keys}
             video_frames = self._query_videos(query_timestamps, ep_idx)
             item = {**video_frames, **item}
 
@@ -458,7 +460,7 @@ class DatasetReader:
 
         if self._image_transforms is not None:
             for cam in self._meta.camera_keys:
-                if cam in self._meta.depth_keys:
+                if cam in self._meta.depth_keys or cam not in item:
                     continue
                 item[cam] = self._image_transforms(item[cam])
 
