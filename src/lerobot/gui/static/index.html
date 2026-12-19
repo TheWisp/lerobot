@@ -464,7 +464,7 @@
                 <button type="button" id="flash-editor-live" class="flash-demo-nav" onclick="selectFlashEditorLive()" aria-current="page"><span class="flash-demo-live-dot"></span>Live</button>
                 <div id="flash-editor-demo-section" class="flash-editor-library-section"><div class="flash-demo-list-heading">Demos</div>
                     <div id="flash-editor-demos" class="flash-editor-library-list" aria-label="Demos"></div></div>
-                <div id="flash-editor-library-divider" class="section-resize-handle" role="separator" aria-label="Resize demos and rollouts" aria-orientation="horizontal" tabindex="0"></div>
+                <div id="flash-editor-library-divider" data-key="flash-editor-demo-section-height" class="section-resize-handle" role="separator" aria-label="Resize demos and rollouts" aria-orientation="horizontal" tabindex="0"></div>
                 <div class="flash-editor-library-section"><div class="flash-demo-list-heading">Rollouts</div>
                     <div id="flash-editor-rollouts" class="flash-editor-library-list" aria-label="Rollouts"></div></div>
             </aside>
@@ -487,16 +487,17 @@
                     <div id="flash-editor-apply-actions" class="flash-editor-actions">
                         <details id="flash-editor-control-options" onkeydown="if(event.key==='Escape'){this.open=false;this.firstElementChild.focus()}">
                             <summary>Control options</summary>
-                            <div id="flash-editor-control-panel">
+                            <div id="flash-editor-control-panel" data-preferences="auto">
                                 <label title="When on, the robot adjusts its path as the object moves. When off, it uses the object’s position and orientation at the start of each stage.">
-                                    <input id="flash-editor-closed-loop" type="checkbox" autocomplete="off" onchange="changeFlashControlMode()"> Closed loop
+                                    <input id="flash-editor-closed-loop" name="closed_loop" type="checkbox" autocomplete="off" disabled onchange="changeFlashControlMode()"> Closed loop
                                 </label>
                                 <label title="With closed loop on, spread each correction over the next few commands instead of applying it all at once.">
-                                    <input id="flash-editor-smoothing" type="checkbox" autocomplete="off" checked disabled> Smoothing
+                                    <input id="flash-editor-smoothing" name="smoothing" type="checkbox" autocomplete="off" checked disabled> Smoothing
                                 </label>
-                                <label title="How many commands to plan ahead. Clear to use the saved queue size.">
-                                    Action queue <input id="flash-editor-control-queue" type="number" min="2" step="1" autocomplete="off">
+                                <label title="Remember this override for future runs. Clear it to use the queue size in Settings.">
+                                    Action queue <input id="flash-editor-control-queue" name="queue_actions" type="number" min="2" step="1" autocomplete="off" disabled>
                                 </label>
+                                <small id="flash-editor-control-status" role="status">Changes save automatically</small>
                             </div>
                         </details>
                         <button id="flash-editor-apply" onclick="applyFlashDemo()">Apply to robot</button>
@@ -530,14 +531,14 @@
                                 </div>
                             </details>
                         </div>
-                        <div id="flash-live-tracking-controls" class="flash-experiment-tools" aria-label="Tracking options">
-                            <label id="flash-live-matching-control">2D matching <select id="flash-live-matching" onchange="setFlashLiveGeometry()"><option value="lk">LK</option><option value="ufm">UFM</option></select></label>
-                            <label id="flash-live-assistance-control" hidden>Pose processing <select id="flash-live-depth-assistance" aria-label="MoSE3 pose processing" onchange="setFlashLiveGeometry()"><option value="native" title="RGB images → MoSE3 predictions. Segmentation only selects the object. No depth, metric fit or robot pose.">MoSE3 only</option><option value="model" title="Initial sensor depth sets metres. Fit one rigid object motion from MoSE3's predicted 3D tracks. No ongoing depth or segmentation.">MoSE3 + robot scale</option><option value="rgbd" title="Fit tracked pixels using current depth and segmentation. If that fit fails, use labelled model motion at the initial depth scale.">MoSE3 + RGB-D fit</option></select><span id="flash-live-assistance-status" role="status"></span></label>
-                            <span id="flash-live-initial-depth" hidden title="Recorded initial sensor depth converts model coordinates to metres. No ongoing depth inference.">Initial depth: Sensor</span><label id="flash-live-depth-model-control">Depth source <select id="flash-live-geometry-source" onchange="setFlashLiveGeometry()"><option value="sensor">Sensor</option><option value="foundation_stereo">FoundationStereo</option><option value="lingbot">LingBot</option><option value="lite_any_stereo_v2_s">Lite stereo S</option><option value="lite_any_stereo_v2_m">Lite stereo M</option><option value="lite_any_stereo_v2_l">Lite stereo L</option><option value="lite_any_stereo_v2">Lite stereo H</option></select></label>
-                            <label id="flash-live-window-control" hidden>Input images <select id="flash-live-mose3-window" onchange="setFlashLiveGeometry()"><option value="4">4 frames</option><option value="8">8 frames</option></select></label>
-                            <label id="flash-live-memory-control" hidden title="Uses the configured 4 or 8 images. Recent frames uses the original reference and three latest images. Retain last visible frame uses the original, last confidently visible, previous and current images; it may help occlusion but hurt recovery after motion.">Frame strategy <select id="flash-live-context-strategy" onchange="setFlashLiveContextStrategy(this.value)"><option value="recent">Recent</option><option value="visible_memory">Retain visible</option></select><span id="flash-live-memory-status" role="status"></span></label>
+                        <div id="flash-live-tracking-controls" data-preferences="live" onchange="setFlashLiveGeometry()" class="flash-experiment-tools" aria-label="Tracking options">
+                            <label id="flash-live-matching-control">2D matching <select id="flash-live-matching" name="pipeline_settings.shared_matching.backend"><option value="lk">LK</option><option value="ufm">UFM</option></select></label>
+                            <label id="flash-live-assistance-control" hidden>Pose processing <select id="flash-live-depth-assistance" name="mose3_pose_mode" aria-label="MoSE3 pose processing"><option value="native" title="RGB images → MoSE3 predictions. Segmentation only selects the object. No depth, metric fit or robot pose.">MoSE3 only</option><option value="model" title="Initial sensor depth sets metres. Fit one rigid object motion from MoSE3's predicted 3D tracks. No ongoing depth or segmentation.">MoSE3 + robot scale</option><option value="rgbd" title="Fit tracked pixels using current depth and segmentation. If that fit fails, use labelled model motion at the initial depth scale.">MoSE3 + RGB-D fit</option></select><span id="flash-live-assistance-status" role="status"></span></label>
+                            <span id="flash-live-initial-depth" hidden title="Recorded initial sensor depth converts model coordinates to metres. No ongoing depth inference.">Initial depth: Sensor</span><label id="flash-live-depth-model-control">Depth source <select id="flash-live-geometry-source" name="depth_source"><option value="sensor">Sensor</option><option value="foundation_stereo">FoundationStereo</option><option value="lingbot">LingBot</option><option value="lite_any_stereo_v2_s">Lite stereo S</option><option value="lite_any_stereo_v2_m">Lite stereo M</option><option value="lite_any_stereo_v2_l">Lite stereo L</option><option value="lite_any_stereo_v2">Lite stereo H</option></select></label>
+                            <label id="flash-live-window-control" hidden>Input images <select id="flash-live-mose3-window" data-type="number" name="mose3_window_images"><option value="4">4 frames</option><option value="8">8 frames</option></select></label>
+                            <label id="flash-live-memory-control" hidden title="Uses the configured 4 or 8 images. Recent frames uses the original reference and three latest images. Retain last visible frame uses the original, last confidently visible, previous and current images; it may help occlusion but hurt recovery after motion.">Frame strategy <select id="flash-live-context-strategy" name="retain_visible_frame" onchange="event.stopPropagation();setFlashLiveContextStrategy(this.value)"><option value="recent" data-value="false">Recent</option><option value="visible_memory" data-value="true">Retain visible</option></select><span id="flash-live-memory-status" role="status"></span></label>
                         </div>
-                        <div class="flash-experiment-tools flash-viewer-toolbar">
+                        <div class="flash-experiment-tools flash-viewer-toolbar" data-preferences="view">
                             <div id="flash-live-view-mode" class="flash-group-modes" data-mode="2d" role="group" aria-label="Viewer mode"><button type="button" data-mode="2d" aria-pressed="true" onclick="setFlashLiveView('2d')">2D</button><button type="button" data-mode="3d" aria-pressed="false" onclick="setFlashLiveView('3d')">3D</button><button type="button" data-mode="depth" aria-pressed="false" onclick="setFlashLiveView('depth')">Depth</button></div>
                             <label id="flash-live-pose-source-control" hidden title="Compare the selected pose processing with unchanged MoSE3 output. This display choice does not change robot targets.">Display <select id="flash-live-pose-source" aria-label="Point pose source" onchange="setFlashPoseSource(this.value)"><option value="rgbd">Depth-assisted pose</option><option value="prediction">MoSE3 output</option></select></label>
                             <button id="flash-live-camera-view" type="button" onclick="flashLive.viewer?.reset()" hidden>Reset 3D camera</button>
@@ -559,7 +560,7 @@
                             <span id="flash-live-depth-info" class="flash-live-depth-info" hidden></span>
                             <span id="flash-live-resolution-overlay" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span>
                         </div>
-                        <div id="flash-live-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div>
+                        <div id="flash-live-cameras-divider" data-key="flash-editor-cameras-width" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div>
                         <div id="flash-live-cameras" aria-label="Other cameras in this rollout" hidden></div>
                         </div>
                         <div class="flash-live-history flash-viewer-transport" id="flash-live-playback" hidden>
@@ -577,7 +578,7 @@
                             <aside id="flash-editor-match-reference" aria-label="Demo stage preview" hidden>
                                 <header id="flash-editor-match-drag" title="Move the reference widget; use arrow keys when focused" tabindex="0" aria-label="Move reference widget">
                                     <span id="flash-editor-match-heading">Demo reference</span>
-                                    <button id="flash-editor-match-dense" type="button" onclick="FlashStagePreview.toggleDensePoints()" aria-pressed="false" hidden class="flash-preview-icon" aria-label="Show all object queries" title="Show all object queries"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="19" cy="5" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="19" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="19" cy="19" r="1"/></svg></button>
+                                    <button id="flash-editor-match-dense" data-preferences="view" type="button" onclick="FlashStagePreview.toggleDensePoints()" aria-pressed="false" hidden class="flash-preview-icon" aria-label="Show all object queries" title="Show all object queries"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="19" cy="5" r="1"/><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="19" r="1"/><circle cx="12" cy="19" r="1"/><circle cx="19" cy="19" r="1"/></svg></button>
                                     <button id="flash-editor-match-debug" type="button" onclick="FlashStagePreview.toggleDebug()" aria-pressed="false" aria-controls="flash-editor-match-inputs" hidden class="flash-preview-icon" aria-label="Debug model inputs" title="Debug model inputs"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14M15 5v14"/></svg></button>
                                     <button id="flash-editor-match-home" type="button" onclick="FlashStagePreview.reference()" class="flash-preview-icon" aria-label="Return to matching reference" title="Return to matching reference"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></button>
                                     <button id="flash-editor-match-pin" type="button" onclick="FlashStagePreview.pin()" aria-pressed="false" class="flash-preview-icon" aria-label="Pin reference preview" title="Pin reference preview"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 3h6l-1 7 4 4v2H6v-2l4-4-1-7ZM12 16v5"/></svg></button>
@@ -589,7 +590,7 @@
                                     <button id="flash-editor-match-play" type="button" onclick="FlashStagePreview.play()" class="flash-preview-icon" aria-label="Play demo stage" title="Play demo stage"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="preview-play-icon" d="m8 5 11 7-11 7Z"/><g class="preview-pause-icon"><path d="M8 5v14M16 5v14"/></g></svg></button>
                                     <input id="flash-editor-match-position" type="range" min="0" max="0" value="0" aria-label="Demo stage frame" oninput="FlashStagePreview.seek(Number(this.value))">
                                     <span id="flash-editor-match-time"></span>
-                                    <button id="flash-editor-match-loop" type="button" onclick="FlashStagePreview.loop()" aria-pressed="false" class="flash-preview-icon" aria-label="Loop demo stage" title="Loop demo stage"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/></svg></button>
+                                    <button id="flash-editor-match-loop" data-preferences="view" type="button" onclick="FlashStagePreview.loop()" aria-pressed="false" class="flash-preview-icon" aria-label="Loop demo stage" title="Loop demo stage"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m17 2 4 4-4 4M3 11V8a2 2 0 0 1 2-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 0 1-2 2H3"/></svg></button>
                                 </div>
                                 <p id="flash-editor-match-caption"></p><p id="flash-editor-match-status" role="status"></p>
                                 <p id="flash-editor-match-playback-status" role="status"></p>
@@ -621,7 +622,7 @@
                     </table>
                     <div id="flash-editor-diagnostics-content"></div>
                 </details>
-                <div id="flash-editor-output-divider" class="section-resize-handle" role="separator" aria-label="Resize output" aria-orientation="horizontal" aria-controls="flash-editor-run-log" tabindex="0" hidden></div>
+                <div id="flash-editor-output-divider" data-key="flash-editor-output-height" class="section-resize-handle" role="separator" aria-label="Resize output" aria-orientation="horizontal" aria-controls="flash-editor-run-log" tabindex="0" hidden></div>
                 <details id="flash-editor-run-log" hidden>
                     <summary>Output</summary>
                     <div class="run-terminal-panel">
@@ -631,8 +632,8 @@
                 </details>
                 <div id="flash-editor-edit-view" hidden>
                     <div class="flash-editor-video-column">
-                        <div class="flash-editor-display-controls flash-experiment-tools flash-viewer-toolbar">
-                            <div class="flash-group-modes" role="group" aria-label="Demo view"><button id="flash-editor-view-2d" aria-pressed="true" onclick="setFlashDemoView('2d')">2D</button><button id="flash-editor-view-3d" aria-pressed="false" onclick="setFlashDemoView('3d')">3D</button><button id="flash-editor-view-depth" aria-pressed="false" onclick="setFlashDemoView('depth')">Depth</button></div>
+                        <div class="flash-editor-display-controls flash-experiment-tools flash-viewer-toolbar" data-preferences="view">
+                            <div id="flash-editor-view" class="flash-group-modes" role="group" data-mode="2d" aria-label="Demo view"><button id="flash-editor-view-2d" data-mode="2d" aria-pressed="true" onclick="setFlashDemoView('2d')">2D</button><button id="flash-editor-view-3d" data-mode="3d" aria-pressed="false" onclick="setFlashDemoView('3d')">3D</button><button id="flash-editor-view-depth" data-mode="depth" aria-pressed="false" onclick="setFlashDemoView('depth')">Depth</button></div>
                             <button id="flash-editor-reset-view" onclick="flashEditor.viewer?.reset()" hidden>Reset 3D camera</button>
                             <label><input id="flash-editor-outline" type="checkbox" checked onchange="drawFlashDemoMarks()"> Mask (2D)</label>
                             <label><input id="flash-editor-surface" type="checkbox" onchange="drawFlashDemoMarks()"> Surface</label>
@@ -641,7 +642,7 @@
                             <div class="flash-group-control">Groups <div id="flash-editor-groups" class="flash-group-modes" data-mode="objects" role="group" aria-label="Demo group display"><button type="button" data-mode="none" aria-pressed="false" onclick="setFlashGroupMode('flash-editor-groups','none')">None</button><button type="button" data-mode="objects" aria-pressed="true" onclick="setFlashGroupMode('flash-editor-groups','objects')">Objects</button><button type="button" data-mode="all" aria-pressed="false" onclick="setFlashGroupMode('flash-editor-groups','all')">All</button></div></div>
                             <label id="flash-editor-trajectory-tools" title="Demonstrated tool path; waypoint times are relative to playback"><input id="flash-editor-trajectory" type="checkbox" checked disabled onchange="drawFlashDemoTrajectory()">Actions</label>
                         </div>
-                        <div class="flash-editor-stage"><div id="flash-editor-image-host" class="flash-viewer-canvas"><canvas id="flash-editor-image" aria-label="Demo image; choose Pick on an object to select its location" onclick="pickFlashDemoObject(event)"></canvas><canvas id="flash-editor-marks"></canvas><div id="flash-editor-scene-host" hidden><canvas id="flash-editor-scene" aria-label="Demo 3D scene" hidden></canvas></div><canvas id="flash-editor-depth" aria-label="Demo processed depth" hidden></canvas><span id="flash-editor-depth-info" hidden></span><span id="flash-editor-resolution" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span></div><div id="flash-editor-cameras-divider" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div><div id="flash-editor-cameras" aria-label="Other cameras in this demo" hidden></div></div>
+                        <div class="flash-editor-stage"><div id="flash-editor-image-host" class="flash-viewer-canvas"><canvas id="flash-editor-image" aria-label="Demo image; choose Pick on an object to select its location" onclick="pickFlashDemoObject(event)"></canvas><canvas id="flash-editor-marks"></canvas><div id="flash-editor-scene-host" hidden><canvas id="flash-editor-scene" aria-label="Demo 3D scene" hidden></canvas></div><canvas id="flash-editor-depth" aria-label="Demo processed depth" hidden></canvas><span id="flash-editor-depth-info" hidden></span><span id="flash-editor-resolution" class="flash-replay-resolution" aria-label="Recorded image resolution" hidden></span></div><div id="flash-editor-cameras-divider" data-key="flash-editor-cameras-width" class="flash-editor-cameras-divider" role="separator" aria-label="Resize the main view and the other cameras" aria-orientation="vertical" tabindex="0" hidden></div><div id="flash-editor-cameras" aria-label="Other cameras in this demo" hidden></div></div>
                         <div id="flash-editor-timeline">
                             <div id="flash-editor-transport" class="flash-viewer-transport">
                                 <button id="flash-editor-play" onclick="playFlashDemo()" disabled>Play</button>
@@ -685,7 +686,7 @@
                         </section>
                         <section><h2>Keyframes <small id="flash-editor-key-count"></small></h2>
                             <div id="flash-editor-current-key"></div>
-                            <div class="flash-editor-playback-scope"><span id="flash-editor-valid-span"></span><label><input id="flash-editor-full-recording" type="checkbox" onchange="updateFlashDemoPlaybackRange()">Full recording</label></div>
+                            <div class="flash-editor-playback-scope" data-preferences="view"><span id="flash-editor-valid-span"></span><label><input id="flash-editor-full-recording" type="checkbox" onchange="updateFlashDemoPlaybackRange()">Full recording</label></div>
                             <div class="training-field-hint">Start reference</div><div id="flash-editor-references" class="flash-group-modes" role="group" aria-label="Keyframe reference"></div>
                             <label class="flash-editor-destination">End reference <select id="flash-editor-end-reference" onchange="flashEditor.endReference=this.value||null;renderFlashEditor()" title="Over the range, smoothly change from the start reference to this one. World ends at the recorded workspace pose."></select></label>
                             <div id="flash-editor-arm-choice" hidden>
@@ -702,49 +703,49 @@
                 </div>
             </main>
         </div>
-        <dialog id="flash-editor-settings-dialog" class="flash-pipeline-settings">
+        <dialog id="flash-editor-settings-dialog" data-preferences="setup" class="flash-pipeline-settings">
             <header><h2>Demo setup</h2><button type="button" aria-label="Close demo settings" onclick="editorElement('settings-dialog').close()">×</button></header>
             <div class="flash-editor-setup-body">
                 <div class="flash-editor-setup-grid">
-                    <label>Robot<select id="flash-editor-robot" aria-label="Demo robot" onchange="checkFlashDemoGeometry()"></select></label>
-                    <label>Teleoperator<select id="flash-editor-teleop" aria-label="Demo teleoperator"></select></label>
-                    <label>Camera<select id="flash-editor-setup-camera" aria-label="Demo setup camera"></select></label>
+                    <label>Robot<select id="flash-editor-robot" name="robot" aria-label="Demo robot" onchange="checkFlashDemoGeometry()"></select></label>
+                    <label>Teleoperator<select id="flash-editor-teleop" name="teleop" aria-label="Demo teleoperator"></select></label>
+                    <label>Camera<select id="flash-editor-setup-camera" name="camera" aria-label="Demo setup camera"></select></label>
                 </div>
                 <p id="flash-editor-geometry" role="status"></p>
                 <div><button type="button" onclick="editFlashDemoProfile('robot')">Robot / cameras…</button> <button type="button" onclick="editFlashDemoProfile('teleop')">Teleoperator…</button></div>
                 <div class="flash-editor-setup-grid">
-                    <label>Tracking method<select id="flash-editor-tracking-method" onchange="updateFlashMoSE3Acceleration()"><option value="surface">Surface tracking</option><option value="mose3">MoSE3 anchors</option></select></label>
-                    <label>Surface matcher<select id="flash-editor-matcher" onchange="flashEditor.settingsForm?.update()"></select></label>
+                    <label>Tracking method<select id="flash-editor-tracking-method" name="live_tracking_method" onchange="updateFlashMoSE3Acceleration()"><option value="surface">Surface tracking</option><option value="mose3">MoSE3 anchors</option></select></label>
+                    <label>Surface matcher<select id="flash-editor-matcher" name="pipeline_settings.config.shape.registration.backend" onchange="flashEditor.settingsForm?.update()"></select></label>
                 </div>
                 <div id="flash-editor-surface-options" hidden>
                     <div class="flash-editor-setup-grid">
-                        <label>Image matching<select id="flash-editor-matching" onchange="flashEditor.settingsForm?.update()"></select></label>
-                        <label>Depth source<select id="flash-editor-depth-source"></select></label>
+                        <label>Image matching<select id="flash-editor-matching" name="pipeline_settings.shared_matching.backend" onchange="flashEditor.settingsForm?.update()"></select></label>
+                        <label>Depth source<select id="flash-editor-depth-source" name="depth_source"></select></label>
                     </div>
                 </div>
                 <section id="flash-editor-execution-settings" aria-label="Demo execution settings">
                     <h3>Execution</h3>
                     <div class="flash-editor-setup-grid">
-                        <label>Action queue size (commands)<input id="flash-editor-queue-actions" type="number" min="2" step="1" required aria-describedby="flash-editor-queue-help"></label>
+                        <label>Action queue size (commands)<input id="flash-editor-queue-actions" name="queue_actions" type="number" min="2" step="1" required aria-describedby="flash-editor-queue-help"></label>
                     </div>
-                    <p id="flash-editor-queue-help">Default: 6 commands (200 ms at 30 Hz). Smaller queues plan less ahead; larger queues give the planner more time to refill. Refills start when half or fewer remain.</p>
+                    <p id="flash-editor-queue-help">The default is 6 commands (200 ms at 30 Hz). Smaller queues plan less ahead. Larger queues give the planner more time to refill. Refills start when half or fewer remain. Clear Action queue in Control options to use this size.</p>
                 </section>
-                <details class="flash-live-depth-processing" hidden>
+                <details class="flash-live-depth-processing" data-preferences="auto" data-group="depth_processing" onchange="controlFlashDepthFilters()" hidden>
                     <summary id="flash-live-depth-summary">Camera depth filters: off</summary>
                     <p id="flash-live-stream-info" class="training-field-hint"></p>
                     <p class="training-field-hint">Off shows aligned sensor depth, including holes. Filters change the depth sent to tracking and the Depth view. Temporal persistence may also fill recent holes.</p>
-                    <label><input id="flash-live-depth-spatial" type="checkbox" onchange="controlFlashDepthFilters()"> Spatial smoothing</label>
-                    <label><input id="flash-live-depth-temporal" type="checkbox" onchange="controlFlashDepthFilters()"> Temporal smoothing / persistence</label>
-                    <label><input id="flash-live-depth-hole-filling" type="checkbox" onchange="controlFlashDepthFilters()"> Fill holes</label>
+                    <label><input id="flash-live-depth-spatial" name="spatial" type="checkbox"> Spatial smoothing</label>
+                    <label><input id="flash-live-depth-temporal" name="temporal" type="checkbox"> Temporal smoothing / persistence</label>
+                    <label><input id="flash-live-depth-hole-filling" name="hole_filling" type="checkbox"> Fill holes</label>
                 </details>
                 <details id="flash-editor-advanced" class="flash-pipeline-form" ontoggle="updateFlashMoSE3Acceleration()">
                     <summary>Advanced tracking settings</summary>
                     <section id="flash-editor-mose3-options" hidden>
                         <h3>MoSE3</h3>
-                        <label class="training-field-label"><input type="checkbox" id="flash-editor-mose3-acceleration" aria-describedby="flash-editor-acceleration-hint" disabled> GPU acceleration</label>
+                        <label class="training-field-label"><input type="checkbox" id="flash-editor-mose3-acceleration" name="mose3_gpu_acceleration" aria-describedby="flash-editor-acceleration-hint" disabled> GPU acceleration</label>
                         <p class="training-field-hint" id="flash-editor-acceleration-hint" role="status"></p>
                     </section>
-                    <form id="flash-editor-settings-form" onsubmit="return false"></form>
+                    <form id="flash-editor-settings-form" data-preferences="pipeline" onsubmit="return false"></form>
                 </details>
                 <p id="flash-editor-settings-status" role="status"></p>
             </div>
@@ -753,7 +754,7 @@
         <div class="layout flash-workspace" id="flash-examples-workspace">
             <div class="sidebar" id="flash-sidebar">
                 <div class="sidebar-header"><h1>FLASH</h1></div>
-                <div id="flash-experiment-sidebar"><div class="flash-experiment-list-heading"><strong>Video examples</strong><button type="button" onclick="loadFlashExperiments()" aria-label="Refresh tracking experiments">↻</button></div><button type="button" id="flash-experiment-rebuild" onclick="rebuildFlashExamples()" title="Reuse unchanged results; benchmark new or changed inputs, settings and code. Existing results stay available.">Rerun all benchmarks</button><label title="Recompute every clip, including unchanged ones. Use this for fresh timing measurements."><input type="checkbox" id="flash-experiment-ignore-cache"> Ignore cache</label><button type="button" id="flash-experiment-cancel" onclick="cancelFlashBenchmarks()" hidden>Cancel rerun</button><progress id="flash-experiment-rebuild-progress" hidden></progress><div id="flash-experiment-rebuild-status" role="status"></div><div id="flash-experiment-report"><button type="button" id="flash-experiment-report-view" onclick="showFlashComparison(true)" aria-pressed="false">View results</button><a id="flash-experiment-report-download" hidden>Download JSON</a></div><details id="flash-experiment-rebuild-errors" hidden><summary>Failures</summary><ul></ul></details><div id="flash-experiment-list">Loading recordings…</div></div>
+                <div id="flash-experiment-sidebar"><div class="flash-experiment-list-heading"><strong>Video examples</strong><button type="button" onclick="loadFlashExperiments()" aria-label="Refresh tracking experiments">↻</button></div><button type="button" id="flash-experiment-rebuild" onclick="rebuildFlashExamples()" title="Reuse unchanged results; benchmark new or changed inputs, settings and code. Existing results stay available.">Rerun all benchmarks</button><label title="Recompute every clip, including unchanged ones. Use this for fresh timing measurements."><input type="checkbox" id="flash-experiment-ignore-cache" data-preferences="view"> Ignore cache</label><button type="button" id="flash-experiment-cancel" onclick="cancelFlashBenchmarks()" hidden>Cancel rerun</button><progress id="flash-experiment-rebuild-progress" hidden></progress><div id="flash-experiment-rebuild-status" role="status"></div><div id="flash-experiment-report"><button type="button" id="flash-experiment-report-view" onclick="showFlashComparison(true)" aria-pressed="false">View results</button><a id="flash-experiment-report-download" hidden>Download JSON</a></div><details id="flash-experiment-rebuild-errors" hidden><summary>Failures</summary><ul></ul></details><div id="flash-experiment-list">Loading recordings…</div></div>
             </div>
             <div class="sidebar-resize-handle"></div>
             <div class="main" id="flash-main">
@@ -761,7 +762,7 @@
                     <h2 id="flash-experiment-title">Video examples</h2>
                     <div id="flash-experiment-detail">Select a recording from the list.</div>
                     <div id="flash-experiment-playback">
-                    <div class="flash-experiment-tools">
+                    <div class="flash-experiment-tools" data-preferences="view">
                         <button type="button" id="flash-experiment-rerun-scene" onclick="rebuildFlashExamples(true)" disabled>Rerun this scene</button>
                         <button type="button" onclick="showFlashPipelineSettings()">Pipeline settings</button>
                         <button type="button" id="flash-experiment-3d-toggle" onclick="toggleFlashExperiment3D()" aria-pressed="false">3D scene</button>
@@ -783,10 +784,10 @@
                         <video id="flash-experiment-video" playsinline preload="auto"></video>
                         <canvas id="flash-experiment-overlay" aria-label="Frame-aligned masks and estimated object poses"></canvas>
                         <canvas id="flash-experiment-scene" hidden aria-label="Rotate and pan the RGB-D scene"></canvas>
-                        <div id="flash-experiment-scene-tools" hidden>
+                        <div id="flash-experiment-scene-tools" data-preferences="view" hidden>
                             <label><input id="flash-scene-context" type="checkbox" checked onchange="drawFlashExperimentScene()">RGB-D</label>
                             <label class="flash-scene-estimate"><input id="flash-scene-estimate" type="checkbox" checked onchange="drawFlashExperimentScene()">Tracker</label>
-                            <label title="Show attempted poses that failed the geometry check; these are not published estimates."><input id="flash-scene-rejected" type="checkbox" onchange="toggleFlashExperimentRejected(this.checked)">Rejected poses</label>
+                            <label title="Show attempted poses that failed the geometry check; these are not published estimates."><input id="flash-scene-rejected" name="flash-experiment-rejected" type="checkbox" onchange="toggleFlashExperimentRejected(this.checked)">Rejected poses</label>
                             <label class="flash-scene-label" title="The initial measured surface moved using the dataset's labelled poses. This is a partial observation, not a complete ground-truth mesh."><input id="flash-scene-label" type="checkbox" checked onchange="drawFlashExperimentScene()">Labelled reference</label>
                             <label id="flash-scene-surface-control" hidden title="Changes only the orange drawing, not the calculated pose or accuracy score.">Tracker surface <select id="flash-scene-surface" onchange="drawFlashExperimentScene(true)"><option value="starting">Starting surface</option><option value="expanded" selected>Expanded surface</option></select></label>
                             <label><input id="flash-scene-axes" type="checkbox" checked onchange="drawFlashExperimentScene()">Axes</label>
@@ -805,7 +806,7 @@
                     <div id="flash-experiment-status" role="status" title="Playback preserves the original timestamps. The image holds until the next recorded image; no inference runs during playback."></div>
                     </div>
                     <section id="flash-experiment-comparison" hidden aria-label="All scenes and methods">
-                        <div class="flash-experiment-navigation"><button type="button" onclick="showFlashComparison(false)">← Back to playback</button><label>Compare <select id="flash-experiment-metric" onchange="renderFlashComparison()">
+                        <div class="flash-experiment-navigation" data-preferences="view"><button type="button" onclick="showFlashComparison(false)">← Back to playback</button><label>Compare <select id="flash-experiment-metric" onchange="renderFlashComparison()">
                             <option value="pass">Frames within accuracy limits (%) ↑</option>
                             <option value="median">Median point error (mm) ↓</option>
                             <option value="p90">90th percentile point error (mm) ↓</option>
@@ -1172,13 +1173,14 @@ nebius iam auth-public-key generate \
     <script src="/static/charts.js?v=5"></script>
     <script src="/static/robot.js?v=34"></script>
     <script src="/static/run.js?v=199"></script>
-    <script src="/static/flash_experiments.js?v=58"></script>
-    <script src="/static/flash_pipeline_settings.js?v=3"></script>
+    <script src="/static/flash_preferences.js?v=1"></script>
+    <script src="/static/flash_experiments.js?v=59"></script>
+    <script src="/static/flash_pipeline_settings.js?v=4"></script>
     <script src="/static/flash_trajectory.js?v=6"></script>
-    <script src="/static/flash_live.js?v=83"></script>
+    <script src="/static/flash_live.js?v=84"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=67"></script>
-    <script src="/static/flash_editor_preview.js?v=29"></script>
+    <script src="/static/flash_editor.js?v=68"></script>
+    <script src="/static/flash_editor_preview.js?v=30"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>

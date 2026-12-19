@@ -14,13 +14,20 @@ from fastapi import HTTPException
 from playwright.sync_api import expect
 
 from lerobot.gui.api import flash_editor, flash_tracking, robot as robot_api, run
-from lerobot.policies.flash.demo_document import atomic_json, document_path, save_document
+from lerobot.policies.flash.demo_document import (
+    DemoKeyframe,
+    atomic_json,
+    document_path,
+    load_document,
+    save_document,
+)
 from tests.policies.flash.test_demo_execution import (  # noqa: F401
     make_annotated_demo,
     motor_robot,
     ready_state,
     robot,
 )
+from tests.policies.flash.test_demo_tracking import rgbd_episode  # noqa: F401
 
 
 @pytest.fixture
@@ -379,6 +386,186 @@ async def test_a_run_records_the_profiles_wrist_camera_before_the_robot_moves(
     assert events[0]["time_s"] < rows[0][1] and rows[-1][1] < events[-1]["time_s"]
 
 
+def test_new_controls_need_no_persistence_registration(gui_page, prepared):
+    page = gui_page
+    url = page.url.split("#")[0].rstrip("/") + "/api/run/flash/editor/settings"
+
+    def add_controls():
+        page.get_by_role("button", name="FLASH", exact=True).click()
+        page.locator("#flash-source-editor").click()
+        page.locator("#flash-editor-control-options > summary").click()
+        expect(page.locator("#flash-editor-closed-loop")).to_be_enabled()
+        page.evaluate("""() => {
+            document.querySelector('#flash-editor-control-panel').insertAdjacentHTML('beforeend',
+                '<input name="future_size" type="number"><input id="future_flag" type="checkbox" checked>');
+            document.querySelector('#flash-editor-full-recording').parentElement.insertAdjacentHTML('beforeend',
+                '<select id="future_view"></select>');
+        }""")
+        # Choices can arrive later, for example when a recording loads.
+        page.locator("#future_view").evaluate("el => el.append(new Option('one'), new Option('two'))")
+
+    add_controls()
+    flag = page.locator("#future_flag")
+    size = page.locator('[name="future_size"]')
+    view = page.locator("#future_view")
+    flag.uncheck()
+    size.fill("0")
+    view.select_option("two", force=True)
+    expect(page.locator("#flash-editor-control-status")).to_have_text("Saved")
+    saved = page.request.get(url).json()
+    assert saved["preferences"]["future_flag"] is False
+    assert saved["preferences"]["future_size"] == 0
+    assert "future_view" not in saved["preferences"]
+    assert "future_size" not in saved
+    page.reload()
+    add_controls()
+    expect(flag).not_to_be_checked()
+    expect(size).to_have_value("0")
+    expect(view).to_have_value("two")
+
+
+def test_reenter_during_camera_discovery_keeps_loaded_controls_enabled(gui_page, prepared):
+    page = gui_page
+    pending = []
+    page.route("**/api/run/flash/editor/robot-geometry", lambda route: pending.append(route))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    with page.expect_request("**/api/run/flash/editor/robot-geometry"):
+        page.locator("#flash-source-editor").click()
+    page.locator("#flash-source-editor").click()
+    pending[0].continue_()
+    expect(page.locator("#flash-editor-closed-loop")).to_be_enabled()
+
+
+def test_control_options_survive_reload_and_reach_apply(gui_page, prepared, monkeypatch, tmp_path):
+    page = gui_page
+    url = page.url.rstrip("/") + "/api/run/flash/editor/settings"
+    path = flash_editor.EDITOR_DIR / "settings.json"
+    # Simulate an existing setup saved before the toolbar choices were persisted.
+    original = json.loads(path.read_text())
+    original.pop("preferences", None)
+    atomic_json(path, original)
+    profile_path = robot_api.ROBOT_PROFILES_DIR / "test.json"
+    atomic_json(profile_path, {**json.loads(profile_path.read_text()), "rest_position": {"joint.pos": 0}})
+    launches = []
+
+    async def start(request, **kwargs):
+        launches.append(kwargs["extra"]["demo_execution"])
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+        monkeypatch.setattr(flash_tracking, "_directory", tmp_path)
+
+    monkeypatch.setattr(flash_tracking, "start_worker", start)
+
+    def open_controls():
+        page.get_by_role("button", name="FLASH", exact=True).click()
+        page.locator("#flash-source-editor").click()
+        page.locator("#flash-editor-control-options > summary").click()
+        expect(loop).to_be_enabled()
+
+    loop = page.locator("#flash-editor-closed-loop")
+    smoothing = page.locator("#flash-editor-smoothing")
+    queue = page.locator("#flash-editor-control-queue")
+    open_controls()
+    expect(loop).not_to_be_checked()
+    expect(smoothing).to_be_checked()
+    expect(queue).to_have_value("")
+    loop.check()
+    smoothing.uncheck()
+    queue.fill("8")
+    loop.uncheck()
+    expect(page.locator("#flash-editor-control-status")).to_have_text("Saved")
+    # A setup dialog holding the old values cannot reset the toolbar.
+    assert page.request.put(url, data={**original, "queue_actions": 7}).ok
+    for change in ({"queue_actions": 1}, {"queue_actions": True}, {"closed_loop": "yes"}):
+        assert page.request.patch(url, data=change).status == 422
+    page.reload()
+    open_controls()
+    expect(loop).not_to_be_checked()
+    expect(smoothing).to_be_disabled()
+    expect(smoothing).not_to_be_checked()
+    expect(queue).to_have_value("8")
+    expect(queue).to_have_attribute("placeholder", "7")
+    loop.check()
+    queue.fill("")
+    expect(page.locator("#flash-editor-control-status")).to_have_text("Saved")
+    # Extensible preferences cannot override command fields.
+    assert page.request.patch(url, data={"simulate": True, "plan": "wrong"}).ok
+    page.reload()
+    open_controls()
+    expect(loop).to_be_checked()
+    expect(smoothing).to_be_enabled()
+    expect(smoothing).not_to_be_checked()
+    expect(queue).to_have_value("")
+    page.locator("#flash-editor-control-options > summary").click()
+    page.locator("#flash-editor-apply-demo").select_option("fixture")
+    with page.expect_request("**/api/run/flash/editor/apply") as apply_request:
+        page.locator("#flash-editor-apply").click()
+    expect(page.locator("#flash-editor-rollouts .flash-demo-nav")).to_have_count(1)
+    assert apply_request.value.post_data_json["simulate"] is False
+    assert apply_request.value.post_data_json["plan"] != "wrong"
+    execution = launches[0]
+    assert execution["queue_actions"] == 7
+    assert execution["smoothing"] is False
+    assert json.loads((Path(execution["plan_directory"]) / "plan.json").read_text())["closed_loop"] is True
+
+
+def test_display_preferences_survive_reload_and_demo_open(gui_page, rgbd_episode):  # noqa: F811
+    doc, _ = load_document(rgbd_episode, 0)
+    doc.keyframes = [DemoKeyframe(frame=i, reference="world") for i in (1, 2)]
+    save_document(rgbd_episode, 0, doc)
+    entry = {"id": "fixture", "root": str(rgbd_episode.root), "episode": 0, "name": "View", "created_at": 1}
+    atomic_json(flash_editor.EDITOR_DIR / "demos.json", {"recent": None, "demos": [entry]})
+    page = gui_page
+    # This video has depth, but no calibrated robot. Supply a visible tool path.
+    page.route(
+        "**/api/run/flash/editor/trajectory?**",
+        lambda route: route.fulfill(
+            json={
+                "spans": [],
+                "points": [{"time_s": 0.1, "position": [0, 0, 1], "tool": "arm"}],
+                "camera": {"width": 128, "height": 96, "intrinsics": [[100, 0, 64], [0, 100, 48], [0, 0, 1]]},
+            }
+        ),
+    )
+    page.set_default_timeout(6000)
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.locator("#flash-source-editor").click()
+    page.locator("#flash-editor-view-options > summary").click()
+    page.locator("#flash-live-mask").uncheck()
+    page.locator("#flash-live-rejected").check()
+    page.locator('#flash-live-groups button[data-mode="all"]').click()
+    page.locator('#flash-live-stream-mode button[data-mode="raw"]').click()
+    page.locator("#flash-editor-view-options > summary").click()
+    page.locator('#flash-live-view-mode button[data-mode="depth"]').click()
+    # A temporary capability fallback must not become the preferred mode.
+    page.evaluate("setFlashLiveView('2d')")
+
+    def open_demo():
+        page.locator("#flash-editor-library-toggle").click()
+        page.locator("#flash-editor-demos .flash-demo-nav").click()
+        expect(page.locator("#flash-editor-edit-view")).to_be_visible()
+
+    open_demo()
+    page.locator("#flash-editor-surface").check()
+    page.locator("#flash-editor-full-recording").check()
+    page.locator("#flash-editor-trajectory").uncheck()
+    page.locator("#flash-editor-view-depth").click()
+    page.reload()
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.locator("#flash-source-editor").click()
+    expect(page.locator("#flash-live-view-mode")).to_have_attribute("data-mode", "depth")
+    expect(page.locator("#flash-live-stream-mode")).to_have_attribute("data-mode", "raw")
+    expect(page.locator("#flash-live-groups")).to_have_attribute("data-mode", "all")
+    expect(page.locator("#flash-live-mask")).not_to_be_checked()
+    expect(page.locator("#flash-live-rejected")).to_be_checked()
+    open_demo()
+    expect(page.locator("#flash-editor-view-depth")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#flash-editor-depth-info")).to_contain_text("RealSense depth")
+    expect(page.locator("#flash-editor-surface")).to_be_checked()
+    expect(page.locator("#flash-editor-full-recording")).to_be_checked()
+    expect(page.locator("#flash-editor-trajectory")).to_be_enabled()
+    expect(page.locator("#flash-editor-trajectory")).not_to_be_checked()
+
+
 def test_queue_setting_persists_and_rejects_invalid_values(gui_page, prepared):
     page = gui_page
     page.get_by_role("button", name="FLASH", exact=True).click()
@@ -404,6 +591,26 @@ def test_queue_setting_persists_and_rejects_invalid_values(gui_page, prepared):
     page.locator("#flash-editor-settings-save").click()
     expect(page.locator("#flash-editor-settings-dialog")).to_be_visible()
     assert page.request.get(url).json()["queue_actions"] == 9
+
+
+@pytest.mark.asyncio
+async def test_persisted_sensor_filters_reach_preview_and_apply(prepared, monkeypatch):
+    plan = await flash_editor.prepare_demo(flash_editor.PrepareDemo(id="fixture"))
+    filters = {"spatial": True, "temporal": False, "hole_filling": True}
+    await flash_editor.save_preferences(flash_editor.EditorPreferences(depth_processing=filters))
+    start = AsyncMock(return_value={"status": "started"})
+    monkeypatch.setattr(flash_tracking, "start", start)
+    await flash_editor.preview()
+    assert start.await_args.args[0].depth_processing == filters
+
+    async def launch(request, **kwargs):
+        assert request.depth_processing == filters
+        monkeypatch.setattr(run, "_active_process", SimpleNamespace(pid=456, returncode=None))
+
+    worker = AsyncMock(side_effect=launch)
+    monkeypatch.setattr(flash_tracking, "start_worker", worker)
+    await flash_editor.apply_demo(flash_editor.ApplyDemo(plan=plan["plan"]))
+    worker.assert_awaited_once()
 
 
 @pytest.mark.parametrize("entry_point", ["live", "demo"])

@@ -300,6 +300,7 @@ async function selectFlashExperiment(item) {
         const previous = select.value;
         select.replaceChildren(...Object.entries(data.methods).map(([value, label]) => new Option(flashMethodLabel(value, data), value)));
         if (Object.hasOwn(data.methods, previous)) select.value = previous;
+        select.value = flashPreferences.read(select, select.value);
         refreshFlashMetrics();
         const matches = document.getElementById('flash-experiment-matches');
         matches.disabled = !data.has_correspondences;
@@ -324,6 +325,7 @@ function flashExperimentFrameAt(frames, time) {
 function initFlashExperimentPlayer() {
     if (flashExperiments.initialized) return;
     flashExperiments.initialized = true;
+    if (flashPreferences.value(document.getElementById('flash-experiment-3d-toggle'))) toggleFlashExperiment3D();
     const video = document.getElementById('flash-experiment-video');
     const update = time => {
         if (!flashExperiments.data) return;
@@ -830,7 +832,8 @@ function renderFlashComparison() {
                 await selectFlashExperiment(item);
                 if (flashExperiments.selected !== item.id) return;
                 document.getElementById('flash-experiment-method').value = method;
-                changeFlashExperimentMethod(); showFlashComparison(false);
+                document.getElementById('flash-experiment-method').dispatchEvent(new Event('change'));
+                showFlashComparison(false);
             };
         });
     }
@@ -1015,6 +1018,7 @@ async function showFlashPipelineSettings() {
     if (!identity) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'flash-pipeline-settings';
+    dialog.dataset.preferences = 'setup';
     document.body.append(dialog);
     const title = flashText(dialog, 'h2', 'Pipeline settings');
     const close = document.createElement('button'); close.textContent = 'Close';
@@ -1031,19 +1035,21 @@ async function showFlashPipelineSettings() {
         const matcherLabel = document.createElement('label');matcherLabel.append('Surface matcher ');
         const matcher = document.createElement('select');matcher.setAttribute('aria-label','Surface matcher');
         matcher.replaceChildren(...Object.entries(data.matchers).map(([value,text])=>new Option(text,value)));
-        matcher.value=data.settings.config.shape.registration.backend;
+        matcher.name='config.shape.registration.backend';
         matcherLabel.append(matcher);dialog.append(matcherLabel);
         const matchingLabel=document.createElement('label');matchingLabel.append(' Image matching ');
         const matching=document.createElement('select');matching.setAttribute('aria-label','Image matching');
         matching.replaceChildren(new Option('LK','lk'),new Option('UFM','ufm'));
-        matching.value=data.settings.shared_matching?.backend||'lk';matchingLabel.append(matching);dialog.append(matchingLabel);
-        const form=document.createElement('form');form.onsubmit=event=>event.preventDefault();dialog.append(form);
+        matching.name='shared_matching.backend';matchingLabel.append(matching);dialog.append(matchingLabel);
+        flashPreferences.restore(dialog,data.settings);
+        const form=document.createElement('form');form.dataset.preferences='pipeline';
+        form.onsubmit=event=>event.preventDefault();dialog.append(form);
         const controls=createFlashPipelineForm(form,data.fields,data.settings,()=>({matcher:matcher.value,matching:matching.value,live:false}));
         matcher.onchange=matching.onchange=controls.update;
         const run = document.createElement('button'); run.textContent = 'Rerun this scene with these settings';
         run.onclick = async () => {
             try {
-                const settings = controls.read();
+                const settings = flashPreferences.collect(dialog,controls.read());
                 run.disabled = true;
                 const response = await fetch(`/api/run/flash/experiments/rebuild?identity=${identity}`, {
                     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(settings),

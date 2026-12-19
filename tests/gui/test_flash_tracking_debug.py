@@ -697,6 +697,58 @@ def test_history_api_survives_new_session_and_rejects_path_traversal(tmp_path):
 
 
 @pytest.mark.requires_playwright
+def test_video_example_preferences_survive_reload(gui_page):
+    from playwright.sync_api import expect
+
+    page = gui_page
+    page.route("**/api/run/flash/experiments", lambda route: route.fulfill(json=[]))
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.locator("#flash-source-examples").click()
+    page.locator("#flash-experiment-rejected").check()
+    page.locator("#flash-experiment-flow-trail").select_option("20")
+    page.locator("#flash-experiment-3d-toggle").click()
+    page.locator("#flash-scene-axes").uncheck()
+    page.reload()
+    page.get_by_role("button", name="FLASH", exact=True).click()
+    page.locator("#flash-source-examples").click()
+    expect(page.locator("#flash-experiment-3d-toggle")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#flash-scene-rejected")).to_be_checked()
+    expect(page.locator("#flash-scene-axes")).not_to_be_checked()
+    page.locator("#flash-experiment-3d-toggle").click()
+    expect(page.locator("#flash-experiment-rejected")).to_be_checked()
+    expect(page.locator("#flash-experiment-flow-trail")).to_have_value("20")
+
+
+@pytest.mark.requires_playwright
+def test_example_form_round_trips_nested_pipeline_options(gui_page):
+    from lerobot.policies.flash.surface_registration import MATCHERS
+    from lerobot.policies.flash.surface_session_config import defaults, validate
+
+    page = gui_page
+    settings = defaults()
+    settings["config"]["shape"]["registration"]["backend"] = "visible_icp"
+    settings["shared_matching"]["backend"] = "ufm"
+    data = {"settings": settings, "matchers": MATCHERS, "fields": pipeline_fields()}
+    page.route("**/experiments/fixture/settings", lambda route: route.fulfill(json=data))
+    page.route("**/experiments/rebuild?identity=fixture", lambda route: route.fulfill(json={}))
+    page.evaluate("() => {flashExperiments.selected = 'fixture'; return showFlashPipelineSettings()}")
+    dialog = page.locator("dialog.flash-pipeline-settings[open]")
+    matcher = dialog.get_by_label("Surface matcher")
+    matching = dialog.get_by_label("Image matching")
+    assert matcher.input_value() == "visible_icp"
+    assert matching.input_value() == "ufm"
+    matcher.select_option("small_gicp")
+    matching.select_option("lk")
+    dialog.get_by_label("Depth agreement tolerance (mm)", exact=True).fill("4")
+    with page.expect_request("**/experiments/rebuild?identity=fixture") as rerun:
+        dialog.get_by_text("Rerun this scene with these settings").click()
+    submitted = validate(rerun.value.post_data_json)
+    assert submitted["config"]["shape"]["registration"]["backend"] == "small_gicp"
+    assert submitted["shared_matching"]["backend"] == "lk"
+    assert submitted["config"]["shape"]["depth_tolerance_m"] == 0.004
+
+
+@pytest.mark.requires_playwright
 def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, monkeypatch):
     from lerobot.gui.api import flash_editor, robot as robot_api
     from lerobot.policies.flash.demo_document import atomic_json
@@ -803,12 +855,19 @@ def test_typed_pipeline_form_submits_to_real_start_schema(gui_page, tmp_path, mo
     )
     page.locator("#flash-editor-camera-settings").click()
     page.locator(".flash-live-depth-processing summary").click()
-    page.locator("#flash-live-depth-spatial").check()
+    with page.expect_response(
+        lambda r: r.url.endswith("/editor/settings") and r.request.method == "PATCH"
+    ) as saved_filters:
+        page.locator("#flash-live-depth-spatial").check()
     page.wait_for_function(
         "flashLive.depthFilterPendingId === null && document.getElementById('flash-live-depth-spatial').checked"
     )
     assert controls[-1].action == "depth_filters"
     assert controls[-1].depth_processing == {"spatial": True, "temporal": False, "hole_filling": False}
+    assert saved_filters.value.ok
+    stored = flash_editor._read_settings()
+    assert stored.preferences.depth_processing == controls[-1].depth_processing
+    assert stored.depth_source == "lite_any_stereo_v2_m"
 
 
 @pytest.mark.requires_playwright

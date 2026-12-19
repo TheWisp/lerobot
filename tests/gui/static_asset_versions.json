@@ -68,32 +68,36 @@
     "v": "35"
   },
   "flash_editor.js": {
-    "sha256_16": "8c390d1a63c7aa50",
-    "v": "67"
+    "sha256_16": "57fee6ff81a21f63",
+    "v": "68"
   },
   "flash_editor_preview.js": {
-    "sha256_16": "1568fcb1dbda0c80",
-    "v": "29"
+    "sha256_16": "d1570132c589c6bc",
+    "v": "30"
   },
   "flash_experiments.css": {
     "sha256_16": "590743b09cce6ac0",
     "v": "40"
   },
   "flash_experiments.js": {
-    "sha256_16": "47e3092c8995a7f4",
-    "v": "58"
+    "sha256_16": "036194804b458d4d",
+    "v": "59"
   },
   "flash_jaws.js": {
     "sha256_16": "b9b9b21f05c249d5",
     "v": "4"
   },
   "flash_live.js": {
-    "sha256_16": "91a75f56318073cd",
-    "v": "83"
+    "sha256_16": "e6442bd10cf0e92b",
+    "v": "84"
   },
   "flash_pipeline_settings.js": {
-    "sha256_16": "66154a8997303a2f",
-    "v": "3"
+    "sha256_16": "c65931ce7f5d326f",
+    "v": "4"
+  },
+  "flash_preferences.js": {
+    "sha256_16": "1df26bfa98c0f4cc",
+    "v": "1"
   },
   "flash_trajectory.js": {
     "sha256_16": "4993e34c273f912c",

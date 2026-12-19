@@ -10,15 +10,14 @@ function createFlashPipelineForm(form, fields, values, context) {
             const text=document.createElement('span');text.className='training-field-label';text.textContent=field.label;
             const input=document.createElement('input');input.name=field.key;input.setAttribute('aria-label',field.label);
             input.type=field.type==='bool'?'checkbox':'number';
-            const stored=field.key.split('.').reduce((v,key)=>v?.[key],values);
-            const value=stored===undefined?field.default:stored;
-            if(field.type==='bool') {input.checked=value;label.classList.add('training-field-bool');}
+            if(field.type==='bool') label.classList.add('training-field-bool');
             else {
-                input.value=field.nullable&&value==null?'':Number((value*(field.scale||1)).toPrecision(10));
+                if(field.scale)input.dataset.scale=field.scale;
                 input.required=!field.nullable;
                 for(const key of ['min','max','step'])if(field[key]!==undefined)input[key]=field[key];
                 if(field.type==='float')input.step='any';
             }
+            flashPreferences.restore(input,values,field.default);
             const hint=document.createElement('span');hint.className='training-field-hint';hint.textContent=field.description;
             label.append(text,input,hint);grid.append(label);
         }
@@ -35,23 +34,5 @@ function createFlashPipelineForm(form, fields, values, context) {
         }
     };
     update();
-    return {update, read:()=>{
-        const result=structuredClone(values);
-        for(const field of fields) {
-            const input=form.elements.namedItem(field.key);
-            if(input.disabled)continue;
-            if(!input.checkValidity()) {
-                const dialog=form.closest('dialog');if(!dialog.open)dialog.showModal();
-                input.reportValidity();throw new Error(`Check ${field.label}`);
-            }
-            const keys=field.key.split('.'), key=keys.pop();
-            const parent=keys.reduce((v,k)=>v[k]??=( {} ),result);
-            parent[key]=field.type==='bool'?input.checked:
-                field.nullable&&input.value===''?null:Number(input.value)/(field.scale||1);
-        }
-        const current=context();
-        result.config.shape.registration.backend=current.matcher;
-        if(current.matching)result.shared_matching={...result.shared_matching,backend:current.matching};
-        return result;
-    }};
+    return {update, read:()=>flashPreferences.collect(form,structuredClone(values),{enabledOnly:true})};
 }

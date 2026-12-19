@@ -36,6 +36,7 @@ from lerobot.policies.flash.pipeline_version import MOSE3_PIPELINE_VERSION, PIPE
 from lerobot.policies.flash.tracking_graph import MoSE3PoseMode, pose_mode_from_options
 
 from . import run
+from .flash_tracking import CameraOptions, depth_filters_off
 
 router = APIRouter(prefix="/api/run/flash/editor", tags=["flash-editor"])
 _io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-editor")
@@ -48,6 +49,24 @@ _preview_process = None
 _preview_request_id = None
 _record_tasks = set()
 EDITOR_DIR = gui_config_dir() / "flash" / "editor"
+
+
+class ApplyOptions(BaseModel):
+    """The same validation governs the saved defaults and an individual Apply."""
+
+    smoothing: bool = Field(default=True, strict=True)
+    queue_actions: int | None = Field(default=None, strict=True, ge=2)
+    closed_loop: bool = Field(default=False, strict=True)
+
+
+PreferenceValue = bool | int | float | str | None
+
+
+class EditorPreferences(ApplyOptions, CameraOptions):
+    """Reuse command validation. New UI controls need no registration here."""
+
+    model_config = ConfigDict(extra="allow", strict=True, allow_inf_nan=False)
+    __pydantic_extra__: dict[str, PreferenceValue | dict[str, PreferenceValue]] = Field(init=False)
 
 
 class EditorSettings(BaseModel):
@@ -66,6 +85,11 @@ class EditorSettings(BaseModel):
     pipeline_settings: dict = Field(default_factory=dict)
     depth_source: str = "sensor"
     queue_actions: int = Field(default=DEFAULT_QUEUE_ACTIONS, strict=True, ge=2)
+    preferences: EditorPreferences = Field(default_factory=EditorPreferences)
+
+    @property
+    def active_depth_filters(self) -> dict[str, bool]:
+        return self.preferences.depth_processing if self.depth_source == "sensor" else depth_filters_off()
 
     @model_validator(mode="before")
     @classmethod
@@ -124,8 +148,25 @@ async def save_settings(request: EditorSettings):
         for directory, name in ((ROBOT_PROFILES_DIR, request.robot), (TELEOP_PROFILES_DIR, request.teleop)):
             if name:
                 _read_profile(directory, name)
+        # A dialog can outlive an edit to the toolbar in another tab.
+        if "preferences" not in request.model_fields_set and (EDITOR_DIR / "settings.json").exists():
+            request.preferences = _read_settings().preferences
         atomic_json(EDITOR_DIR / "settings.json", request.model_dump())
         return request
+
+    return await asyncio.get_running_loop().run_in_executor(_io, write)
+
+
+@router.patch("/settings")
+async def save_preferences(request: EditorPreferences):
+    def write():
+        # Read and replace in one turn of the same executor as Save setup.
+        current = _read_settings()
+        values = current.preferences.model_dump()
+        values.update(request.model_dump(exclude_unset=True))
+        current.preferences = EditorPreferences.model_validate(values)
+        atomic_json(EDITOR_DIR / "settings.json", current.model_dump())
+        return current.preferences
 
     return await asyncio.get_running_loop().run_in_executor(_io, write)
 
@@ -386,6 +427,7 @@ async def preview():
             mose3_gpu_acceleration=settings.mose3_gpu_acceleration,
             retain_visible_frame=settings.retain_visible_frame,
             depth_source=settings.depth_source,
+            depth_processing=settings.active_depth_filters,
         )
 
     try:
@@ -1232,8 +1274,10 @@ class PrepareDemo(BaseModel):
 
 def _plan_setup(settings: dict) -> dict:
     """Surface plans predate MoSE3. Only compare settings that affect their execution."""
-    # Model loading is a worker preference, independent of the prepared demo.
+    # Apply sends the selected control mode explicitly. Runtime preferences
+    # and model loading do not affect the recorded demo.
     settings = settings.copy()
+    settings.pop("preferences", None)
     settings.pop("mose3_gpu_acceleration", None)
     if settings.get("live_tracking_method", "surface") != "surface":
         return settings
@@ -1256,10 +1300,7 @@ def _plan_inputs(profile: dict) -> dict:
     return {key: value for key, value in profile.items() if key != "gripper_calibration"}
 
 
-class ApplyDemo(BaseModel):
-    smoothing: bool = Field(default=True, strict=True)
-    queue_actions: int | None = Field(default=None, strict=True, ge=2)
-    closed_loop: bool = Field(default=False, strict=True)
+class ApplyDemo(ApplyOptions):
     plan: str = Field(pattern=r"^[0-9a-f]{32}$")
     simulate: bool = True
 
@@ -1684,7 +1725,7 @@ def _prepare_demo_plan(request: PrepareDemo, *, allow_native=False):
     from lerobot.policies.flash.mose3_execution import execution_protocol
 
     signature = {
-        "setup": setup.model_dump(),
+        "setup": setup.model_dump(exclude={"preferences"}),
         "profile": _plan_inputs(profile),
         "closed_loop": request.closed_loop,
         "entry": entry,
@@ -1857,6 +1898,7 @@ async def _start_demo(request, identity, client):
                 fps=camera.get("fps", DEMO_FPS),
                 pipeline_settings=plan["settings"],
                 depth_source=plan["depth_source"],
+                depth_processing=setup.active_depth_filters,
                 tracking_method=plan.get("tracking_method", "surface"),
                 rgbd_assistance=plan.get("rgbd_assistance", True),
                 mose3_pose_mode=pose_mode_from_options(plan),
@@ -1907,6 +1949,7 @@ async def _start_demo(request, identity, client):
             "mose3_window_images",
             "mose3_gpu_acceleration",
             "retain_visible_frame",
+            "depth_processing",
             "pipeline_settings",
         )
         expected = camera.model_dump()
