@@ -1,9 +1,9 @@
 /* A camera-local reference preview. Its recording player never controls live tracking. */
 window.FlashStagePreview = (() => {
     const el = id => editorElement(id);
-    const state = {open:false,pinned:false,loop:false,mode:'reference',frame:null,player:null,
+    const state = {open:false,pinned:false,loop:flashPreferences.value(el('match-loop')),mode:'reference',frame:null,player:null,
         pending:null,source:null,generation:0,position:null,drag:null,moved:[],mounted:false,error:false,liveReference:null,
-        debug:null,debugAvailable:false,densePoints:false,session:null,playback:null};
+        debug:null,debugAvailable:false,densePoints:flashPreferences.value(el('match-dense')),session:null,playback:null};
     const stage = () => flashPreviewStage();
     const liveReference = () => !state.playback&&!el('apply-demo').value?state.liveReference:null;
     const panel = () => el('match-reference');
@@ -135,7 +135,8 @@ window.FlashStagePreview = (() => {
             setFlashPreviewData(data);
             flashEditor.match.index=recordedStage(flashLive.playbackTimeS??flashLive.frame?.time_s);
             await selectRecordedStage();
-            state.open=state.pinned=true;renderFlashPreviewStage();render();
+            state.open=state.pinned=flashPreferences.read(el('match-pin'),true,'rollout-');
+            renderFlashPreviewStage();render();
         }catch(error){if(state.playback===playback){el('match-status').textContent=error.message;render();}}
     }
     async function selectRecordedStage(){
@@ -196,8 +197,14 @@ window.FlashStagePreview = (() => {
         clearTimeout(leaveTimer);
         leaveTimer=setTimeout(()=>{if(!state.pinned&&!panel().contains(document.activeElement))close();},180);
     }
-    function toggle(){if(state.pinned)close();else show(true);}
-    function pin(){state.pinned=!state.pinned;state.open=true;render();if(!state.pinned)el('stage-label').focus();}
+    function rememberPin(){
+        flashPreferences.save(el('match-pin'),state.pinned,state.playback?'rollout-':'');
+    }
+    function dismiss(focus=false){close(focus);rememberPin();}
+    // Opening the preview holds it for inspection. Only the pin button opts
+    // into opening it automatically on the next visit.
+    function toggle(){if(state.pinned)dismiss();else show(true);}
+    function pin(){state.pinned=!state.pinned;rememberPin();state.open=true;render();if(!state.pinned)el('stage-label').focus();}
     function library(open=!el('workspace').classList.contains('flash-editor-library-open')){
         el('workspace').classList.toggle('flash-editor-library-open',open);
         el('library-toggle').setAttribute('aria-expanded',String(open));
@@ -233,6 +240,9 @@ window.FlashStagePreview = (() => {
     function mount(){
         if(state.mounted||!['live','rollout'].includes(flashEditor.mode)||flashEditor.recording)return;
         state.mounted=true;
+        state.open=state.pinned=flashPreferences.read(el('match-pin'),false);
+        const position=flashPreferences.read(widget(),null);
+        if(Array.isArray(position)&&position.length===2&&position.every(Number.isFinite))state.position=position;
         const viewer=liveElement('image').closest('.flash-live-viewer');
         viewer.append(overlay());overlay().hidden=false;
         move(widget(),portal);portal.hidden=false;
@@ -481,7 +491,7 @@ window.FlashStagePreview = (() => {
     widget().addEventListener('pointerenter',()=>clearTimeout(leaveTimer));
     widget().addEventListener('pointerleave',leave);
     widget().addEventListener('focusout',leave);
-    widget().addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();close(true);}});
+    widget().addEventListener('keydown',event=>{if(event.key==='Escape'){event.stopPropagation();dismiss(true);}});
     el('sidebar').addEventListener('click',event=>{if(event.target.closest('.flash-demo-nav'))library(false);});
     const handle=el('match-drag');
     handle.addEventListener('pointerdown',event=>{
@@ -495,13 +505,17 @@ window.FlashStagePreview = (() => {
         const drag=state.drag;if(!drag||drag.id!==event.pointerId)return;
         moveTo(drag.left+event.clientX-drag.x,drag.top+event.clientY-drag.y);
     });
-    const endDrag=()=>{state.drag=null;widget().classList.remove('is-dragging');};
+    const endDrag=()=>{
+        if(state.drag&&state.position)flashPreferences.save(widget(),state.position);
+        state.drag=null;widget().classList.remove('is-dragging');
+    };
     handle.addEventListener('pointerup',endDrag);handle.addEventListener('pointercancel',endDrag);handle.addEventListener('lostpointercapture',endDrag);
     handle.addEventListener('keydown',event=>{
         if(!state.pinned||event.target!==handle)return;
         const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];if(!direction)return;
         event.preventDefault();const box=widget().getBoundingClientRect(),bounds=portal.getBoundingClientRect(),step=event.shiftKey?40:10;
         moveTo(box.left-bounds.left+direction[0]*step,box.top-bounds.top+direction[1]*step);
+        flashPreferences.save(widget(),state.position);
     });
-    return {mount,unmount,reset,render,drawReference,status,toggle,pin,close,play,seek,reference,loop,library,toggleDebug,toggleDensePoints,rollout,playbackFrame,selectRecordedStage};
+    return {mount,unmount,reset,render,drawReference,status,toggle,pin,close:dismiss,play,seek,reference,loop,library,toggleDebug,toggleDensePoints,rollout,playbackFrame,selectRecordedStage};
 })();

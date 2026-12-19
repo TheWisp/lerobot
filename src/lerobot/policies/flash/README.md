@@ -27,6 +27,31 @@ and outline coverage rank compatible poses; they cannot excuse protrusion into
 measured empty space. Missing depth and occlusion are unknown evidence. Tracking
 remains imperfect, especially through occlusion and recovery.
 
+## Saved preferences
+
+**Save setup** writes the selected profiles, camera, tracking configuration
+and default queue size to `~/.config/lerobot/flash/editor/settings.json` on
+the GUI host. If `LEROBOT_GUI_CONFIG_DIR` is set, the file is under
+`$LEROBOT_GUI_CONFIG_DIR/flash/editor/`.
+
+The live toolbar, camera depth filters and **Control options** save changes
+automatically to the same file. The next editor session restores them across
+demos, including the smoothing choice when closed loop is off. Sensor filters
+apply to sensor depth in preview and execution. Demo recording keeps raw depth.
+
+The browser remembers view modes, overlays, playback preferences and panel
+layout for each GUI address. If a recording lacks the data for a preferred
+view, FLASH can show a supported view without changing the preference.
+Opening FLASH does not start the camera or run a demo.
+
+### Adding a control
+
+Give the control a stable `name` or `id` inside an existing preference panel.
+Use `data-preferences="view"` for browser preferences or `data-preferences="auto"`
+for server preferences. The [FLASH settings skill](../../../../.agents/skills/flash-settings/SKILL.md)
+shows how to add a toggle, a control option or a validated setup field and
+verify that the saved value takes effect after reload.
+
 ## Demo execution
 
 The action path is in `demo_execution.py` and `demo_live_worker.py`. Every run
@@ -83,7 +108,7 @@ pixels. Each Apply matches the live scene again.
 
 Demo editor **Settings → Execution → Action queue size** sets the maximum
 number of queued commands (`queue_actions` in the saved editor settings).
-**Control options → Action queue** overrides that value for this tab.
+**Control options → Action queue** overrides that value until cleared, including after a restart.
 Clear it to use the saved size, initially six commands (200 ms), with a minimum of two. The planning thread
 fills it when half or fewer remain, continuing the same IK sequence and approach move.
 The remaining trajectory is solved as needed. If planning falls behind, the motor

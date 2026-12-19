@@ -13,7 +13,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
@@ -37,9 +37,20 @@ router = APIRouter(prefix="/api/run/flash/tracking", tags=["flash-tracking"])
 _io = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-debug-state")
 _export = ThreadPoolExecutor(max_workers=1, thread_name_prefix="flash-episode-export")
 _directory: Path | None = None
+DepthFilter = Literal["spatial", "temporal", "hole_filling"]
 
 
-class TrackingStart(BaseModel):
+def depth_filters_off() -> dict[DepthFilter, bool]:
+    return dict.fromkeys(get_args(DepthFilter), False)
+
+
+class CameraOptions(BaseModel):
+    # Applied by the camera before FLASH sees the depth map. Off by default so
+    # the live depth view exposes sensor holes and measured noise.
+    depth_processing: dict[DepthFilter, bool] = Field(default_factory=depth_filters_off)
+
+
+class TrackingStart(CameraOptions):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     engine: Literal["experiment"] = "experiment"
     tracking_method: LiveTrackingMethod = "surface"
@@ -66,11 +77,6 @@ class TrackingStart(BaseModel):
         "lite_any_stereo_v2_m",
         "lite_any_stereo_v2_l",
     ] = Field(default_factory=preferred_depth_source)
-    # Applied by the camera before FLASH sees the depth map. Off by default so
-    # the live depth view exposes sensor holes and measured noise.
-    depth_processing: dict[Literal["spatial", "temporal", "hole_filling"], bool] = Field(
-        default_factory=lambda: dict.fromkeys(("spatial", "temporal", "hole_filling"), False)
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -117,7 +123,7 @@ class TrackingControl(BaseModel):
     prompt: str = ""
     point: tuple[float, float] | None = None
     frame_id: int | None = None
-    depth_processing: dict[Literal["spatial", "temporal", "hole_filling"], bool] | None = None
+    depth_processing: dict[DepthFilter, bool] | None = None
     enabled: bool | None = None
 
     @model_validator(mode="after")
@@ -129,10 +135,9 @@ class TrackingControl(BaseModel):
         if self.action == "rgbd_assistance" and self.enabled is None:
             raise ValueError("Supply whether RGB-D assistance should be enabled")
         if self.action == "depth_filters" and (
-            self.depth_processing is None
-            or set(self.depth_processing) != {"spatial", "temporal", "hole_filling"}
+            self.depth_processing is None or self.depth_processing.keys() != depth_filters_off().keys()
         ):
-            raise ValueError("Supply all three depth-filter switches")
+            raise ValueError("Supply all depth-filter switches")
         return self
 
 
@@ -361,6 +366,8 @@ async def control(req: TrackingControl) -> dict:
         raise HTTPException(409, "The tracking process has stopped") from exc
     if req.action == "retain_visible_frame" and run._active_config is not None:
         run._active_config["retain_visible_frame"] = req.enabled
+    if req.action == "depth_filters" and run._active_config is not None:
+        run._active_config["depth_processing"] = req.depth_processing
     return {"id": req.id}
 
 

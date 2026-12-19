@@ -38,6 +38,7 @@ doing the thing it names, not skimmed afterwards.
 | `pull-request`      | opening a PR, rewriting a body, or preparing a branch for review                         |
 | `verifying-changes` | writing tests for a fix, auditing a branch, or calling something proven                  |
 | `flash-terminology` | using, explaining, or introducing FLASH tracking terminology in any response or artifact |
+| `flash-settings`    | [adding a FLASH setting or changing persistence](.agents/skills/flash-settings/SKILL.md) |
 | `design-doc`        | writing or reviewing a design document                                                   |
 | `gui-async-hygiene` | changing anything under `src/lerobot/gui`                                                |
 | `remote-rig`        | running training, inference or the GUI on another machine                                |

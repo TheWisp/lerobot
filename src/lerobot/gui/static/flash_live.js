@@ -24,16 +24,8 @@ async function controlFlashLive(action, point, frameId=flashLive.frame?.frame_id
     } catch(error) { liveElement('status').textContent = error.message; }
 }
 async function saveFlashLiveTrackingDefaults(){
-    const options={
-        mose3_pose_mode:liveElement('depth-assistance').value,
-        depth_source:liveElement('geometry-source').value,
-        mose3_window_images:Number(liveElement('mose3-window').value),
-        retain_visible_frame:liveElement('context-strategy').value==='visible_memory'};
     const setup=await editorRequest('/api/run/flash/editor/settings');
-    const pipeline=structuredClone(setup.pipeline_settings);
-    if(pipeline.shared_matching)pipeline.shared_matching.backend=liveElement('matching').value;
-    const updated={...setup,...options,pipeline_settings:pipeline};
-    const saved=await editorRequest('/api/run/flash/editor/settings',updated,'PUT');
+    const saved=await putFlashSetup(flashPreferences.collect(liveElement('tracking-controls'),setup));
     flashEditor.setup=saved;
     return saved;
 }
@@ -62,9 +54,10 @@ async function setFlashLiveContextStrategy(strategy){
         syncFlashLiveControls();
     }
 }
+function flashDepthPanel(){return liveElement('depth-summary').closest('details');}
 function updateFlashDepthFilterSummary() {
-    const enabled=['spatial','temporal','hole-filling'].filter(key=>liveElement('depth-'+key).checked);
-    liveElement('depth-summary').textContent=`Camera depth filters: ${enabled.length?enabled.join(', ').replace('hole-filling','hole filling'):'off'}`;
+    const enabled=flashPreferences.fields(flashDepthPanel()).filter(field=>field.checked).map(field=>field.name);
+    liveElement('depth-summary').textContent=`Camera depth filters: ${enabled.length?enabled.join(', ').replaceAll('_',' '):'off'}`;
 }
 async function setFlashLiveStream(mode) {
     if(!['raw','processed'].includes(mode))return;
@@ -120,8 +113,7 @@ async function controlFlashDepthFilters() {
     if(!flashLive.running)return;
     const id=crypto.randomUUID();
     flashLive.depthFilterPendingId=id;
-    const depth_processing=Object.fromEntries(['spatial','temporal','hole-filling'].map(key=>
-        [key.replace('-','_'),liveElement('depth-'+key).checked]));
+    const depth_processing=flashPreferences.collect(flashDepthPanel());
     try {await liveRequest('control',{id,action:'depth_filters',depth_processing});}
     catch(error){flashLive.depthFilterPendingId=null;liveElement('status').textContent=error.message;}
 }
@@ -163,7 +155,8 @@ function syncFlashLiveControls(){
     const caps=flashLiveCapabilities();
     if(caps.anchors&&typeof caps.metric_pose==='boolean'&&caps.metric_pose!==flashLive.displayAssistance){
         flashLive.displayAssistance=caps.metric_pose;
-        liveElement('pose-source').value=caps.metric_pose?'rgbd':'prediction';
+        liveElement('pose-source').value=caps.metric_pose?
+            flashPreferences.read(liveElement('pose-source'),liveElement('pose-source').options[0].value):'prediction';
     }
     if(caps.metric_pose===false)liveElement('pose-source').value='prediction';
     liveElement('pose-source').querySelector('[value="rgbd"]').disabled=caps.metric_pose===false;
@@ -251,7 +244,7 @@ function setFlashLiveTrajectory(data){
     flashLive.trajectory?.dispose();flashLive.trajectory=null;
     flashLive.viewer?.setOverlayRenderer(null);
     const tools=liveElement('trajectory-tools');tools.hidden=!data;
-    liveElement('trajectory').disabled=!data?.points.length;liveElement('trajectory').checked=true;
+    liveElement('trajectory').disabled=!data?.points.length;
     tools.title=data?.points.length?'Dispatched targets; waypoint times are relative to playback':'No dispatched targets in this recording';
     if(data?.points.length)flashLive.trajectory=new FlashTrajectory(liveElement('image').parentElement,data,async time=>{
         stopFlashHistoryPlayback();const frames=flashLive.historyFrames||[];
@@ -701,8 +694,7 @@ async function pollFlashLive() {
             !!flashEditor.execution?.running||flashLive.activeDepthSource!=='sensor';
         if(estimate.depth_processing && (!flashLive.depthFilterPendingId ||
             estimate.command_id===flashLive.depthFilterPendingId)){
-            for(const key of ['spatial','temporal','hole-filling'])
-                liveElement('depth-'+key).checked=!!estimate.depth_processing[key.replace('-','_')];
+            flashPreferences.restore(flashDepthPanel(),estimate.depth_processing);
             flashLive.depthFilterPendingId=null;
             updateFlashDepthFilterSummary();
         }
@@ -1174,7 +1166,8 @@ function followFlashLive() {
     flashLive.playbackTimeS=null;
     flashLive.overlay=null;flashLive.overlayRecording=null;liveElement('objects').textContent='';
     liveElement('recording').value='recent';flashLive.historyUpdated=0;
-    setFlashLiveView('2d');
+    flashLive.streamMode=flashPreferences.read(liveElement('stream-mode'),liveElement('stream-mode').dataset.mode);
+    setFlashLiveView(flashPreferences.read(liveElement('view-mode'),liveElement('view-mode').dataset.mode));
     updateFlashLiveMode();
 }
 function updateFlashLiveMode() {
