@@ -7,7 +7,7 @@
     <script>document.title = `LeRobot GUI [${window.location.host}]`;</script>
     <link rel="stylesheet" href="/static/style.css?v=174">
     <link rel="stylesheet" href="/static/flash_experiments.css?v=40">
-    <link rel="stylesheet" href="/static/flash_editor.css?v=34">
+    <link rel="stylesheet" href="/static/flash_editor.css?v=35">
     <script type="importmap">{"imports":{"three":"/static/vendor/three.module.js"}}</script>
 </head>
 <body>
@@ -605,7 +605,22 @@
                     </div>
                 </div>
                 <div id="flash-editor-empty"><strong>Record a demonstration</strong><p>Use teleoperation to show the task, then choose Finish recording to save it in Demos.</p></div>
-                <details id="flash-editor-diagnostics" hidden><summary>Run diagnostics</summary><div id="flash-editor-diagnostics-content"></div></details>
+                <details id="flash-editor-diagnostics" hidden>
+                    <summary>Run diagnostics</summary>
+                    <table id="flash-editor-rollout-poses" aria-label="Object pose sources and RGB-D fit" hidden>
+                        <thead><tr>
+                            <th>Object</th>
+                            <th>This frame</th>
+                            <th title="Usable now out of initially valid points">Coverage</th>
+                            <th title="Usable points that agree with the fitted motion">Agreement</th>
+                            <th>Rollout · tracking results</th>
+                            <th title="Total usable points out of total initially valid points">Coverage</th>
+                            <th title="Total agreeing points out of total usable points">Agreement</th>
+                        </tr></thead>
+                        <tbody></tbody>
+                    </table>
+                    <div id="flash-editor-diagnostics-content"></div>
+                </details>
                 <div id="flash-editor-output-divider" class="section-resize-handle" role="separator" aria-label="Resize output" aria-orientation="horizontal" aria-controls="flash-editor-run-log" tabindex="0" hidden></div>
                 <details id="flash-editor-run-log" hidden>
                     <summary>Output</summary>
@@ -1160,10 +1175,10 @@ nebius iam auth-public-key generate \
     <script src="/static/flash_experiments.js?v=58"></script>
     <script src="/static/flash_pipeline_settings.js?v=3"></script>
     <script src="/static/flash_trajectory.js?v=6"></script>
-    <script src="/static/flash_live.js?v=82"></script>
+    <script src="/static/flash_live.js?v=83"></script>
     <script src="/static/flash_jaws.js?v=4"></script>
-    <script src="/static/flash_editor.js?v=66"></script>
-    <script src="/static/flash_editor_preview.js?v=28"></script>
+    <script src="/static/flash_editor.js?v=67"></script>
+    <script src="/static/flash_editor_preview.js?v=29"></script>
     <script src="/static/overlay_gate.js?v=1"></script>
     <script src="/static/mask_seed.js?v=4"></script>
     <script src="/static/overlay_pull_gate.js?v=3"></script>

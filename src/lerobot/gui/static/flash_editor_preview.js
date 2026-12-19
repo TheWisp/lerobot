@@ -209,10 +209,13 @@ window.FlashStagePreview = (() => {
         if(node.hidden)return;
         if(!state.position){
             const origin=overlay().getBoundingClientRect();
+            // Keep playback controls reachable when diagnostics reduce the viewer height.
+            node.style.maxHeight=state.playback&&el('diagnostics').open?`${origin.bottom-24}px`:'';
             const box=node.getBoundingClientRect();
             node.style.left=Math.max(8,Math.min(innerWidth-box.width-8,origin.left+16))+'px';node.style.top='';
             node.style.bottom=Math.max(8,Math.min(innerHeight-box.height-8,innerHeight-origin.bottom+16))+'px';return;
         }
+        node.style.maxHeight='';
         const bounds=portal.getBoundingClientRect(),box=node.getBoundingClientRect();
         const maxX=Math.max(8,bounds.width-box.width-8),maxY=Math.max(8,bounds.height-box.height-8);
         state.position=[Math.max(8,Math.min(maxX,state.position[0])),Math.max(8,Math.min(maxY,state.position[1]))];

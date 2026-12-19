@@ -96,6 +96,7 @@ async function setFlashLiveStream(mode) {
         else {
             flashLive.packet=null;flashLive.previewDepth=null;flashLive.overlay=null;
             flashLive.frame=null;flashLive.bitmap?.close();flashLive.bitmap=null;
+            flashEditor.showPoseFrame?.();
             liveElement('objects').textContent='';
             liveElement('image').getContext('2d').clearRect(0,0,liveElement('image').width,liveElement('image').height);
             liveElement('play-time').textContent=`${Math.max(0,at-flashHistoryOrigin(at)).toFixed(2)} s`;
@@ -843,6 +844,7 @@ async function displayFlashLivePacket(buffer, generation, request, replay=false,
     if(!replay&&flashLive.acceptPacket&&!flashLive.acceptPacket(packet)){bitmap.close();return false;}
     flashLive.bitmap?.close();flashLive.bitmap=bitmap;flashLive.packet=packet;flashLive.previewDepth=null;
     flashLive.frame={frame_id:packet.frame, frozen:false};
+    if(replay)flashEditor.showPoseFrame?.();
     await drawFlashLive();
 }
 async function refreshFlashHistory() {
@@ -1203,6 +1205,7 @@ async function playFlashHistory() {
         flashLive.playbackTimeS=null;
         flashLive.frame=null;
         flashLive.packet=null;flashLive.previewDepth=null;flashLive.overlay=null;
+        flashEditor.showPoseFrame?.();
         flashLive.bitmap?.close();flashLive.bitmap=null;
         flashLive.episodeImage?.getContext('2d').clearRect(0,0,flashLive.episodeImage.width,flashLive.episodeImage.height);
         const canvas=liveElement('image');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);

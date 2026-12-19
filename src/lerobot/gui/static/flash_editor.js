@@ -1057,6 +1057,7 @@ function renderFlashEditor({poll=false}={}){
     editorElement('edit-view').hidden=live||rollout||!doc;
     editorElement('run-log').hidden=!rollout&&!live;
     editorElement('diagnostics').hidden=!rollout;
+    if(!rollout)flashEditor.showPoseFrame=null;
     editorElement('output-divider').hidden=editorElement('run-log').hidden||!editorElement('run-log').open;
     editorElement('live-host').hidden=!live||!flashEditor.recording;
     editorElement('preview-host').hidden=(!live&&!rollout)||!flashLive.visible||!!flashEditor.recording;
@@ -1465,6 +1466,8 @@ async function openFlashRollout(entry){
         if(!flashEditor.execution?.running&&flashEditor.setup?.live_tracking_method!=='mose3')await stopFlashEditorPreview();
         flashEditor.player?.pause();
         flashEditor.mode='rollout';flashEditor.entry=entry;
+        flashEditor.showPoseFrame=null;
+        editorElement('rollout-poses').hidden=true;
         editorElement('diagnostics-content').textContent='Reading recorded diagnostics…';
         mountFlashEditorPreview();renderFlashEditor();
         flashLive.streamMode='processed';setFlashLiveView('2d');syncFlashLiveControls();
@@ -1486,13 +1489,101 @@ async function openFlashRollout(entry){
     finally{flashEditor.busy=false;renderFlashEditor();}
 }
 
+function flashPoseSummary(cell,sources,mode){
+    const {frames,depth_supported:depth,predicted,no_pose:noPose,unknown,rgbd_fit_fraction:fraction}=sources;
+    const parts=[];
+    if(fraction!=null)parts.push(`${(fraction*100).toFixed(1)}% RGB-D (${depth}/${frames})`);
+    else if(mode==='model'||mode==='native')parts.push('RGB-D fit off');
+    else if(mode!=='rgbd')parts.push('Fit mode unknown');
+    if(depth&&fraction==null)parts.push(`${depth} RGB-D`);
+    cell.textContent=parts.join(' · ')||'No pose data';
+    const detail=document.createElement('small');
+    detail.textContent=frames?`${predicted} predicted · ${noPose} without a pose`:'';
+    if(unknown)detail.textContent+=(frames?' · ':'')+`${unknown} unknown`;
+    cell.append(detail);
+}
+function flashFitRatio(row,label,summary){
+    const cell=row.insertCell(),value=document.createTextNode(''),counts=document.createElement('small');
+    cell.append(value,counts);
+    cell.title=summary?`${label} across ${summary.frames} frame${summary.frames===1?'':'s'}`:label;
+    const update=(count,total)=>{
+        const known=Number.isInteger(count)&&Number.isInteger(total)&&total>0&&count>=0&&count<=total;
+        value.textContent=known?`${(100*count/total).toFixed(1)}%`:'—';
+        counts.textContent=known?`${count.toLocaleString()} / ${total.toLocaleString()}`:'';
+    };
+    update(summary?.count,summary?.total);
+    return update;
+}
+function flashPoseReason(obj,fit){
+    const d=obj?.diagnostics;
+    if(!fit||d?.inliers==null)return obj?.reason||'';
+    const {initial_metric_support:initial,visible_depth_points:usable,inliers}=d;
+    const {registration_threshold_m:threshold,registration_min_inliers:minimum}=fit;
+    // measured_motion requires both the configured minimum and half the initial
+    // support. Explain the recorded decision, never infer acceptance from counts.
+    const required=initial!=null&&minimum!=null?Math.max(minimum,Math.ceil(initial/2)):null;
+    const agreement=usable===0?'No usable points':`${inliers} agree`+(threshold!=null?` within ${threshold*1000} mm`:'');
+    return agreement+(required!=null?` · need ${required}`:'');
+}
+function showFlashPoseSources(data){
+    const table=editorElement('rollout-poses'),body=table.tBodies[0];
+    body.replaceChildren();
+    table.classList.toggle('fit-off',!data.rgbd_fit);
+    const cells=[];
+    for(const [role,obj] of Object.entries(data.objects||{})){
+        if(!obj.pose_sources)continue;
+        const row=body.insertRow(), name=document.createElement('th');
+        name.scope='row';name.textContent=obj.name;row.append(name);
+        const current=row.insertCell(),source=document.createElement('strong'),reason=document.createElement('small');
+        current.append(source,reason);
+        const coverage=flashFitRatio(row,'Usable / initially valid');
+        const agreement=flashFitRatio(row,'Agreeing / usable');
+        flashPoseSummary(row.insertCell(),obj.pose_sources,data.pose_mode);
+        flashFitRatio(row,'Total usable / initially valid',obj.coverage);
+        flashFitRatio(row,'Total agreeing / usable',obj.agreement);
+        cells.push({role,source,reason,coverage,agreement});
+    }
+    if(!cells.length)return;
+    table.hidden=false;
+    const labels={
+        depth_supported:'RGB-D fit',
+        metric_prediction:data.pose_mode==='rgbd'?'Model fallback':'Model prediction',
+        lost:'No usable pose',rgb_prediction:'No usable pose',
+    };
+    // The drawn overlay can persist across captures. Only the displayed packet
+    // tells us what was recorded for this particular frame.
+    const diagnostics=editorElement('diagnostics');
+    flashEditor.showPoseFrame=()=>{
+        if(!diagnostics.open)return;
+        for(const {role,source,reason,coverage,agreement} of cells){
+            const obj=flashLive.packet?.objects?.[role],status=obj?.status;
+            source.dataset.source=status||'';
+            source.textContent=labels[status]||(obj?'Pose source unknown':'No result recorded');
+            reason.textContent=flashPoseReason(obj,data.rgbd_fit);
+            const d=obj?.diagnostics;
+            coverage(d?.visible_depth_points,d?.initial_metric_support);
+            agreement(d?.inliers,d?.visible_depth_points);
+        }
+    };
+    flashEditor.showPoseFrame();
+}
 function renderFlashRunDiagnostics(data) {
     const root=editorElement('diagnostics-content');root.replaceChildren();
+    showFlashPoseSources(data);
     const mm=value=>value==null?'Unavailable':`${value.toFixed(1)} mm`;
     const add=(label,text)=>{const p=document.createElement('p');const b=document.createElement('strong');b.textContent=label+' ';p.append(b,document.createTextNode(text));root.append(p);};
+    if(data.tracking_method==='mose3'){
+        if(!Object.keys(data.objects).length)add('Pose source','No object results recorded.');
+        else if(data.pose_mode==='rgbd'){
+            add('Pose source','RGB-D counts frames where current depth supplied the pose. A model fallback can still provide a usable pose. Neither source establishes accuracy.');
+            add('Coverage','Share of initially valid points usable in the frame.');
+            add('Agreement','Share of usable points that fit the same motion. Both rollout percentages use total point counts across frames with evidence, including model fallback.');
+        }
+    }
     for(const obj of Object.values(data.objects||{})){
         const a=obj.initial_alignment;
-        add(obj.name,`${obj.mapped_landmarks??'—'}/${obj.landmarks} landmarks matched at initialization · ${Object.entries(obj.statuses).map(([k,v])=>`${k}: ${v} frames`).join(' · ')}`);
+        const statuses=obj.pose_sources?'':' · '+Object.entries(obj.statuses).map(([k,v])=>`${k}: ${v} frames`).join(' · ');
+        add(obj.name,`${obj.mapped_landmarks??'—'}/${obj.landmarks} landmarks matched at initialization${statuses}`);
         add('Initial alignment',a?`${mm(a.position_median_m==null?null:a.position_median_m*1000)} median disagreement with live depth; signed camera depth ${mm(a.camera_z_median_m==null?null:a.camera_z_median_m*1000)} (${a.depth_source}, ${a.points} points).`:'No initialization depth check recorded.');
         add('Tracking',`Fit residual median: accepted RGB-D ${mm(obj.fit_residual_mm?.median)}, model ${mm(obj.model_fit_residual_mm?.median)} · pose change from initial, max ${mm(obj.pose_change_mm?.max)} (includes object motion).`);
     }
@@ -1622,6 +1713,10 @@ function initFlashOutputDivider(){
     log.addEventListener('toggle',()=>{
         handle.hidden=log.hidden||!log.open;
         resize(preferred,false);
+    });
+    editorElement('diagnostics').addEventListener('toggle',()=>{
+        resize(preferred,false);
+        flashEditor.showPoseFrame?.();
     });
     handle.addEventListener('pointerdown',event=>{
         event.preventDefault();handle.setPointerCapture(event.pointerId);handle.classList.add('dragging');
