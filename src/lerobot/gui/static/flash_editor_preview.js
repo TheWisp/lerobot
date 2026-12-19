@@ -276,7 +276,7 @@ window.FlashStagePreview = (() => {
         state.debugAvailable=available;state.session=data.session_id;
         if(state.debug&&(!available||state.debug.session!==state.session))stopDebug();
         if(debugChanged)render();
-        const detail=!data.running?'Stopped':estimate.status==='error'?'Selection failed':estimate.status==='loading_models'?'Finding object…':
+        const detail=!data.running?'Stopped':estimate.status==='error'?'Selection failed':estimate.status==='loading_models'?(estimate.message||'Finding object…'):
             estimate.status==='tracking'?flashTrackingLabel(estimate):data.running?'Live':'Stopped';
         const fps=currentFlashFlow()?.fps??estimate.timings?.processed_fps;
         const rate=data.running&&(estimate.status==='tracking'||currentFlashFlow())&&Number.isFinite(fps)&&fps>0?` · ${fps.toFixed(1)} fps`:'';

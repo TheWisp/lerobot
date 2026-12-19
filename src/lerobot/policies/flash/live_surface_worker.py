@@ -743,7 +743,7 @@ def run(
                         and warm is not None
                         and command.get("plan_directory")
                         and live is warm.tracker
-                        and warm.matches(command["plan_directory"])
+                        and warm.matches(command["plan_directory"], preview=not command.get("prepare_for"))
                     ):
                         paused = False
                         # Apply refreshes every object without changing the editor's selected stage
@@ -857,7 +857,12 @@ def run(
                                     model,
                                     prepare_recorded_bundle,
                                     progress=recording_progress,
+                                    preview=not command.get("prepare_for"),
                                 )
+                                # The scene may have changed while the recording was processed.
+                                # Use the latest complete camera frame below, as on subsequent steps.
+                                selected = None
+                                state("loading_models", message="Matching demo objects to the live scene…")
                             else:
                                 live = MoSE3DemoSession(
                                     settings,

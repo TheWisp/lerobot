@@ -223,7 +223,7 @@ class MoSE3RunTracker:
                 "Choose an initial object reference where the object is visible with depth."
             ) from exc
 
-    def validate_demo_images(self, *, progress=None):
+    def validate_demo_images(self, *, progress=None, prepare_full=False):
         """Resolve recorded motion before constructing the motor execution plan."""
         import torch
 
@@ -243,13 +243,22 @@ class MoSE3RunTracker:
                 context = stage["context"]
                 role = context["stage"]["reference"]
                 name = context["stage"]["name"]
-                print(f"Preparing demo reference for {name}…", flush=True)
                 start = context["entry_frame"]
                 span = RecordedRange(role, start, context["stage"]["end"])
                 saved = recording.read(span)
-                if not self.plan["closed_loop"] and saved is None:
+                if not (prepare_full or self.plan["closed_loop"]) and saved is None:
                     span = RecordedRange(role, start, start)
                     saved = recording.read(span)
+                total = span.end - span.start + 1
+                if saved is not None:
+                    message = f"Loading saved demo · {name} · {total} frames"
+                elif self.graph.needs("metric_motion"):
+                    message = f"Preparing demo · {name} · 0/{total} frames"
+                else:
+                    message = f"Preparing demo reference · {name}"
+                print(message, flush=True)
+                if progress:
+                    progress(message)
                 masks = recording.read_masks(span) if saved is None else None
                 if role not in self.sessions:
                     self.sessions[role] = self._stage_session(stage, recording.mask(saved or masks))
@@ -273,8 +282,16 @@ class MoSE3RunTracker:
                 if not self.graph.needs("metric_motion"):
                     continue
 
-                def report(done, name=name, total=span.end - span.start + 1):
-                    progress(f"Tracking recorded {name} · {done}/{total} frames")
+                last_log = 0
+
+                def report(done, name=name, total=total):
+                    nonlocal last_log
+                    message = f"Preparing demo · {name} · {done}/{total} frames"
+                    progress(message)
+                    # Publish every batch to the UI, but only log each tenth of the range.
+                    if done * 10 // total > last_log:
+                        last_log = done * 10 // total
+                        print(message, flush=True)
 
                 track = saved or recording.track(session, span, report if progress else None, masks=masks)
                 end = span.end if self.plan["closed_loop"] else start

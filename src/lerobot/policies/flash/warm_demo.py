@@ -24,6 +24,7 @@ class WarmDemo:
         self.tracker = None
         self.prepared_for = None
         self.plan_directory = None
+        self.full_motion = False
         self.context = None
         self.motor = None
         self.journal = None
@@ -40,8 +41,12 @@ class WarmDemo:
     def active(self):
         return self.motor is not None
 
-    def matches(self, directory):
-        return self.tracker is not None and self.plan_directory == Path(directory)
+    def matches(self, directory, *, preview=False):
+        return (
+            self.tracker is not None
+            and self.plan_directory == Path(directory)
+            and (not preview or self.full_motion)
+        )
 
     def current_keyframe(self):
         if self.motor is not None:
@@ -65,12 +70,12 @@ class WarmDemo:
                 return {**key, **selected}
         raise ValueError("No matching reference in the prepared demo")
 
-    def select(self, directory, context, source, model, prepare_bundle, *, progress=None):
+    def select(self, directory, context, source, model, prepare_bundle, *, progress=None, preview=True):
         if self.active:
             raise ValueError("End the robot run before changing its reference")
         self.prepared_for = None
         self.context = dict(context)
-        if self.matches(directory):
+        if self.matches(directory, preview=preview):
             return self.tracker
         if self.tracker is not None:
             self.tracker.close()
@@ -95,10 +100,12 @@ class WarmDemo:
         )
         # A cancelled or failed recording must not become a reusable warm session.
         try:
-            tracker.validate_demo_images(progress=progress)
+            # A direct open-loop Apply without a preview only needs the entry poses.
+            tracker.validate_demo_images(progress=progress, prepare_full=preview)
         except Exception:
             tracker.close()
             raise
+        self.full_motion = preview or plan["closed_loop"]
         self.tracker = tracker
         return tracker
 

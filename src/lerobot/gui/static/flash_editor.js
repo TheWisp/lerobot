@@ -21,7 +21,7 @@ async function selectFlashPreviewDemo(){
     const match=flashEditor.match,id=editorElement('apply-demo').value;
     match.data=null;match.index=0;
     const clear=clearFlashDemoMatch({keepTracking:!!id&&flashEditor.setup?.live_tracking_method==='mose3'}),generation=match.generation;
-    match.loading=!!id;renderFlashPreviewStage();
+    match.loading=!!id;renderFlashEditor();
     await clear;
     if(!id||generation!==match.generation)return;
     try{
@@ -29,7 +29,7 @@ async function selectFlashPreviewDemo(){
         if(generation!==match.generation||editorElement('apply-demo').value!==id)return;
         setFlashPreviewData(data);
     }catch(error){if(generation===match.generation)editorStatus(error.message);}
-    finally{if(generation===match.generation){match.loading=false;renderFlashPreviewStage();scheduleFlashDemoMatch();}}
+    finally{if(generation===match.generation){match.loading=false;scheduleFlashDemoMatch();renderFlashEditor();}}
 }
 // The selected range determines the clip. Its reference_index points to the
 // original shared match used by Apply, even when one arm starts much later.
@@ -85,6 +85,10 @@ function scheduleFlashDemoMatch(){
     if(!flashEditor.previewRunning&&(!flashEditor.setup.robot||!flashEditor.setup.camera)){
         editorStatus('Select a robot and camera in Settings for live matching.');return;
     }
+    // Lock Apply before the debounced request. A worker status poll can still
+    // describe the previous demo until this selection reaches the worker.
+    match.request=null;match.preparing=true;
+    renderFlashEditor();
     const generation=match.generation;
     match.timer=setTimeout(()=>{if(generation===match.generation)void startFlashDemoMatch();},150);
 }
@@ -133,7 +137,7 @@ async function startFlashDemoMatch(){
     const data=match.data,stage=flashPreviewStage();if(!stage||stage.reference==='world')return;
     if(flashEditor.busy||flashEditor.recording||flashEditor.execution?.running)return;
     const generation=++match.generation;
-    const request=crypto.randomUUID();match.request=request;match.loading=true;match.failed=false;renderFlashPreviewStage();
+    const request=crypto.randomUUID();match.request=request;match.loading=true;match.preparing=true;match.failed=false;renderFlashEditor();
     editorStatus('Preparing demo preview…');
     try{
         if(!flashEditor.previewRunning||!flashLive.visible)await startFlashEditorPreview();
@@ -149,8 +153,8 @@ async function startFlashDemoMatch(){
         match.active=true;
         editorElement('match-status').textContent='Finding matching points…';
         drawFlashDemoReference();editorStatus('');
-    }catch(error){if(generation===match.generation){match.active=false;match.failed=true;match.request=null;editorStatus(error.message);}}
-    finally{if(generation===match.generation){match.loading=false;renderFlashPreviewStage();}}
+    }catch(error){if(generation===match.generation){match.active=false;match.failed=true;match.preparing=false;match.request=null;editorStatus(error.message);}}
+    finally{if(generation===match.generation){match.loading=false;renderFlashEditor();}}
 }
 async function showFlashDemoReference(frame){
     const match=flashEditor.match,encoded=match.images[frame];
@@ -417,8 +421,10 @@ function mountFlashEditorPreview(){
     flashLive.onState=data=>{
         window.FlashStagePreview?.status(data);
         const match=flashEditor.match,state=data.estimate;
+        if(!data.running&&match.preparing&&!match.loading){match.preparing=false;renderFlashEditor();}
         if(match.request&&state?.demo_preview?.request_id===match.request){
-            match.preparing=!!state.preparing_recording;
+            const preparing=data.running&&(state.status==='loading_models'||state.status==='waiting_for_frame');
+            if(preparing!==match.preparing){match.preparing=preparing;renderFlashEditor();}
             if(state.status==='error'){match.active=false;match.loading=false;match.failed=true;editorElement('match-status').textContent=state.message;editorStatus(state.message);renderFlashPreviewStage();}
             else if(state.status==='loading_models')editorElement('match-status').textContent=state.message;
         }else if(match.active&&match.landmarks.length&&state?.status==='tracking'){
@@ -1099,7 +1105,7 @@ function renderFlashEditor({poll=false}={}){
     editorElement('record').disabled=busy||!!flashEditor.recording||(!flashEditor.setup?.robot)||(!flashEditor.setup?.teleop)||!!flashEditor.trackingPid;
     editorElement('start').hidden=!!flashEditor.previewRunning||!!flashEditor.recording||!!flashEditor.execution?.running;
     editorElement('start').disabled=busy||!!flashEditor.trackingPid||!!flashLive.optionsPending;
-    editorElement('apply').disabled=busy||!!flashLive.optionsPending||!flashEditor.controlsReady||(live&&!!flashEditor.match.preparing)||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
+    editorElement('apply').disabled=busy||!!flashLive.optionsPending||!flashEditor.controlsReady||(live&&(flashEditor.match.loading||flashEditor.match.preparing))||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running;
     editorElement('rest').disabled=busy||!flashEditor.setup?.robot||!!flashEditor.recording||!!flashEditor.trackingPid||!!flashEditor.execution?.running|| (!!flashEditor.runActive&&!flashEditor.previewRunning);
     const stopLabel=flashEditor.rebuildPid?'Cancel tracking':flashEditor.recording?'Finish recording':
         flashEditor.execution?.running?(flashEditor.execution.mode==='robot'?'Stop robot':flashEditor.execution.mode==='simulation'?'Stop test run':'Stop run'):
@@ -1439,7 +1445,7 @@ document.addEventListener('pointerdown',event=>{
     if(menu?.open&&!menu.contains(event.target))menu.open=false;
 });
 async function applyFlashDemo(id=editorElement('apply-demo').value){
-    if(flashEditor.busy||flashLive.optionsPending)return;
+    if(flashEditor.busy||flashLive.optionsPending||editorElement('apply').disabled)return;
     if(!id){editorStatus('Choose a demo to apply.');return;}
     if(flashEditor.dirty&&!(await saveFlashDemo()))return;
     const queue=editorElement('control-queue'),menu=editorElement('control-options');
