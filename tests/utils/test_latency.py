@@ -521,6 +521,7 @@ class TestTracer:
 class TestOverhead:
     """Capture overhead must stay well below 1 ms / iter at 60 Hz."""
 
+    @pytest.mark.timing
     @pytest.mark.parametrize("with_aggregator", [True, False])
     def test_per_iteration_overhead(self, with_aggregator):
         agg = LatencyAggregator() if with_aggregator else None

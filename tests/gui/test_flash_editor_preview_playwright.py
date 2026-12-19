@@ -358,7 +358,8 @@ def test_live_reference_uses_initial_frame_and_survives_history_expiry(
         page.locator("#flash-live-select").click()
     elif selection == "point":
         page.locator("#flash-live-pick").click()
-        page.locator("#flash-live-image").click()
+        with page.expect_request_finished(lambda r: r.url.endswith("/api/run/flash/tracking/control")):
+            page.locator("#flash-live-image").click()
         assert controls[-1]["frame_id"] == 10
     else:
         page.evaluate("setFlashLiveView('3d')")
@@ -378,7 +379,8 @@ def test_live_reference_uses_initial_frame_and_survives_history_expiry(
         # Pick a known non-central source pixel after orbiting. A screen-coordinate
         # shortcut cannot return this original RGB coordinate.
         x, y = page.evaluate("flashLive.viewer.project([[(120-160)/320,(70-90)/320,1]])[0]")
-        page.mouse.click(box["x"] + x, box["y"] + y)
+        with page.expect_request_finished(lambda r: r.url.endswith("/api/run/flash/tracking/control")):
+            page.mouse.click(box["x"] + x, box["y"] + y)
         page.wait_for_function("!flashLive.picking")
         assert controls[-1]["frame_id"] == 10
         np.testing.assert_allclose(controls[-1]["point"], [120, 70], atol=1)
