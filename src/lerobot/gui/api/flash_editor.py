@@ -1856,7 +1856,6 @@ async def _start_demo(request, identity, client):
     from . import flash_tracking
 
     global _preview_process, _execution_process, _execution_directory
-    deadline = time.monotonic() + _WARM_APPLY_TIMEOUT_S
 
     def prepare():
         from lerobot.policies.flash.demo_execution import PLAN_VERSION
@@ -1972,6 +1971,15 @@ async def _start_demo(request, identity, client):
     def snapshot():
         import shutil
 
+        if warm_process is not None:
+            # A second tab or a click racing a preview update must never queue
+            # a robot start behind a long recording job.
+            state_path = flash_tracking._directory / "state.json"
+            if state_path.exists() and json.loads(state_path.read_text()).get("status") in {
+                "loading_models",
+                "waiting_for_frame",
+            }:
+                raise HTTPException(409, "Demo preview is still preparing. Apply when tracking starts.")
         folder = Path(prepared_directory)
         atomic_json(
             destination / "run.json",
@@ -2013,7 +2021,7 @@ async def _start_demo(request, identity, client):
             raise HTTPException(409, "Apply cancelled because the editor disconnected")
         if warm_process is not None:
             await _apply_warm_demo(
-                warm_process, camera, extra, prepared_directory, destination, source, client, deadline
+                warm_process, camera, extra, prepared_directory, destination, source, client
             )
             _preview_process = _execution_process = warm_process
             _execution_directory = destination
@@ -2046,7 +2054,7 @@ async def _start_demo(request, identity, client):
     }
 
 
-async def _apply_warm_demo(process, camera, extra, prepared_directory, destination, source, client, deadline):
+async def _apply_warm_demo(process, camera, extra, prepared_directory, destination, source, client):
     """Reuse the inspected worker; only the explicit final command enables motors."""
     from . import flash_tracking
 
@@ -2090,6 +2098,8 @@ async def _apply_warm_demo(process, camera, extra, prepared_directory, destinati
         }
 
     command = await asyncio.get_running_loop().run_in_executor(_io, selection)
+    # Start the worker timeout after compiling and copying the plan.
+    deadline = time.monotonic() + _WARM_APPLY_TIMEOUT_S
     await check_pending()
     process.stdin.write((json.dumps(command) + "\n").encode())
     await process.stdin.drain()

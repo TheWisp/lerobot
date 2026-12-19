@@ -614,6 +614,40 @@ async def test_camera_exit_only_fails_a_run_that_was_still_active(tmp_path, monk
         assert json.loads((directory / "execution.json").read_text())["state"] == "failed"
 
 
+def test_open_loop_preview_fills_closed_loop_cache(prepared_mose3, tmp_path):
+    from lerobot.policies.flash.appearance import Sam3MaskSource
+    from lerobot.policies.flash.demo_document import DemoKeyframe, save_document
+    from lerobot.policies.flash.warm_demo import WarmDemo
+    from tests.policies.flash.test_mose3_demo_preview import IdentityImageModel
+    from tests.policies.flash.test_mose3_execution import MaskAdapter
+
+    ds, doc = prepared_mose3
+    doc.keyframes = [DemoKeyframe(frame=i, reference="object_1") for i in range(5)]
+    save_document(ds, 0, doc)
+    warm = WarmDemo(tmp_path, None)
+    model = IdentityImageModel()
+    progress = []
+
+    def select(closed):
+        prepared = flash_editor._prepare_demo_plan(flash_editor.PrepareDemo(id="mose3", closed_loop=closed))
+        folder = flash_editor.EDITOR_DIR / "plans" / prepared["plan"]
+        context = json.loads((folder / "plan.json").read_text())["stages"][0]["context"]
+        masks = Sam3MaskSource(
+            {"object": "toy"}, camera_id="camera", adapter_factory=lambda **_: MaskAdapter()
+        )
+        return warm.select(folder, context, masks, model, None, progress=progress.append)
+
+    initial = select(False)
+    assert set(initial.plan["demo_poses"]) == {"0"}
+    assert progress[-1].endswith("toy · 5/5 frames")
+    assert model.calls
+    model.calls.clear()
+    feedback = select(True)
+    assert len(feedback.plan["demo_poses"]) == 5
+    assert not model.calls
+    feedback.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancel", ["disconnect", "timeout", "other_owner"])
 async def test_warm_apply_reserves_one_run_and_cancels_before_dispatch(
@@ -654,6 +688,11 @@ async def test_warm_apply_reserves_one_run_and_cancels_before_dispatch(
     monkeypatch.setattr(flash_editor, "time", clock)
     await flash_editor.preview()
     client = SimpleNamespace(is_disconnected=disconnected)
+    atomic_json(tmp_path / "state.json", {"status": "loading_models", "preparing_recording": True})
+    with pytest.raises(HTTPException, match="still preparing"):
+        await flash_editor.apply_demo(request, client)
+    assert not sent and not await flash_editor.rollouts()
+    atomic_json(tmp_path / "state.json", {"status": "tracking"})
     first = asyncio.create_task(flash_editor.apply_demo(request, client))
     try:
         await asyncio.wait_for(matching.wait(), timeout=5)

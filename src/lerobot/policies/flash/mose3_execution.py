@@ -21,6 +21,7 @@ from .mose3_recording import (
     RECORDING_VERSION,
     SAMPLE_VERSION,
     RecordedRange,
+    RecordedTrack,
     Recording,
     reference_bundle,
 )
@@ -169,35 +170,14 @@ class MoSE3RunTracker:
         key = self.current_keyframe()
         return self.sessions.get(key["reference"]) if key else None
 
-    def _select_stage_object(self, stage):
-        previous = self.mask_source
-        previous.reset_tracking(clear_clicks=True)
-        selected_object = next(
-            obj
-            for obj in self.plan["document"]["objects"]
-            if obj["id"] == stage["context"]["stage"]["reference"]
-        )
-        self.mask_source = Sam3MaskSource(
-            {"object": stage["context"]["stage"]["name"]},
-            camera_id=self.plan["document"]["camera"],
-            resolution=previous.resolution,
-            adapter_factory=previous.adapter_factory,
-            detection_correction=previous.detection_correction,
-            click_sequence_start=previous.next_click_sequence,
-            seed_points_by_role=(
-                {"object": selected_object["point"]} if selected_object["point"] is not None else {}
-            ),
-        )
-
-    def _stage_session(self, stage, reference_mask):
+    def _stage_session(self, stage, source, reference_mask):
         from .mose3_demo_session import MoSE3DemoSession
 
-        self._select_stage_object(stage)
         session = None
         try:
             session = MoSE3DemoSession(
                 self.plan["settings"],
-                self.mask_source,
+                source,
                 self.model,
                 self.directory / stage["bundle"],
                 stage["context"],
@@ -223,11 +203,12 @@ class MoSE3RunTracker:
                 "Choose an initial object reference where the object is visible with depth."
             ) from exc
 
-    def validate_demo_images(self, *, progress=None):
+    def validate_demo_images(self, *, progress=None, prepare_full=False):
         """Resolve recorded motion before constructing the motor execution plan."""
         import torch
 
         from .demo_document import DemoDocument, atomic_json
+        from .live_surface_io import image_snapshot
         from .tracking_graph import pose_mode_from_options
 
         recording = Recording(
@@ -238,28 +219,53 @@ class MoSE3RunTracker:
             depth_source=self.plan["depth_source"],
         )
         demo_poses = self.plan["demo_poses"] = {}
+        previous = self.mask_source
+        previous.reset_tracking(clear_clicks=True)
+        objects = {o["id"]: o for o in self.plan["document"]["objects"]}
+        pending, tracks, stages = {}, {}, {}
+
+        def report(message):
+            print(message, flush=True)
+            if progress:
+                progress(message)
+
+        def prepared(spans, frame):
+            names = ", ".join(objects[s.role]["name"] for s in spans)
+            done = frame - spans[0].start + 1
+            total = spans[0].end - spans[0].start + 1
+            report(f"Preparing demo · {names} · {done}/{total} frames")
+
         with torch.inference_mode():
             for stage in self.plan["stages"]:
                 context = stage["context"]
                 role = context["stage"]["reference"]
                 name = context["stage"]["name"]
-                print(f"Preparing demo reference for {name}…", flush=True)
                 start = context["entry_frame"]
                 span = RecordedRange(role, start, context["stage"]["end"])
+                # Simultaneous stages have the same bounds. Finish them before
+                # seeding the next stage, even when it revisits the same object.
+                if pending and start > next(iter(pending)).end:
+                    tracks.update(recording.track(pending, prepared))
+                    pending.clear()
                 saved = recording.read(span)
-                if not self.plan["closed_loop"] and saved is None:
+                if not (prepare_full or self.plan["closed_loop"]) and saved is None:
                     span = RecordedRange(role, start, start)
                     saved = recording.read(span)
+                total = span.end - span.start + 1
+                if saved is not None:
+                    message = f"Loading saved demo · {name} · {total} frames"
+                elif self.graph.needs("metric_motion"):
+                    message = f"Preparing demo · {name} · 0/{total} frames"
+                else:
+                    message = f"Preparing demo reference · {name}"
+                report(message)
                 masks = recording.read_masks(span) if saved is None else None
+                source = recording.mask_source(
+                    role, previous.adapter_factory, previous.detection_correction, previous.resolution
+                )
                 if role not in self.sessions:
-                    self.sessions[role] = self._stage_session(stage, recording.mask(saved or masks))
-                elif saved is None and masks is None and self.graph.needs("current_mask"):
-                    # A revisited stage starts a fresh SAM sequence at the author frame.
-                    self._select_stage_object(stage)
-                    self.sessions[role].mask_source = self.mask_source
-                    self.mask_source.masks(self.sessions[role].demo)
+                    self.sessions[role] = self._stage_session(stage, source, recording.mask(saved or masks))
                 session = self.sessions[role]
-                from .live_surface_io import image_snapshot
 
                 atomic_json(
                     self.directory / f"mose3-reference-{context['stage_index']:04d}.json",
@@ -272,18 +278,27 @@ class MoSE3RunTracker:
                 )
                 if not self.graph.needs("metric_motion"):
                     continue
+                stages[span] = stage
+                if saved is not None:
+                    tracks[span] = saved
+                else:
+                    pending[span] = RecordedTrack(session, source, masks)
 
-                def report(done, name=name, total=span.end - span.start + 1):
-                    progress(f"Tracking recorded {name} · {done}/{total} frames")
-
-                track = saved or recording.track(session, span, report if progress else None, masks=masks)
+            tracks.update(recording.track(pending, prepared))
+            for span, stage in stages.items():
+                context = stage["context"]
+                role, start = span.role, span.start
+                track = tracks[span]
+                # Both modes cache the full range. Open loop consumes only the entry pose.
                 end = span.end if self.plan["closed_loop"] else start
                 for frame_id in range(start, end + 1):
                     poses = demo_poses.setdefault(str(frame_id), {})
                     motion = track["frames"][frame_id - start]["motion"]
                     if frame_id == start:
                         if motion is None:
-                            raise ValueError(f"MoSE3 could not resolve {name} at demo frame {start}")
+                            raise ValueError(
+                                f"MoSE3 could not resolve {objects[role]['name']} at demo frame {start}"
+                            )
                         stage["demo_motion"] = motion
                     if motion is not None:
                         poses[role] = motion["pose"]
@@ -304,9 +319,6 @@ class MoSE3RunTracker:
                         key["reference_from_tool"] = (reference_from_camera @ key["demo_tool"]).tolist()
         self.plan["demo_motion_resolved"] = self.graph.needs("metric_motion")
         atomic_json(self.directory / "plan.json", self.plan)
-        previous = self.mask_source
-        previous.reset_tracking(clear_clicks=True)
-        objects = {o["id"]: o for o in self.plan["document"]["objects"]}
         self.mask_source = Sam3MaskSource(
             {role: objects[role]["name"] for role in self.sessions},
             camera_id=self.plan["document"]["camera"],
@@ -315,6 +327,8 @@ class MoSE3RunTracker:
             detection_correction=previous.detection_correction,
             click_sequence_start=previous.next_click_sequence,
         )
+        for session in self.sessions.values():
+            session.mask_source = self.mask_source
 
     def measure_masks(self, frame):
         from .live_surface_session import measure_frame_masks

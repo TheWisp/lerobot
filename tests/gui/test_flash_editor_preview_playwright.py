@@ -663,6 +663,19 @@ def test_stage_changes_start_matching_keep_buttons_fixed_and_errors_keep_camera_
     page.select_option("#flash-editor-apply-demo", "demo")
     page.wait_for_function("flashEditor.match.active", timeout=5000)
     assert [r["stage"] for r in requests] == [0]
+    progress = "Preparing demo · A · 3/6 frames"
+    state["estimate"].update(
+        status="loading_models",
+        message=progress,
+        preparing_recording=True,
+        demo_preview={"request_id": requests[0]["request_id"]},
+    )
+    apply = page.locator("#flash-editor-apply")
+    playwright = pytest.importorskip("playwright.sync_api")
+    playwright.expect(page.locator("#flash-editor-camera-summary")).to_contain_text(progress)
+    playwright.expect(apply).to_be_disabled()
+    state["estimate"].update(status="tracking", preparing_recording=False, message="")
+    playwright.expect(apply).to_be_enabled()
     assert page.locator("#flash-editor-match-demo").is_hidden()
     next_button = page.locator("#flash-editor-stage-next")
     before = next_button.bounding_box()

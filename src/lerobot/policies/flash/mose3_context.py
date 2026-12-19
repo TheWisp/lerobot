@@ -63,6 +63,30 @@ def _predict_with_cache(model, images, batch, cache):
         return model(batch, query_frame_idx=0)
 
 
+def predict_window(model, ids, images, predictions, encoder_cache=None):
+    """Share dense output for one camera and model, keyed by the exact ordered captures.
+
+    Callers own the cache for one live update or one recorded window. Recorded
+    images can be lazy so a second object need not resize the same frames.
+    """
+    import torch
+
+    window = tuple(ids)
+    if predictions is not None and window in predictions:
+        return predictions[window]
+    images = list(images)
+    device = images[0].device.type
+    with torch.inference_mode(), torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
+        batch = torch.stack(images)[None]
+        if encoder_cache is None:
+            output = model(batch, query_frame_idx=0)
+        else:
+            output = _predict_with_cache(model, images, batch, encoder_cache)
+    if predictions is not None:
+        predictions[window] = output
+    return output
+
+
 class MoSE3Context:
     def __init__(self, window_images=4, strategy="recent", *, reuse_encoder=False):
         if window_images < 2:
@@ -112,8 +136,6 @@ class MoSE3Context:
 
     def infer(self, model, reference, frame_id, image, *, memories=None, predictions=None):
         """Run the RGB branch once per distinct image window in this update."""
-        import torch
-
         reference_id, reference_image = reference
         if frame_id != reference_id:
             self.append(frame_id, image)
@@ -121,21 +143,7 @@ class MoSE3Context:
         ids = [reference_id, *(i for i, _ in context)]
         assert_live_frame_order(ids, frame_id)
         images = [reference_image, *(im for _, im in context)]
-        window = tuple(ids)
-        output = predictions.get(window) if predictions is not None else None
-        if output is None:
-            device = reference_image.device.type
-            with (
-                torch.inference_mode(),
-                torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"),
-            ):
-                batch = torch.stack(images)[None]
-                if self.encoder_cache is None:
-                    output = model(batch, query_frame_idx=0)
-                else:
-                    output = _predict_with_cache(model, images, batch, self.encoder_cache)
-            if predictions is not None:
-                predictions[window] = output
+        output = predict_window(model, ids, images, predictions, self.encoder_cache)
         retained = {i for i, _ in memories} if memories is not None else set()
         if memories is None and self.memory is not None:
             retained.add(self.memory[0])

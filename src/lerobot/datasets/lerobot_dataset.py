@@ -582,6 +582,10 @@ class LeRobotDataset(torch.utils.data.Dataset):
             RuntimeError: If the dataset is currently being recorded and
                 :meth:`finalize` has not been called yet.
         """
+        return self.get_item(idx)
+
+    def get_item(self, idx, *, video_keys: set[str] | None = None) -> dict:
+        """Read a row, optionally decoding only selected video columns."""
         if self.writer is not None and not self._is_finalized:
             raise RuntimeError(
                 "Cannot read from a dataset that is being recorded. Call finalize() first, then access items."
@@ -590,7 +594,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         if reader.hf_dataset is None:
             # One-shot load after finalize()
             reader.load_and_activate()
-        return reader.get_item(idx)
+        return reader.get_item(idx, video_keys=video_keys)
 
     def select_columns(self, column_names: str | list[str]):
         """Select specific columns from the underlying dataset.
