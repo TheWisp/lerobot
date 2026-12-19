@@ -91,3 +91,47 @@ def test_rejected_depth_fit_is_not_reported_as_accepted_pose_accuracy(robot, tmp
     assert obj["fit_residual_mm"]["median"] == 0.5
     assert obj["rejected_depth_fit_residual_mm"]["median"] == 4
     assert obj["statuses"] == {"depth_supported": 1, "metric_prediction": 1}
+
+
+def test_pose_sources_count_only_results_on_playable_captures(tmp_path):
+    from lerobot.gui.flash_live_scene import encode_rgbd_scene
+    from lerobot.policies.flash.rollout_recording import RunJournal
+    from lerobot.policies.flash.tracking_history import RollingHistory
+    from tests.policies.flash.test_shared_image_tracking import frame
+
+    atomic_json(tmp_path / "plan.json", {"tracking_method": "mose3", "mose3_pose_mode": "rgbd"})
+    journal = RunJournal(tmp_path)
+    history = RollingHistory(tmp_path / "camera", seconds=None, reserve_bytes=0, journal=journal)
+    try:
+        # A warm camera finishes frame 0 after recording starts. Frame 2 has only camera data.
+        results = [
+            ("depth_supported", 100, 100),
+            ("depth_supported", 80, 60),
+            (None, 0, 0),
+            ("metric_prediction", 20, 18),
+            ("lost", 0, 0),
+        ]
+        for i, (status, usable, agreeing) in enumerate(results):
+            if i:
+                history.submit_frame(frame(i))
+            if status:
+                diagnostics = {
+                    "initial_mapping": None,
+                    "initial_metric_support": 100,
+                    "visible_depth_points": usable,
+                    "inliers": agreeing,
+                }
+                obj = {"name": "ring", "status": status, "diagnostics": diagnostics}
+                history.attach_result(encode_rgbd_scene(frame(i), {"frame": i, "objects": {"ring": obj}}))
+    finally:
+        history.close()
+        journal.close()
+
+    ring = read_diagnostics(tmp_path)["objects"]["ring"]
+    sources = ring["pose_sources"]
+    assert sources["frames"] == 3
+    assert sources["rgbd_fit_fraction"] == 1 / 3
+    assert sources["predicted"] == sources["no_pose"] == 1
+    # A frame with no usable points contributes zero coverage and no agreement sample.
+    assert ring["coverage"] == {"count": 100, "total": 300, "frames": 3}
+    assert ring["agreement"] == {"count": 78, "total": 100, "frames": 2}

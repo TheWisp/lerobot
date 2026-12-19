@@ -1,7 +1,8 @@
 """Separate observable consistency checks; none establishes grasp accuracy."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -15,20 +16,86 @@ def distribution(values):
     return dict(zip(("median", "p95", "max"), np.percentile(values, (50, 95, 100)).tolist(), strict=True))
 
 
+def _object_diagnostics():
+    return {
+        "statuses": Counter(),
+        "fit": [],
+        "rejected_fit": [],
+        "model_fit": [],
+        "change": [],
+        "visibility": [],
+        "alignment": None,
+        "landmarks": 0,
+        "mapped_landmarks": None,
+    }
+
+
+def _pose_sources(statuses, mode):
+    """Fraction of object results that used current depth, including results without a usable pose."""
+    depth = statuses["depth_supported"]
+    predicted = statuses["metric_prediction"]
+    no_pose = statuses["lost"] + statuses["rgb_prediction"]
+    total = depth + predicted + no_pose
+    return {
+        "frames": total,
+        "depth_supported": depth,
+        "predicted": predicted,
+        "no_pose": no_pose,
+        "unknown": sum(statuses.values()) - total,
+        "rgbd_fit_fraction": depth / total if mode == "rgbd" and total else None,
+    }
+
+
+def _add_fit_counts(item, diagnostics):
+    """Pool point counts across frames, including those that used model fallback."""
+    initial = diagnostics.get("initial_metric_support")
+    usable = diagnostics.get("visible_depth_points")
+    agreeing = diagnostics.get("inliers")
+    # Older records may have evidence for just one of the two ratios.
+    for key, count, total in (("coverage", usable, initial), ("agreement", agreeing, usable)):
+        if type(count) is not int or type(total) is not int or total <= 0 or not 0 <= count <= total:
+            continue
+        pooled = item.setdefault(key, {"count": 0, "total": 0, "frames": 0})
+        pooled["count"] += count
+        pooled["total"] += total
+        pooled["frames"] += 1
+
+
 def read_diagnostics(directory):
     from lerobot.robots.cartesian_model import CartesianModel
 
     directory = Path(directory)
     plan = json.loads((directory / "plan.json").read_text())
-    model = CartesianModel.from_description(plan["robot_cartesian"], plan["robot_geometry"])
-    objects, times, ik, following = {}, [], [], []
+    mose3 = plan.get("tracking_method") == "mose3"
+    mode = plan.get("mose3_pose_mode")
+    if mose3 and mode is None and isinstance(plan.get("rgbd_assistance"), bool):
+        # Before explicit modes, Off still used model motion at robot scale.
+        mode = "rgbd" if plan["rgbd_assistance"] else "model"
+    objects = defaultdict(_object_diagnostics)
+    pending_frames = None
+    if mose3 and (directory / "camera" / "index.json").exists():
+        from .tracking_history import read_index
+
+        # A warm camera can finish a pre-rollout capture after the journal opens.
+        # Count the saved results once per displayed capture, even for a partial journal.
+        pending_frames = set()
+        for row in read_index(directory / "camera")["frames"]:
+            if row.get("context_only") or not row.get("objects"):
+                continue
+            pending_frames.add(row["frame"])
+            for role, obj in row["objects"].items():
+                objects[role]["name"] = obj.get("name") or role
+                objects[role]["statuses"][obj.get("status") or "unknown"] += 1
+    path = directory / "events.jsonl"
+    has_events = path.is_file()
+    if not has_events and not objects:
+        return {"objects": {}, "execution": {}, "ground_truth": False}
+    model = None
+    times, ik, following = [], [], []
     first_command_s = started_s = None
     previous_action = None
     timings = {key: [] for key in ("processing_ms", "depth_ms", "mask_ms", "display_ms", "age_ms")}
-    path = directory / "events.jsonl"
-    if not path.exists():
-        return {"objects": {}, "execution": {}, "ground_truth": False}
-    with path.open() as stream:
+    with path.open() if has_events else nullcontext(()) as stream:
         for line in stream:
             if not line.endswith("\n"):
                 break
@@ -37,34 +104,28 @@ def read_diagnostics(directory):
                 started_s = event["time_s"]
             elif event["kind"] == "perception.result":
                 row = event["result"]
+                if pending_frames is not None:
+                    if row.get("frame") not in pending_frames:
+                        continue
+                    pending_frames.remove(row["frame"])
                 times.append(row.get("time_s", event["time_s"]))
                 for role, obj in row.get("objects", {}).items():
-                    item = objects.setdefault(
-                        role,
-                        {
-                            "name": obj["name"],
-                            "statuses": Counter(),
-                            "fit": [],
-                            "rejected_fit": [],
-                            "model_fit": [],
-                            "change": [],
-                            "visibility": [],
-                            "alignment": None,
-                            "landmarks": 0,
-                            "mapped_landmarks": None,
-                        },
-                    )
-                    item["statuses"][obj["status"]] += 1
+                    item = objects[role]
+                    item["name"] = obj.get("name") or role
+                    status = obj.get("status") or "unknown"
+                    if pending_frames is None:
+                        item["statuses"][status] += 1
                     item["landmarks"] = max(item["landmarks"], len(obj.get("anchors", [])))
-                    d = obj.get("diagnostics", {})
-                    valid = d.get("initial_mapping", {}).get("landmark_valid")
+                    d = obj.get("diagnostics") or {}
+                    if mose3 and mode == "rgbd":
+                        _add_fit_counts(item, d)
+                    mapping = d.get("initial_mapping") or {}
+                    valid = mapping.get("landmark_valid")
                     if valid is not None:
                         item["mapped_landmarks"] = sum(valid)
-                    item["alignment"] = item["alignment"] or d.get("initial_mapping", {}).get(
-                        "alignment_check"
-                    )
+                    item["alignment"] = item["alignment"] or mapping.get("alignment_check")
                     if d.get("median_error_m") is not None:
-                        key = "fit" if obj["status"] == "depth_supported" else "rejected_fit"
+                        key = "fit" if status == "depth_supported" else "rejected_fit"
                         item[key].append(d["median_error_m"] * 1000)
                     prediction_error = (d.get("motion_prediction") or {}).get("median_error_m")
                     if prediction_error is not None:
@@ -79,6 +140,8 @@ def read_diagnostics(directory):
                     if value is not None:
                         values.append(value)
             elif event["kind"] == "control.tick":
+                if model is None:
+                    model = CartesianModel.from_description(plan["robot_cartesian"], plan["robot_geometry"])
                 tick = event["tick"]
                 receipt = tick.get("receipt")
                 if previous_action is not None and tick.get("observed"):
@@ -95,6 +158,15 @@ def read_diagnostics(directory):
                         ik.extend(
                             np.linalg.norm((command - target)[..., :3, 3].reshape(-1, 3), axis=1) * 1000
                         )
+    # A partial journal can still have saved frame overlays. Only open the
+    # missing results, never the camera images or the original demo.
+    if mode == "rgbd" and pending_frames:
+        for frame in pending_frames:
+            overlay = directory / "camera" / f"{frame:010d}.overlay.json"
+            if overlay.is_file():
+                for role, obj in json.loads(overlay.read_bytes()).get("objects", {}).items():
+                    if role in objects:
+                        _add_fit_counts(objects[role], obj.get("diagnostics") or {})
     output = {}
     for role, item in objects.items():
         output[role] = {
@@ -109,10 +181,22 @@ def read_diagnostics(directory):
             "pose_change_mm": distribution(item["change"]),
             "model_visible_percent": distribution(item["visibility"]),
         }
+        if mose3:
+            output[role]["pose_sources"] = _pose_sources(item["statuses"], mode)
+            output[role]["coverage"] = item.get("coverage")
+            output[role]["agreement"] = item.get("agreement")
     # Report signed offsets in each arm's own axes. Pool only magnitudes.
     feedback = np.asarray(following).reshape(-1, 3)
+    config = (plan.get("settings") or {}).get("config") or {}
     return {
-        "pose_mode": plan.get("mose3_pose_mode"),
+        "tracking_method": plan.get("tracking_method"),
+        "pose_mode": mode,
+        "rgbd_fit": {
+            "registration_threshold_m": config.get("registration_threshold_m"),
+            "registration_min_inliers": config.get("registration_min_inliers"),
+        }
+        if mose3 and mode == "rgbd"
+        else None,
         "depth_source": plan.get("depth_source"),
         "objects": output,
         "timings": {key: distribution(values) for key, values in timings.items()},
